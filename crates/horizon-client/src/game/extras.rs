@@ -260,7 +260,7 @@ impl Game<'_> {
     }
     /// The minimap and mods' corner panels, in the HUD layer (hidden with F1
     /// by the caller). The top left corner gives way to the debug screen.
-    pub(super) fn draw_extras(&mut self, batch: &mut HudBatch) {
+    pub(super) fn draw_extras(&mut self, batch: &mut HudBatch) -> f32 {
         let mod_panels = self.mods.has_panels();
         let map = self.minimap_shown();
         let visible = |corner| !(self.debug && corner == Corner::TopLeft);
@@ -291,6 +291,7 @@ impl Game<'_> {
             self.draw_mod_panels(batch, &mut corners);
         }
         self.native_hud(batch, &mut corners);
+        corners.used(Corner::BottomRight)
     }
     /// The height the status effect icons take at the top right
     /// (`Hud.extractEffects`: beneficial at y 1, harmful at y 26).

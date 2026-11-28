@@ -2541,10 +2541,10 @@ impl Game<'_> {
         self.draw_crosshair_extras_hud(batch, wi, hi);
 
         self.draw_info_hud(batch, wi, hi);
-        self.draw_new_hud_panels(batch, wi, hi);
+        let next_center_y = self.draw_new_hud_panels(batch, wi, hi);
         self.draw_compass_hud(batch, wi, hi);
         self.draw_look_and_portal_hud(batch, wi, hi);
-        self.draw_quick_strip_and_toast(batch, wi, hi);
+        self.draw_quick_strip_and_toast(batch, wi, hi, next_center_y);
     }
 
     fn draw_health_bars_and_popups_hud(&self, batch: &mut HudBatch, wi: i32, hi: i32) {
@@ -3566,14 +3566,27 @@ impl Game<'_> {
         }
     }
 
-    fn draw_quick_strip_and_toast(&self, batch: &mut HudBatch, wi: i32, hi: i32) {
+    fn bottom_center_reserved_from_bottom(&self) -> f32 {
+        let mut from_bottom = 58.0_f32;
+        let selected_active =
+            !self.spectator() && self.tool_highlight.timer > 0 && self.tool_highlight.last.is_some();
+        if selected_active {
+            from_bottom = from_bottom.max(74.0);
+        }
+        if self.titles.overlay.is_some() && self.titles.overlay_time > 0 {
+            from_bottom = from_bottom.max(88.0);
+        }
+        from_bottom
+    }
+
+    fn draw_quick_strip_and_toast(&self, batch: &mut HudBatch, wi: i32, hi: i32, y_from_bottom: f32) {
         let atlas = &self.gui.atlas;
         if let Some((msg, until)) = self.extras.volt.status_toast.as_ref()
             && self.ticks <= *until
         {
             let tw = HudBatch::text_width(atlas, msg);
             let x = (wi as f32 - tw) * 0.5;
-            let y = hi as f32 - 58.0;
+            let y = hi as f32 - y_from_bottom;
             batch.fill(atlas, x - 6.0, y - 2.0, tw + 12.0, 13.0, rgba(14, 16, 22, 210));
             batch.text(atlas, msg, x, y, rgba(255, 255, 255, 255), true);
         }
@@ -3636,8 +3649,9 @@ impl Game<'_> {
         }
     }
 
-    fn draw_new_hud_panels(&self, batch: &mut HudBatch, wi: i32, hi: i32) {
+    fn draw_new_hud_panels(&self, batch: &mut HudBatch, wi: i32, hi: i32) -> f32 {
         let atlas = &self.gui.atlas;
+        let mut center_from_bottom = self.bottom_center_reserved_from_bottom();
 
         // 1) Cooldown HUD (#58)
         let cd_cfg = &self.settings.extras.volt.cooldown_hud;
@@ -3695,9 +3709,11 @@ impl Game<'_> {
                 let msg = format!("LOW DURABILITY: {item} ({pct}%)");
                 let tw = HudBatch::text_width(atlas, &msg);
                 let x = (wi as f32 - tw) * 0.5;
-                let y = (hi as f32) - 74.0;
+                let y_off = center_from_bottom.max(74.0);
+                let y = (hi as f32) - y_off;
                 batch.fill(atlas, x - 6.0, y - 2.0, tw + 12.0, 13.0, rgba(58, 16, 16, 215));
                 batch.text(atlas, &msg, x, y, rgba(255, 118, 118, 255), true);
+                center_from_bottom = y_off + 15.0;
             }
         }
 
@@ -3816,6 +3832,7 @@ impl Game<'_> {
             batch.fill(atlas, x - 6.0, 48.0, tw + 12.0, 13.0, rgba(16, 22, 28, 195));
             batch.text(atlas, &txt, x, 50.5, rgba(105, 242, 255, 255), true);
         }
+        center_from_bottom
     }
 
     // =========================================================================

@@ -64,6 +64,7 @@ pub(super) struct Launcher {
     worker: Option<mpsc::Receiver<std::result::Result<(), String>>>,
     error: Option<String>,
     catalog: Catalog,
+    hide_ui: bool,
     wallpapers_open: bool,
     wallpaper_scroll: f32,
     wallpaper_worker: Option<mpsc::Receiver<std::result::Result<(usize, String), String>>>,
@@ -564,6 +565,7 @@ impl Launcher {
             worker: None,
             error: None,
             catalog,
+            hide_ui: false,
             wallpapers_open: false,
             wallpaper_scroll: 0.0,
             wallpaper_worker: None,
@@ -822,6 +824,10 @@ impl Launcher {
                 let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
                 self.control_editor = None;
             }
+            return;
+        }
+        if self.hide_ui {
+            self.hide_ui = false;
             return;
         }
         if self.road_game.is_some() {

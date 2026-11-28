@@ -372,6 +372,7 @@ pub(super) enum Action {
     SceneGyro(i8),
     OpenWallpapers,
     CloseWallpapers,
+    ToggleHideUi,
     DownloadWallpaper(usize),
     EquipWallpaper(usize),
     ClearWallpaper,
@@ -1565,8 +1566,10 @@ impl Launcher {
         }
         // A restrained veil keeps the landscape visible and the white controls readable,
         // scaling with UI Opacity so transparent UI shows the background vividly.
-        let veil_a = (42.0 * self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0)).round() as u8;
-        ui.fill(0.0, 0.0, w, full_h, color::hex(0x10111d, veil_a));
+        if !self.hide_ui {
+            let veil_a = (42.0 * self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0)).round() as u8;
+            ui.fill(0.0, 0.0, w, full_h, color::hex(0x10111d, veil_a));
+        }
 
     }
 
@@ -1645,8 +1648,25 @@ impl Launcher {
         let h = (full_h - 54.0).max(210.0);
         ui.h = h;
         self.draw_scene_background(&mut ui, w, full_h);
+        let top_compact = w < 596.0;
+        let hide_ui_rect = if top_compact {
+            let bg_w = 84.0;
+            let rx0 = (w - 12.0 - bg_w).max(216.0);
+            [rx0, 52.0, bg_w, 34.0]
+        } else {
+            [w - 174.0, 52.0, 162.0, 34.0]
+        };
 
-        if self.catalog.page == Page::Music {
+        if self.hide_ui {
+            button(
+                &mut ui,
+                &mut self.targets,
+                hide_ui_rect,
+                "Hide UI: ON",
+                Action::ToggleHideUi,
+                true,
+            );
+        } else if self.catalog.page == Page::Music {
             ui.h = full_h;
             self.draw_music_fullscreen(&mut ui, w, full_h, ime_top_dp);
         } else if self.catalog.page == Page::SkinOnline {
@@ -1678,7 +1698,6 @@ impl Launcher {
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
         self.targets.push((account_rect, Action::Account));
         let discord_space = w - 378.0 - 8.0 - 218.0;
-        let top_compact = w < 596.0;
         let discord_rect = if discord_space >= 104.0 {
             [218.0, 11.0, discord_space.min(148.0), 34.0]
         } else {
@@ -1712,12 +1731,25 @@ impl Launcher {
         ui.set_stagger_transition(1.0, 0.0, 0.0);
         let page = self.catalog.page;
         if page == Page::Play {
+            button(
+                &mut ui,
+                &mut self.targets,
+                hide_ui_rect,
+                "Hide UI",
+                Action::ToggleHideUi,
+                false,
+            );
             let so_rect = if discord_space >= 104.0 {
                 [118.0, 55.0, 106.0, 34.0]
             } else {
                 let x0 = discord_rect[0] + discord_rect[2] + 6.0;
-                let avail = (w - x0 - 12.0).max(86.0);
-                [x0.min(w - avail - 12.0), 55.0, avail.min(106.0), 34.0]
+                let max_right = if top_compact {
+                    hide_ui_rect[0] - 6.0
+                } else {
+                    w - 12.0
+                };
+                let avail = (max_right - x0).max(74.0);
+                [x0.min(max_right - avail), 55.0, avail.min(106.0), 34.0]
             };
             button(
                 &mut ui,
@@ -2562,7 +2594,8 @@ impl Launcher {
             self.list_view = Some(chooser.viewport(ui.h));
         }
         } // end dashboard chrome (non-Music fullscreen)
-        if let Some([top, bottom, maximum]) = self.list_view
+        if !self.hide_ui
+            && let Some([top, bottom, maximum]) = self.list_view
             && maximum > 0.0
             && bottom > top
             && self.catalog.project_modal.is_none()
@@ -2577,10 +2610,12 @@ impl Launcher {
             ui.rounded(w - 10.0, top, 4.0, height, 2.0, my3_border());
             ui.rounded(w - 10.0, y, 4.0, thumb, 2.0, my3_muted());
         }
-        if self.catalog.fm_modal.is_some() {
+        if !self.hide_ui && self.catalog.fm_modal.is_some() {
             self.draw_fm_modal(&mut ui, w, h, ime_top_dp);
         }
-        if let Some((_, ref dup_name, _)) = self.catalog.duplicate_preset_confirm.clone() {
+        if !self.hide_ui
+            && let Some((_, ref dup_name, _)) = self.catalog.duplicate_preset_confirm.clone()
+        {
             self.targets.clear();
             self.list_targets.clear();
             self.list_view = None;
@@ -2784,7 +2819,7 @@ impl Launcher {
                 }
             }
         }
-        if self.wallpapers_open {
+        if !self.hide_ui && self.wallpapers_open {
             self.targets.clear();
             self.list_targets.clear();
             self.list_view = None;
@@ -3095,11 +3130,13 @@ impl Launcher {
             ui.text(Face::Regular, 10.0, mx + 16.0, my + mh - 36.0, my3_muted(), &line);
             ui.text(Face::Regular, 9.0, mx + 16.0, my + mh - 20.0, my3_muted(), "Launcher colors adapt to your active wallpaper. Tap any tile to download & use.");
         }
-        if self.diagnostics_modal_open {
+        if !self.hide_ui && self.diagnostics_modal_open {
             self.draw_diagnostics_summary_modal(&mut ui, w, h);
         }
-        self.draw_update_fullscreen_ui(&mut ui, w, h);
-        if self.exit_confirmation {
+        if !self.hide_ui {
+            self.draw_update_fullscreen_ui(&mut ui, w, h);
+        }
+        if !self.hide_ui && self.exit_confirmation {
             self.targets.clear();
             self.list_targets.clear();
             self.list_view = None;
@@ -3224,13 +3261,17 @@ impl Launcher {
                 color::with_alpha(my3_accent(), 0.78 * fade),
             );
         }
-        crate::documents::draw_ui(&mut ui);
+        if !self.hide_ui {
+            crate::documents::draw_ui(&mut ui);
+        }
         // Do not activate controls before they have finished entering.
         if reveal < 1.0 {
             self.targets.clear();
             self.list_targets.clear();
         }
-        self.draw_dashboard_tutorial(&mut ui, w, full_h, h, reveal);
+        if !self.hide_ui {
+            self.draw_dashboard_tutorial(&mut ui, w, full_h, h, reveal);
+        }
         let pointer_density = ui.density;
         ui.finish();
         if crate::keyboard_mouse_input() {
@@ -11625,6 +11666,9 @@ impl Launcher {
             }
             Some(Action::CloseWallpapers) => {
                 self.wallpapers_open = false;
+            }
+            Some(Action::ToggleHideUi) => {
+                self.hide_ui = !self.hide_ui;
             }
             Some(Action::DownloadWallpaper(i)) => {
                 if i < crate::wallpapers::WALLPAPERS.len() {

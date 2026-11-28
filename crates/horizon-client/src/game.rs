@@ -8216,6 +8216,7 @@ impl Game<'_> {
         // max(Hud.leftHeight, Hud.rightHeight) after the bars: the item name and
         // the action bar sit above it.
         let mut bar_height = 39;
+        let mut br_reserved = 0.0_f32;
         if show_hud {
             self.draw_spyglass(&mut batch);
             // Hud.extractCrosshair / extractItemHotbar / extractPlayerHealth /
@@ -8293,7 +8294,9 @@ impl Game<'_> {
             }
             // Hud: the action bar and titles draw over the hotbar (nextStratum).
             horizon_client::hud::inset_overlay(&mut batch, margins, |b| self.draw_boss_bars(b));
-            horizon_client::hud::inset_overlay(&mut batch, margins, |b| self.draw_extras(b));
+            horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
+                br_reserved = self.draw_extras(b);
+            });
             horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
                 self.draw_volt_extras_hud(b, wi, hi)
             });
@@ -8437,7 +8440,7 @@ impl Game<'_> {
             horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
                 self.draw_titles(b, bar_height);
                 self.draw_scoreboard(b);
-                self.draw_subtitles(b);
+                self.draw_subtitles(b, br_reserved);
             });
         }
         let atlas = &self.gui.atlas;
@@ -8445,8 +8448,20 @@ impl Game<'_> {
             && let Some((text, at)) = &self.message
             && at.elapsed() < Duration::from_secs(3)
         {
+            let mut msg_from_bottom = bar_height.max(59) as f32;
+            if !spectator && self.tool_highlight.timer > 0 && self.tool_highlight.last.is_some() {
+                let name_top = if self.creative {
+                    bar_height.max(59)
+                } else {
+                    bar_height.max(59) + 14
+                };
+                msg_from_bottom = msg_from_bottom.max(name_top as f32);
+            }
+            if self.titles.overlay.is_some() && self.titles.overlay_time > 0 {
+                msg_from_bottom = msg_from_bottom.max(((bar_height + 9).max(68) + 16) as f32);
+            }
             let tw = HudBatch::text_width(atlas, text);
-            batch.text(atlas, text, (w - tw) / 2.0, h - 59.0, u32::MAX, true);
+            batch.text(atlas, text, (w - tw) / 2.0, h - msg_from_bottom, u32::MAX, true);
         }
         self.draw_chat(&mut batch);
         self.draw_tab_list(&mut batch);

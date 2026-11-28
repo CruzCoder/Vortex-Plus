@@ -20,6 +20,15 @@ impl Game<'_> {
             return (Status::Off, PresenceDetails::default());
         }
         let shaders_active = !self.settings.horizon.shader_pack.is_empty();
+        let shader_name = shaders_active.then(|| {
+            let raw = self.settings.horizon.shader_pack.as_str();
+            let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+            base.strip_suffix(".zip")
+                .or_else(|| base.strip_suffix(".ZIP"))
+                .unwrap_or(base)
+                .trim()
+                .to_owned()
+        }).filter(|s| !s.is_empty());
         let screen_recording = horizon_client::recorder::status().phase.active();
         let music_now_playing = horizon_client::internet_music::now_playing_for_discord();
         if let Some(replay) = &self.replay {
@@ -37,6 +46,7 @@ impl Game<'_> {
                 PresenceDetails {
                     replay_name: Some(replay.meta.server_name.clone()),
                     shaders_active,
+                    shader_name,
                     screen_recording,
                     music_now_playing,
                     ..Default::default()
@@ -64,15 +74,64 @@ impl Game<'_> {
                 _ => Play::Singleplayer,
             }
         } else if let Some(remote) = &self.remote {
-            // How many the server lists; its address and name are never sent.
             Play::Multiplayer {
                 players: remote.player_count(),
             }
         } else {
             Play::Singleplayer
         };
-        let world_name = (!matches!(play, Play::Multiplayer { .. }) && !self.level.name.is_empty())
+        let is_multiplayer = matches!(play, Play::Multiplayer { .. });
+        let (server_name, server_address, server_brand, ping_ms) = if is_multiplayer {
+            let remote = self.remote.as_ref();
+            let addr = remote
+                .map(|r| horizon_client::net::shown_address(&r.session.address))
+                .or_else(|| self.server_address().map(horizon_client::net::shown_address))
+                .filter(|s| !s.is_empty() && s != "local" && s != "replay");
+            let name = remote.and_then(|r| r.server_display_name.clone());
+            let brand = remote
+                .map(|r| r.brand.trim())
+                .filter(|b| !b.is_empty() && *b != "unknown" && *b != "replay")
+                .map(|b| {
+                    let short = b.split(['/', ' ']).next().unwrap_or(b);
+                    let mut chars = short.chars();
+                    match chars.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                        None => String::new(),
+                    }
+                })
+                .filter(|b| !b.is_empty());
+            // Bucket ping to 10ms steps so Discord rate limits aren't hit by 1ms jitter.
+            let ping = self
+                .debug_charts
+                .ping
+                .latest()
+                .filter(|&ms| ms > 0.0)
+                .map(|ms| (((ms + 5.0) / 10.0).floor() as u64).max(1) * 10);
+            (name, addr, brand, ping)
+        } else {
+            (None, None, None, None)
+        };
+        let world_name = (!is_multiplayer && !self.level.name.is_empty())
             .then(|| self.level.name.clone());
+        let biome = self
+            .player
+            .as_ref()
+            .and_then(|p| self.biome_name_at(p.pos))
+            .map(|raw| {
+                let name = raw.strip_prefix("minecraft:").unwrap_or(&raw);
+                name.split('_')
+                    .filter(|part| !part.is_empty())
+                    .map(|part| {
+                        let mut chars = part.chars();
+                        match chars.next() {
+                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                            None => String::new(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|b| !b.is_empty());
         let day = Some((self.world.day_time.max(0) / 24_000) as u64 + 1);
         let hearts = self
             .player
@@ -92,9 +151,15 @@ impl Game<'_> {
             },
             PresenceDetails {
                 world_name,
+                server_name,
+                server_address,
+                server_brand,
+                biome,
+                ping_ms,
                 day,
                 hearts,
                 shaders_active,
+                shader_name,
                 recording_replay,
                 screen_recording,
                 music_now_playing,

@@ -64,6 +64,7 @@ pub(super) struct Launcher {
     worker: Option<mpsc::Receiver<std::result::Result<(), String>>>,
     error: Option<String>,
     catalog: Catalog,
+    discord_presence_enabled: bool,
     hide_ui: bool,
     wallpapers_open: bool,
     wallpaper_scroll: f32,
@@ -526,13 +527,21 @@ impl Launcher {
         )
         .extras
         .discord_presence;
+        crate::discord_presence_android::register_sink(false);
         if dp_enabled {
             crate::discord_presence_android::install(false);
             horizon_client::discord_presence::start(true, false);
-            horizon_client::discord_presence::set(
+            horizon_client::discord_presence::set_detailed(
                 horizon_client::discord_presence::Status::Launcher(
                     horizon_client::discord_presence::LauncherSection::Play,
                 ),
+                horizon_client::discord_presence::PresenceDetails {
+                    launcher_profile: Some(format!("Profile {}", catalog.config.profile + 1)),
+                    launcher_quick_server: (!catalog.config.server.trim().is_empty())
+                        .then(|| catalog.config.server.trim().to_owned()),
+                    music_now_playing: horizon_client::internet_music::now_playing_for_discord(),
+                    ..Default::default()
+                },
             );
         }
         let initial_game_home = catalog.config.game_home(&home);
@@ -565,6 +574,7 @@ impl Launcher {
             worker: None,
             error: None,
             catalog,
+            discord_presence_enabled: dp_enabled,
             hide_ui: false,
             wallpapers_open: false,
             wallpaper_scroll: 0.0,
@@ -646,6 +656,8 @@ impl Launcher {
         )
         .extras
         .discord_presence;
+        self.discord_presence_enabled = dp_enabled;
+        crate::discord_presence_android::register_sink(false);
         if dp_enabled {
             crate::discord_presence_android::install(false);
             self.sync_discord_presence();
@@ -717,6 +729,9 @@ impl Launcher {
         presence::set_detailed(
             Status::Launcher(section),
             PresenceDetails {
+                launcher_profile: Some(format!("Profile {}", self.catalog.config.profile + 1)),
+                launcher_quick_server: (!self.catalog.config.server.trim().is_empty())
+                    .then(|| self.catalog.config.server.trim().to_owned()),
                 music_now_playing: horizon_client::internet_music::now_playing_for_discord(),
                 ..Default::default()
             },

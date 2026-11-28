@@ -427,6 +427,8 @@ enum OwnProfile {
 pub(super) struct Remote {
     pub session: Session,
     pub brand: String,
+    /// Display name from `servers.dat` matching the connected server address, if any.
+    pub server_display_name: Option<String>,
     /// The server announced it runs mods' quiet commands.
     pub quiet_commands: bool,
     /// The server announced it carries mod messages.
@@ -976,9 +978,28 @@ impl Game<'_> {
                     }
                 };
             });
+        let server_display_name = if local.is_none() {
+            let file = horizon_client::multiplayer::servers_file(&super::server_packs::saves());
+            let target_key = horizon_protocol::servers::parse_address(address)
+                .map(|(h, p)| (h.to_ascii_lowercase(), p));
+            horizon_protocol::servers::load(&file)
+                .into_iter()
+                .find(|s| {
+                    s.ip.eq_ignore_ascii_case(address)
+                        || (target_key.is_some()
+                            && horizon_protocol::servers::parse_address(&s.ip)
+                                .map(|(h, p)| (h.to_ascii_lowercase(), p))
+                                == target_key)
+                })
+                .map(|s| s.name.trim().to_owned())
+                .filter(|n| !n.is_empty())
+        } else {
+            None
+        };
         self.remote = Some(Remote {
             session,
             brand: "unknown".into(),
+            server_display_name,
             quiet_commands: false,
             mod_net: false,
             builtin: Arc::new(builtin),
@@ -1796,6 +1817,7 @@ impl Game<'_> {
         self.remote = Some(Remote {
             session,
             brand: "replay".into(),
+            server_display_name: None,
             quiet_commands: false,
             mod_net: false,
             builtin: Arc::new(builtin),

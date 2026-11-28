@@ -119,18 +119,25 @@ pub enum Status {
 }
 
 /// Optional rich context shown alongside [`Status`] when available. Kept separate
-/// from [`Status`] so [`Status`] stays `Copy` and privacy-sensitive details can
-/// remain omitted in public multiplayer tests.
+/// from [`Status`] so [`Status`] stays `Copy`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PresenceDetails {
     pub world_name: Option<String>,
+    pub server_name: Option<String>,
+    pub server_address: Option<String>,
+    pub server_brand: Option<String>,
+    pub biome: Option<String>,
+    pub ping_ms: Option<u64>,
     pub replay_name: Option<String>,
     pub day: Option<u64>,
     pub hearts: Option<u8>,
     pub shaders_active: bool,
+    pub shader_name: Option<String>,
     pub recording_replay: bool,
     pub screen_recording: bool,
     pub music_now_playing: Option<String>,
+    pub launcher_profile: Option<String>,
+    pub launcher_quick_server: Option<String>,
 }
 
 /// What the game wants shown, and since when it has been in a world.
@@ -170,13 +177,21 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     },
     details: PresenceDetails {
         world_name: None,
+        server_name: None,
+        server_address: None,
+        server_brand: None,
+        biome: None,
+        ping_ms: None,
         replay_name: None,
         day: None,
         hearts: None,
         shaders_active: false,
+        shader_name: None,
         recording_replay: false,
         screen_recording: false,
         music_now_playing: None,
+        launcher_profile: None,
+        launcher_quick_server: None,
     },
     stop: false,
     stopped: false,
@@ -480,6 +495,19 @@ fn card_lines(
     card_lines_with_details(status, since, session, &PresenceDetails::default())
 }
 
+fn clean_opt(opt: &Option<String>) -> Option<&str> {
+    opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn format_server_label(name: Option<&str>, address: Option<&str>) -> Option<String> {
+    match (name, address) {
+        (Some(n), Some(a)) if !n.eq_ignore_ascii_case(a) => Some(format!("{n} ({a})")),
+        (Some(n), _) => Some(n.to_owned()),
+        (None, Some(a)) => Some(a.to_owned()),
+        (None, None) => None,
+    }
+}
+
 fn card_lines_with_details(
     status: Status,
     since: Option<u64>,
@@ -489,12 +517,7 @@ fn card_lines_with_details(
     match status {
         Status::Off => None,
         Status::Menus => {
-            let state = match extra
-                .music_now_playing
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            let state = match clean_opt(&extra.music_now_playing) {
                 Some(track) => format!("♪ {track}"),
                 None => format!("{PRODUCT} {VERSION} • {}", platform()),
             };
@@ -519,23 +542,24 @@ fn card_lines_with_details(
                 LauncherSection::Settings => "Configuring Volt+ Settings".to_owned(),
                 LauncherSection::Music => "Browsing & Playing Music".to_owned(),
             };
-            let state = match extra
-                .music_now_playing
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                Some(track) => format!("♪ {track}"),
-                None => format!("{PRODUCT} {VERSION} • {}", platform()),
+            let state = if let Some(track) = clean_opt(&extra.music_now_playing) {
+                format!("♪ {track}")
+            } else {
+                let mut s = format!("{PRODUCT} {VERSION} • {}", platform());
+                if let Some(profile) = clean_opt(&extra.launcher_profile) {
+                    s.push_str(&format!(" • {profile}"));
+                }
+                if section == LauncherSection::Play
+                    && let Some(srv) = clean_opt(&extra.launcher_quick_server)
+                {
+                    s.push_str(&format!(" • Server: {srv}"));
+                }
+                s
             };
             Some((section_label, state, None, session, None))
         }
         Status::Replay { view, paused } => {
-            let title = extra
-                .replay_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let title = clean_opt(&extra.replay_name);
             let details = match title {
                 Some(name) => format!("Watching Replay • {name}"),
                 None => "Watching Replay".to_owned(),
@@ -550,15 +574,12 @@ fn card_lines_with_details(
             if paused {
                 state.push_str(" • Paused");
             }
-            if extra.shaders_active {
+            if let Some(shader) = clean_opt(&extra.shader_name) {
+                state.push_str(&format!(" • Shaders: {shader}"));
+            } else if extra.shaders_active {
                 state.push_str(" • Volt+ Shaders");
             }
-            if let Some(track) = extra
-                .music_now_playing
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(track) = clean_opt(&extra.music_now_playing) {
                 state.push_str(&format!(" • ♪ {track}"));
             }
             Some((details, state, None, since.unwrap_or(session), None))
@@ -570,18 +591,22 @@ fn card_lines_with_details(
         } => {
             let place = place_name(dimension);
             let mode = mode_name(mode);
-            let world_label = extra
-                .world_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let world_label = clean_opt(&extra.world_name);
+            let server_label = format_server_label(
+                clean_opt(&extra.server_name),
+                clean_opt(&extra.server_address),
+            );
             let mut details = match play {
                 Play::Singleplayer => match world_label {
                     Some(name) => format!("{mode} • {name}"),
                     None => format!("{mode} • Singleplayer"),
                 },
-                Play::Multiplayer { players: 0 } => format!("{mode} • Multiplayer"),
-                Play::Multiplayer { players } => format!("{mode} • Multiplayer, {players} online"),
+                Play::Multiplayer { players } => match (server_label, players) {
+                    (Some(srv), 0) => format!("{mode} • Playing on {srv}"),
+                    (Some(srv), n) => format!("{mode} • {srv} ({n} online)"),
+                    (None, 0) => format!("{mode} • Multiplayer"),
+                    (None, n) => format!("{mode} • Multiplayer, {n} online"),
+                },
                 Play::Hosting { .. } => match world_label {
                     Some(name) => format!("{mode} • LAN: {name}"),
                     None => format!("{mode} • LAN world"),
@@ -591,25 +616,32 @@ fn card_lines_with_details(
                 details.push_str(" • REC");
             }
             let max = crate::lan::MAX_PLAYERS;
-            let mut state = match play {
-                Play::Hosting { players } => format!("{place} • {players} of {max} players"),
-                _ => place.to_owned(),
+            let place_with_biome = match clean_opt(&extra.biome) {
+                Some(biome) => format!("{place} ({biome})"),
+                None => place.to_owned(),
             };
+            let mut state = match play {
+                Play::Hosting { players } => format!("{place_with_biome} • {players} of {max} players"),
+                _ => place_with_biome,
+            };
+            if let Some(ping) = extra.ping_ms {
+                state.push_str(&format!(" • {ping}ms"));
+            }
+            if let Some(brand) = clean_opt(&extra.server_brand) {
+                state.push_str(&format!(" • {brand}"));
+            }
             if let Some(day) = extra.day {
                 state.push_str(&format!(" • Day {day}"));
             }
             if let Some(hearts) = extra.hearts {
                 state.push_str(&format!(" • {hearts}♥"));
             }
-            if extra.shaders_active {
+            if let Some(shader) = clean_opt(&extra.shader_name) {
+                state.push_str(&format!(" • Shaders: {shader}"));
+            } else if extra.shaders_active {
                 state.push_str(" • Volt+ Shaders");
             }
-            if let Some(track) = extra
-                .music_now_playing
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(track) = clean_opt(&extra.music_now_playing) {
                 state.push_str(&format!(" • ♪ {track}"));
             }
             let party = match play {
@@ -1015,6 +1047,33 @@ mod tests {
         .unwrap();
         assert_eq!(rich_world["details"], "Survival • Survival Island • REC");
         assert_eq!(rich_world["state"], "In the Overworld • Day 12 • 10♥ • Volt+ Shaders");
+
+        let server_world = activity_with_details(
+            world(Play::Multiplayer { players: 84 }, Dimension::Overworld),
+            Some(200),
+            900,
+            &PresenceDetails {
+                server_name: Some("Hypixel".into()),
+                server_address: Some("mc.hypixel.net".into()),
+                server_brand: Some("Paper".into()),
+                biome: Some("Plains".into()),
+                ping_ms: Some(40),
+                day: Some(4),
+                hearts: Some(10),
+                shaders_active: true,
+                shader_name: Some("Complementary".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            server_world["details"],
+            "Survival • Hypixel (mc.hypixel.net) (84 online)"
+        );
+        assert_eq!(
+            server_world["state"],
+            "In the Overworld (Plains) • 40ms • Paper • Day 4 • 10♥ • Shaders: Complementary"
+        );
     }
 
     #[test]

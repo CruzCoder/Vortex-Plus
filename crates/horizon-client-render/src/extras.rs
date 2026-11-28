@@ -449,7 +449,7 @@ impl Item {
             Item::SortKey => "Sort key",
             Item::NoAi => "No AI",
             Item::AgentControl => "Agent Control",
-            Item::DiscordPresence => "Discord Rich Presence",
+            Item::DiscordPresence => "Enable Discord Rich Presence",
         }
     }
     /// The switch this setting belongs to: it does nothing while that is off.
@@ -493,7 +493,7 @@ impl Item {
                 "Hides and turns off every AI feature: agent control, horizon-ctl and the MCP servers. The launcher's switch too."
             }
             Item::DiscordPresence => {
-                "Shows Playing Volt+ on your Discord profile while Discord runs: the launcher or the world, the game mode, single player, a server or a LAN world, the dimension, how many players are in it and the time played. Never a world's name or a server's address."
+                "Shows Playing Volt+ on your Discord profile while Discord runs: the launcher or world, which server you are playing on, game mode, dimension, biome, online players, ping, shaders and time played."
             }
             Item::AgentControl => {
                 "Your own AI agent can play this game through horizon-ctl or an MCP client, on this computer only."

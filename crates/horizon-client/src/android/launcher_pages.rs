@@ -520,6 +520,7 @@ pub(super) enum Action {
     // Animation & Diagnostics Modal actions
     ToggleLauncherAnimations,
     ToggleGameAnimations,
+    ToggleDiscordPresence,
     CloseDiagnosticsSummary,
     OpenReportsFolder,
     // Experimental settings actions
@@ -2005,6 +2006,25 @@ impl Launcher {
                     keep_label,
                     Action::KeepScreenOn,
                     keep_on,
+                );
+                let dp_on = self.discord_presence_enabled;
+                let dp_label = if dp_on {
+                    "Discord Rich Presence: ON"
+                } else {
+                    "Enable Discord Rich Presence"
+                };
+                let dp_rect = if right_space >= 92.0 {
+                    [gx, h - 82.0, gyro_w, 32.0]
+                } else {
+                    [gx, h - 120.0, gyro_w, 32.0]
+                };
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    dp_rect,
+                    dp_label,
+                    Action::ToggleDiscordPresence,
+                    dp_on,
                 );
             }
         } else if page == Page::Skins {
@@ -7901,7 +7921,7 @@ impl Launcher {
                 (
                     Icon::Gear,
                     "Launcher Settings",
-                    "Theme customization, profiles, DPI scale & preferences",
+                    "Theme customization, Discord Rich Presence, profiles & preferences",
                     Action::SettingsCat(SettingsCategory::Launcher),
                 ),
                 (
@@ -8282,16 +8302,16 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 11;
+                let count = 12;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 if self.catalog.editing == Some("server")
                     && let Some(ime_y) = ime_top_dp
                 {
-                    let server_y = list_top + 8.0 * step_y - self.catalog.scroll;
+                    let server_y = list_top + 9.0 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + 8.0 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + 9.0 * step_y + card_h - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
@@ -8318,7 +8338,7 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 11] = [
+                let rows: [(&str, &str, SettingControl<'_>); 12] = [
                     (
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
@@ -8336,6 +8356,14 @@ impl Launcher {
                         "Disable In-Game Animations",
                         "Turn off animated block textures, chunk fade, view bobbing & HUD animations in-game",
                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
+                    ),
+                    (
+                        "Enable Discord Rich Presence",
+                        "Show detailed Volt+ status on Discord (mode, server, dimension, players, biome & health)",
+                        SettingControl::Toggle(
+                            opts.discord_presence,
+                            Action::ToggleDiscordPresence,
+                        ),
                     ),
                     (
                         "PROFILES, WORKER THREADS & STORAGE",
@@ -11736,6 +11764,12 @@ impl Launcher {
                 self.catalog.config.profile = profile;
                 self.catalog.config.save(&self.home)?;
                 self.catalog.refresh(&self.home);
+                self.discord_presence_enabled = horizon_client::settings::Settings::load(
+                    &self.catalog.config.game_home(&self.home).join("options.txt"),
+                )
+                .extras
+                .discord_presence;
+                self.sync_discord_presence();
                 self.chooser = None;
             }
             Some(Action::Dismiss) => {
@@ -11795,6 +11829,28 @@ impl Launcher {
                     "In-game animations enabled."
                 }
                 .into();
+            }
+            Some(Action::ToggleDiscordPresence) => {
+                let mut next = false;
+                self.modify_game_settings(|s| {
+                    s.extras.discord_presence = !s.extras.discord_presence;
+                    next = s.extras.discord_presence;
+                });
+                self.discord_presence_enabled = next;
+                if next {
+                    crate::discord_presence_android::install(false);
+                    horizon_client::discord_presence::start(true, false);
+                    self.sync_discord_presence();
+                    self.catalog.status =
+                        "Discord Rich Presence enabled (shows live status & server on Discord)."
+                            .into();
+                } else {
+                    horizon_client::discord_presence::set(
+                        horizon_client::discord_presence::Status::Off,
+                    );
+                    horizon_client::discord_presence::stop();
+                    self.catalog.status = "Discord Rich Presence disabled.".into();
+                }
             }
             Some(Action::ExportDiagnostics) if self.diagnostic_export.is_none() => {
                 let home = self.home.clone();

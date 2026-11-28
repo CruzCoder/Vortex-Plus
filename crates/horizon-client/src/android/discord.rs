@@ -9,9 +9,8 @@ use jni::objects::{JObject, JValue};
 
 const CLASS_NAME: &str = "dev.horizon.android.DiscordPresence";
 
-/// Installs the phone's transport, once, before the game starts publishing. Automated runs
-/// stay silent, exactly like the desktop thread; the switch's own value is the game's business.
-pub fn install(automated: bool) {
+/// Registers the platform sink without binding Discord's service yet.
+pub fn register_sink(automated: bool) {
     if automated {
         return;
     }
@@ -19,6 +18,15 @@ pub fn install(automated: bool) {
         publish,
         clear,
     });
+}
+
+/// Installs the phone's transport, once, before the game starts publishing. Automated runs
+/// stay silent, exactly like the desktop thread; the switch's own value is the game's business.
+pub fn install(automated: bool) {
+    if automated {
+        return;
+    }
+    register_sink(false);
     // Bind now rather than on the first card: Discord's READY takes a moment, and the title
     // screen's card should not be the thing that pays for it.
     if crate::platform::with_context(|env, activity| {

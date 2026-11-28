@@ -105,8 +105,8 @@ impl Game<'_> {
                 .debug_charts
                 .ping
                 .latest()
-                .filter(|&ms| ms > 0.0)
-                .map(|ms| (((ms + 5.0) / 10.0).floor() as u64).max(1) * 10);
+                .filter(|&ms| ms > 0)
+                .map(|ms| (((ms as u64) + 5) / 10).max(1) * 10);
             (name, addr, brand, ping)
         } else {
             (None, None, None, None)
@@ -116,7 +116,7 @@ impl Game<'_> {
         let biome = self
             .player
             .as_ref()
-            .and_then(|p| self.biome_name_at(p.pos))
+            .and_then(|p| self.biome_name_at(p.position))
             .map(|raw| {
                 let name = raw.strip_prefix("minecraft:").unwrap_or(&raw);
                 name.split('_')

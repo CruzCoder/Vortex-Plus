@@ -8361,7 +8361,7 @@ impl Launcher {
                         "Enable Discord Rich Presence",
                         "Show detailed Volt+ status on Discord (mode, server, dimension, players, biome & health)",
                         SettingControl::Toggle(
-                            opts.discord_presence,
+                            opts.extras.discord_presence,
                             Action::ToggleDiscordPresence,
                         ),
                     ),

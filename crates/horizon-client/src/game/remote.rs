@@ -848,7 +848,8 @@ impl Game<'_> {
             },
             |a| (a.name.clone(), a.uuid),
         );
-        self.server_packs_connect(local.is_none().then_some(address), user);
+        let is_local = local.is_some();
+        self.server_packs_connect((!is_local).then_some(address), user);
         let session = match local {
             Some(pipe) => {
                 Session::connect_local(pipe, name, info.clone(), lang.clone(), root.clone())
@@ -978,7 +979,7 @@ impl Game<'_> {
                     }
                 };
             });
-        let server_display_name = if local.is_none() {
+        let server_display_name = if !is_local {
             let file = horizon_client::multiplayer::servers_file(&super::server_packs::saves());
             let target_key = horizon_protocol::servers::parse_address(address)
                 .map(|(h, p)| (h.to_ascii_lowercase(), p));

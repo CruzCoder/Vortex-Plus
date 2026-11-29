@@ -3032,10 +3032,14 @@ impl PackPost {
                 let view = match image {
                     Image::Color(i) => {
                         let side = usize::from(key & 1 << i != 0);
-                        targets.color[i].as_ref().map_or(&self.dummy, |t| &t[side])
+                        targets
+                            .and_then(|t| t.color[i].as_ref())
+                            .map_or(&self.dummy, |t| &t[side])
                     }
                     Image::Custom(k) => self.images[k].view.as_ref().unwrap_or(&self.dummy),
-                    Image::ColorBefore(i) => targets.scratch[i].as_ref().unwrap_or(&self.dummy),
+                    Image::ColorBefore(i) => targets
+                        .and_then(|t| t.scratch[i].as_ref())
+                        .unwrap_or(&self.dummy),
                     Image::CustomBefore(k) => self.images[k].before.as_ref().unwrap_or(&self.dummy),
                 };
                 entries.push(wgpu::BindGroupEntry {
@@ -4370,9 +4374,9 @@ impl PackPost {
         for (_, chunk) in &by_size {
             let attachments: Vec<_> = chunk
                 .iter()
-                .filter_map(|&(b, alt)| attach(view(self.main, b, alt)?, clear_op(b)))
+                .map(|&(b, alt)| view(self.main, b, alt).and_then(|v| attach(v, clear_op(b))))
                 .collect();
-            if attachments.is_empty() {
+            if !attachments.iter().any(Option::is_some) {
                 continue;
             }
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -4426,7 +4430,7 @@ impl PackPost {
                     ..Default::default()
                 });
                 pass.set_pipeline(&self.blit.0);
-                pass.set_bind_group(0, Some(&blit_group), &[]);
+                pass.set_bind_group(0, &blit_group, &[]);
                 pass.draw(0..3, 0..1);
             }
         }

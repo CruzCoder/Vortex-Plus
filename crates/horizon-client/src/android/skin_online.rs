@@ -23,7 +23,65 @@ const MAX_REMOTE_PNG: usize = 2 * 1024 * 1024;
 pub(super) enum Tab {
     Skins,
     Capes,
+    Exclusives,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PasswordTarget {
+    MasterGate,
+    Cape(usize),
+}
+
+const EXCLUSIVES_MASTER_PASSWORD: &str = "Capessss";
+
+#[derive(Clone, Copy)]
+enum ExclusiveAnim {
+    CrimsonCrown,
+    EmeraldCyber,
+    EclipseFlames,
+    ThunderEverywhere,
+    WindFromRight,
+}
+
+struct ExclusiveCapeSpec {
+    title: &'static str,
+    password: &'static str,
+    anim: ExclusiveAnim,
+    base_png: &'static [u8],
+}
+
+const EXCLUSIVE_CAPE_SPECS: [ExclusiveCapeSpec; 5] = [
+    ExclusiveCapeSpec {
+        title: "Ownerz",
+        password: "Sahilop",
+        anim: ExclusiveAnim::CrimsonCrown,
+        base_png: include_bytes!("../../assets/exclusives/ownerz.png"),
+    },
+    ExclusiveCapeSpec {
+        title: "co Ownerz",
+        password: "Kushaladhikari0",
+        anim: ExclusiveAnim::EmeraldCyber,
+        base_png: include_bytes!("../../assets/exclusives/co_ownerz.png"),
+    },
+    ExclusiveCapeSpec {
+        title: "co-Ownerz",
+        password: "Faizanmerijaan",
+        anim: ExclusiveAnim::EclipseFlames,
+        base_png: include_bytes!("../../assets/exclusives/co_ownerz_dash.png"),
+    },
+    ExclusiveCapeSpec {
+        title: "not void..",
+        password: "Mxinspireop",
+        anim: ExclusiveAnim::ThunderEverywhere,
+        base_png: include_bytes!("../../assets/exclusives/not_void.png"),
+    },
+    ExclusiveCapeSpec {
+        title: "Mx inspire",
+        password: "Voidbhaiii",
+        anim: ExclusiveAnim::WindFromRight,
+        base_png: include_bytes!("../../assets/exclusives/mx_inspire.png"),
+    },
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum SkinCategory {
@@ -166,6 +224,13 @@ pub(super) struct SkinOnlineState {
     pub skins: Vec<SkinItem>,
     pub capes: Vec<CapeItem>,
     pub builtin_capes: Vec<CapeItem>,
+    pub exclusive_capes: Vec<CapeItem>,
+    pub exclusives_unlocked: bool,
+    pub unlocked_capes: [bool; 5],
+    pub password_modal: Option<PasswordTarget>,
+    pub password_input: String,
+    pub password_show: bool,
+    pub password_error: Option<String>,
     pub active_query: String,
     generation: u64,
     worker: Option<mpsc::Receiver<FetchUpdate>>,
@@ -214,6 +279,13 @@ impl SkinOnlineState {
             skins: Vec::new(),
             capes: cached_capes,
             builtin_capes: cached_builtin_capes(),
+            exclusive_capes: Vec::new(),
+            exclusives_unlocked: false,
+            unlocked_capes: [false; 5],
+            password_modal: None,
+            password_input: String::new(),
+            password_show: false,
+            password_error: None,
             active_query: String::new(),
             generation: 0,
             worker: None,
@@ -243,11 +315,92 @@ impl SkinOnlineState {
         }
     }
 
+    pub fn open_exclusives(&mut self) -> bool {
+        if self.exclusives_unlocked {
+            if self.exclusive_capes.is_empty() {
+                self.exclusive_capes = cached_exclusive_capes();
+            }
+            self.tab = Tab::Exclusives;
+            self.scroll = 0.0;
+            self.status = "Exclusives unlocked · 5 animated capes".into();
+            true
+        } else {
+            self.password_modal = Some(PasswordTarget::MasterGate);
+            self.password_input.clear();
+            self.password_error = None;
+            false
+        }
+    }
+
+    pub fn open_cape_password_prompt(&mut self, idx: usize) {
+        if idx < EXCLUSIVE_CAPE_SPECS.len() {
+            self.password_modal = Some(PasswordTarget::Cape(idx));
+            self.password_input.clear();
+            self.password_error = None;
+        }
+    }
+
+    pub fn cancel_password_modal(&mut self) {
+        self.password_modal = None;
+        self.password_input.clear();
+        self.password_error = None;
+    }
+
+    pub fn submit_password(&mut self) -> bool {
+        let entered = self.password_input.trim();
+        match self.password_modal {
+            Some(PasswordTarget::MasterGate) => {
+                if entered == EXCLUSIVES_MASTER_PASSWORD {
+                    self.exclusives_unlocked = true;
+                    if self.exclusive_capes.is_empty() {
+                        self.exclusive_capes = cached_exclusive_capes();
+                    }
+                    self.tab = Tab::Exclusives;
+                    self.scroll = 0.0;
+                    self.password_modal = None;
+                    self.password_input.clear();
+                    self.password_error = None;
+                    self.status = "Exclusives unlocked · Enter each cape password to equip".into();
+                    true
+                } else {
+                    self.password_error = Some("Incorrect password for Exclusives.".into());
+                    false
+                }
+            }
+            Some(PasswordTarget::Cape(idx)) => {
+                if let Some(spec) = EXCLUSIVE_CAPE_SPECS.get(idx) {
+                    if entered == spec.password {
+                        self.unlocked_capes[idx] = true;
+                        self.password_modal = None;
+                        self.password_input.clear();
+                        self.password_error = None;
+                        self.status = format!("Unlocked exclusive cape '{}'!", spec.title);
+                        true
+                    } else {
+                        self.password_error =
+                            Some(format!("Incorrect password for '{}'.", spec.title));
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            None => false,
+        }
+    }
+
     pub fn set_tab(&mut self, tab: Tab, query: &str) {
         if self.tab != tab {
             self.tab = tab;
             self.page = 1;
             self.scroll = 0.0;
+            if tab == Tab::Exclusives {
+                if self.exclusive_capes.is_empty() {
+                    self.exclusive_capes = cached_exclusive_capes();
+                }
+                self.status = "Exclusives · 5 animated capes".into();
+                return;
+            }
             if tab == Tab::Capes {
                 if let Some(CachedPage::Capes { items, status }) = self
                     .page_cache
@@ -295,6 +448,9 @@ impl SkinOnlineState {
     }
 
     pub fn fetch_current(&mut self, query: String) {
+        if self.tab == Tab::Exclusives {
+            return;
+        }
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.active_query = query.trim().to_owned();
@@ -334,6 +490,10 @@ impl SkinOnlineState {
 
         self.loading = true;
         match tab {
+            Tab::Exclusives => {
+                self.loading = false;
+                return;
+            }
             Tab::Skins => {
                 self.skins.clear();
                 self.status = if q.is_empty() {
@@ -368,6 +528,7 @@ impl SkinOnlineState {
                     });
                 let _ = tx.send(FetchUpdate::CapesDone { generation, status });
             }
+            Tab::Exclusives => {}
         });
     }
 
@@ -383,7 +544,10 @@ impl SkinOnlineState {
     }
 
     fn start_prefetch_key(&mut self, next: PageCacheKey) {
-        if self.prefetch_worker.is_some() || self.page_cache.contains_key(&next) {
+        if next.tab == Tab::Exclusives
+            || self.prefetch_worker.is_some()
+            || self.page_cache.contains_key(&next)
+        {
             return;
         }
         let key_clone = next.clone();
@@ -401,7 +565,7 @@ impl SkinOnlineState {
                     );
                     CachedPage::Skins { items, status }
                 }
-                Tab::Capes => {
+                Tab::Capes | Tab::Exclusives => {
                     let mut items = Vec::new();
                     let status = fetch_capes_streaming(
                         key_clone.cape_filter,
@@ -525,6 +689,7 @@ impl SkinOnlineState {
 
     pub fn is_animating(&self) -> bool {
         self.loading
+            || self.tab == Tab::Exclusives
             || (self.tab == Tab::Capes && self.visible_capes().iter().any(|(_, c)| c.is_animated))
     }
 
@@ -584,6 +749,26 @@ impl SkinOnlineState {
                     self.builtin_capes.get(index - self.capes.len()).cloned()
                 };
                 let Some(item) = item else {
+                    return;
+                };
+                match wardrobe.equip_online_cape(&item.title, &item.png_bytes) {
+                    Ok(()) => {
+                        self.last_equip_title = Some(item.title.clone());
+                        self.syncing_equip = wardrobe.is_busy();
+                        self.status = wardrobe.status_note().to_owned();
+                    }
+                    Err(e) => {
+                        self.syncing_equip = false;
+                        self.status = e;
+                    }
+                }
+            }
+            Tab::Exclusives => {
+                if !self.exclusives_unlocked || self.unlocked_capes.get(index) != Some(&true) {
+                    self.open_cape_password_prompt(index);
+                    return;
+                }
+                let Some(item) = self.exclusive_capes.get(index).cloned() else {
                     return;
                 };
                 match wardrobe.equip_online_cape(&item.title, &item.png_bytes) {
@@ -659,7 +844,7 @@ impl SkinOnlineState {
         let compact_header = inner_w < 640.0;
         if inner_w >= 680.0 {
             let status_fit =
-                ui.fit_text(Face::Regular, 10.0, &self.status, (inner_w - 580.0).max(80.0));
+                ui.fit_text(Face::Regular, 10.0, &self.status, (inner_w - 690.0).max(80.0));
             ui.text(
                 Face::Regular,
                 10.0,
@@ -674,21 +859,32 @@ impl SkinOnlineState {
             );
         }
 
-        // Top-right Controls (or Row 2 when compact): Skins | Capes | Wavey Capes | FPS (when Capes)
+        // Top-right Controls (or Row 2 when compact): Exclusives | Skins | Capes | Wavey Capes | FPS (when Capes/Exclusives)
+        let show_fps = matches!(self.tab, Tab::Capes | Tab::Exclusives);
         let ctrl_row_y = if compact_header { 54.0 } else { 16.0 };
         let ctrl_h = if compact_header { 28.0 } else { 32.0 };
         if compact_header {
             let mut lx = pad + 4.0;
-            let count_btns = if self.tab == Tab::Capes { 4.0 } else { 3.0 };
-            let gap = 6.0;
-            let unit_w = ((inner_w - 8.0 - gap * (count_btns - 1.0)) / count_btns).max(58.0);
-            let skins_w = unit_w * 0.85;
-            let capes_w = unit_w * 0.85;
-            let wavey_w = if self.tab == Tab::Capes {
-                unit_w * 1.35
+            let count_btns = if show_fps { 5.0 } else { 4.0 };
+            let gap = 5.0;
+            let unit_w = ((inner_w - 8.0 - gap * (count_btns - 1.0)) / count_btns).max(48.0);
+            let excl_w = unit_w * 1.08;
+            let skins_w = unit_w * 0.80;
+            let capes_w = unit_w * 0.82;
+            let wavey_w = if show_fps {
+                unit_w * 1.25
             } else {
-                inner_w - 8.0 - skins_w - capes_w - gap * 2.0
+                inner_w - 8.0 - excl_w - skins_w - capes_w - gap * 3.0
             };
+            button(
+                ui,
+                targets,
+                [lx, ctrl_row_y, excl_w, ctrl_h],
+                "Exclusives",
+                Action::SkinOnlineExclusivesOpen,
+                self.tab == Tab::Exclusives,
+            );
+            lx += excl_w + gap;
             button(
                 ui,
                 targets,
@@ -719,9 +915,9 @@ impl SkinOnlineState {
                 Action::SkinOnlineToggleWavey,
                 wardrobe.wavey_capes(),
             );
-            if self.tab == Tab::Capes {
+            if show_fps {
                 lx += wavey_w + gap;
-                let fps_w = (w - pad - 4.0 - lx).max(54.0);
+                let fps_w = (w - pad - 4.0 - lx).max(48.0);
                 button(
                     ui,
                     targets,
@@ -733,7 +929,7 @@ impl SkinOnlineState {
             }
         } else {
             let mut rx = w - pad - 4.0;
-            if self.tab == Tab::Capes {
+            if show_fps {
                 let fps_w = 72.0;
                 rx -= fps_w;
                 button(
@@ -784,6 +980,18 @@ impl SkinOnlineState {
                 Action::SkinOnlineTab(false),
                 self.tab == Tab::Skins,
             );
+            rx -= 8.0;
+
+            let excl_w = 104.0;
+            rx -= excl_w;
+            button(
+                ui,
+                targets,
+                [rx, ctrl_row_y, excl_w, ctrl_h],
+                "Exclusives",
+                Action::SkinOnlineExclusivesOpen,
+                self.tab == Tab::Exclusives,
+            );
         }
 
         let div_y = if compact_header { 88.0 } else { 56.0 };
@@ -822,7 +1030,7 @@ impl SkinOnlineState {
             Action::WardrobeRotate(1),
             false,
         );
-        if self.tab == Tab::Capes {
+        if matches!(self.tab, Tab::Capes | Tab::Exclusives) {
             button(
                 ui,
                 targets,
@@ -850,126 +1058,172 @@ impl SkinOnlineState {
             );
         }
 
-        // Right Column: Search, Filter Pills, Scrollable Grid, Pagination
+        // Right Column: Search/Filter (Skins & Capes) OR Exclusives Banner + Scrollable Grid
         let right_x = left_x + left_w + 12.0;
         let right_w = (inner_w - left_w - 12.0).max(200.0);
 
-        // Search row
-        let search_btn_w = 72.0;
-        let refresh_btn_w = 78.0;
-        let field_w = (right_w - search_btn_w - refresh_btn_w - 14.0).max(90.0);
-        ui.text_field(
-            right_x,
-            body_top,
-            field_w,
-            38.0,
-            if self.tab == Tab::Skins {
-                "Search SkinMC or Minecraft username"
-            } else {
-                "Search cape name or player username"
-            },
-            query,
-            if self.tab == Tab::Skins {
-                "e.g. Dream, Knight, Cyberpunk..."
-            } else {
-                "e.g. Flame, Migrator, Notching..."
-            },
-            editing == Some("skin_online_search"),
-        );
-        targets.push((
-            [right_x, body_top, field_w, 38.0],
-            Action::Field("skin_online_search"),
-        ));
-        button(
-            ui,
-            targets,
-            [right_x + field_w + 6.0, body_top, search_btn_w, 38.0],
-            "Search",
-            Action::SkinOnlineSearch,
-            true,
-        );
-        button(
-            ui,
-            targets,
-            [
-                right_x + field_w + search_btn_w + 12.0,
+        let (grid_top, footer_h) = if self.tab == Tab::Exclusives {
+            let unlocked_n = self.unlocked_capes.iter().filter(|u| **u).count();
+            ui.rounded(right_x, body_top, right_w, 42.0, 12.0, theme.surface_dim);
+            ui.border(right_x, body_top, right_w, 42.0, 12.0, theme.border);
+            ui.text(
+                Face::SemiBold,
+                13.5,
+                right_x + 12.0,
+                body_top + 6.0,
+                theme.text_primary,
+                "Exclusives Collection · 5 Animated Capes",
+            );
+            ui.text_clipped(
+                Face::Regular,
+                10.5,
+                right_x + 12.0,
+                body_top + 23.0,
+                (right_w - 130.0).max(80.0),
+                theme.accent,
+                "Tap Unlock on any cape and enter its secret password to equip.",
+            );
+            let badge_w = 96.0;
+            ui.rounded(
+                right_x + right_w - badge_w - 8.0,
+                body_top + 9.0,
+                badge_w,
+                24.0,
+                12.0,
+                theme.accent_soft,
+            );
+            ui.centered_fit(
+                Face::SemiBold,
+                10.5,
+                [right_x + right_w - badge_w - 8.0, body_top + 9.0, badge_w, 24.0],
+                theme.accent,
+                &format!("{unlocked_n} / 5 Unlocked"),
+            );
+            (body_top + 48.0, 0.0)
+        } else {
+            // Search row
+            let search_btn_w = 72.0;
+            let refresh_btn_w = 78.0;
+            let field_w = (right_w - search_btn_w - refresh_btn_w - 14.0).max(90.0);
+            ui.text_field(
+                right_x,
                 body_top,
-                refresh_btn_w,
+                field_w,
                 38.0,
-            ],
-            "Refresh",
-            Action::SkinOnlineRefresh,
-            false,
-        );
+                if self.tab == Tab::Skins {
+                    "Search SkinMC or Minecraft username"
+                } else {
+                    "Search cape name or player username"
+                },
+                query,
+                if self.tab == Tab::Skins {
+                    "e.g. Dream, Knight, Cyberpunk..."
+                } else {
+                    "e.g. Flame, Migrator, Notching..."
+                },
+                editing == Some("skin_online_search"),
+            );
+            targets.push((
+                [right_x, body_top, field_w, 38.0],
+                Action::Field("skin_online_search"),
+            ));
+            button(
+                ui,
+                targets,
+                [right_x + field_w + 6.0, body_top, search_btn_w, 38.0],
+                "Search",
+                Action::SkinOnlineSearch,
+                true,
+            );
+            button(
+                ui,
+                targets,
+                [
+                    right_x + field_w + search_btn_w + 12.0,
+                    body_top,
+                    refresh_btn_w,
+                    38.0,
+                ],
+                "Refresh",
+                Action::SkinOnlineRefresh,
+                false,
+            );
 
-        // Filter row
-        let filter_y = body_top + 44.0;
-        let mut fx = right_x;
-        match self.tab {
-            Tab::Skins => {
-                for (label, cat) in [
-                    ("Trending", SkinCategory::Trending),
-                    ("Popular", SkinCategory::Popular),
-                    ("Latest", SkinCategory::Latest),
-                ] {
-                    let bw = 86.0;
-                    button(
-                        ui,
-                        targets,
-                        [fx, filter_y, bw, 28.0],
-                        label,
-                        Action::SkinOnlineSkinCategory(cat),
-                        self.skin_cat == cat,
-                    );
-                    fx += bw + 6.0;
-                }
-            }
-            Tab::Capes => {
-                for (label, kf) in [
-                    ("All", CapeKindFilter::All),
-                    ("Animated", CapeKindFilter::Animated),
-                    ("Plain", CapeKindFilter::Plain),
-                ] {
-                    let bw = 78.0;
-                    button(
-                        ui,
-                        targets,
-                        [fx, filter_y, bw, 28.0],
-                        label,
-                        Action::SkinOnlineCapeFilter(kf),
-                        self.cape_filter == kf,
-                    );
-                    fx += bw + 6.0;
-                }
-                fx += 6.0;
-                for (label, sf) in [
-                    ("All Sites", CapeSourceFilter::All),
-                    ("KLauncher", CapeSourceFilter::KLauncher),
-                    ("SkinMC", CapeSourceFilter::SkinMc),
-                ] {
-                    let bw = 82.0;
-                    if fx + bw <= right_x + right_w {
+            // Filter row
+            let filter_y = body_top + 44.0;
+            let mut fx = right_x;
+            match self.tab {
+                Tab::Skins => {
+                    for (label, cat) in [
+                        ("Trending", SkinCategory::Trending),
+                        ("Popular", SkinCategory::Popular),
+                        ("Latest", SkinCategory::Latest),
+                    ] {
+                        let bw = 86.0;
                         button(
                             ui,
                             targets,
                             [fx, filter_y, bw, 28.0],
                             label,
-                            Action::SkinOnlineCapeSource(sf),
-                            self.cape_source == sf,
+                            Action::SkinOnlineSkinCategory(cat),
+                            self.skin_cat == cat,
                         );
                         fx += bw + 6.0;
                     }
                 }
+                Tab::Capes => {
+                    for (label, kf) in [
+                        ("All", CapeKindFilter::All),
+                        ("Animated", CapeKindFilter::Animated),
+                        ("Plain", CapeKindFilter::Plain),
+                    ] {
+                        let bw = 78.0;
+                        button(
+                            ui,
+                            targets,
+                            [fx, filter_y, bw, 28.0],
+                            label,
+                            Action::SkinOnlineCapeFilter(kf),
+                            self.cape_filter == kf,
+                        );
+                        fx += bw + 6.0;
+                    }
+                    fx += 6.0;
+                    for (label, sf) in [
+                        ("All Sites", CapeSourceFilter::All),
+                        ("KLauncher", CapeSourceFilter::KLauncher),
+                        ("SkinMC", CapeSourceFilter::SkinMc),
+                    ] {
+                        let bw = 82.0;
+                        if fx + bw <= right_x + right_w {
+                            button(
+                                ui,
+                                targets,
+                               [fx, filter_y, bw, 28.0],
+                                label,
+                                Action::SkinOnlineCapeSource(sf),
+                                self.cape_source == sf,
+                            );
+                            fx += bw + 6.0;
+                        }
+                    }
+                }
+                Tab::Exclusives => {}
             }
-        }
+            (filter_y + 34.0, 34.0)
+        };
 
         // Scrollable Grid Area
-        let grid_top = filter_y + 34.0;
-        let footer_h = 34.0;
-        let grid_bottom = (body_bottom - footer_h - 6.0).max(grid_top + 60.0);
+        let grid_bottom = if footer_h > 0.0 {
+            (body_bottom - footer_h - 6.0).max(grid_top + 60.0)
+        } else {
+            (body_bottom - 4.0).max(grid_top + 60.0)
+        };
         let grid_h = grid_bottom - grid_top;
 
-        let cols = if right_w >= 660.0 {
+        let cols = if self.tab == Tab::Exclusives {
+            if right_w >= 540.0 { 3usize } else { 2usize }
+        } else if right_w >= 660.0 {
             4usize
         } else if right_w >= 430.0 {
             3
@@ -984,6 +1238,7 @@ impl SkinOnlineState {
         let item_count = match self.tab {
             Tab::Skins => self.skins.len(),
             Tab::Capes => self.visible_capes().len(),
+            Tab::Exclusives => self.exclusive_capes.len(),
         };
 
         let total_rows = item_count.div_ceil(cols);
@@ -1022,14 +1277,17 @@ impl SkinOnlineState {
             } else {
                 Vec::new()
             };
+            let exclusive_capes = &self.exclusive_capes;
+            let unlocked_capes = self.unlocked_capes;
             let push_clipped_button =
                 |ui: &mut Ui,
                  targets: &mut Vec<([f32; 4], Action)>,
                  btn_rect: [f32; 4],
                  label: &str,
-                 action: Action| {
+                 action: Action,
+                 accent: bool| {
                     let before = targets.len();
-                    button(ui, targets, btn_rect, label, action, true);
+                    button(ui, targets, btn_rect, label, action, accent);
                     for (r, _) in &mut targets[before..] {
                         let y0 = r[1].max(grid_top);
                         let y1 = (r[1] + r[3]).min(grid_bottom);
@@ -1119,6 +1377,7 @@ impl SkinOnlineState {
                             btn_rect,
                             if is_equipped { "Equipped" } else { "Equip" },
                             Action::SkinOnlineEquip(i),
+                            true,
                         );
                     }
                 }
@@ -1229,37 +1488,267 @@ impl SkinOnlineState {
                             btn_rect,
                             if is_equipped { "Equipped" } else { "Equip" },
                             Action::SkinOnlineEquip(*real_idx),
+                            true,
                         );
+                    }
+                }
+                Tab::Exclusives => {
+                    for (i, item) in exclusive_capes.iter().enumerate() {
+                        let col = i % cols;
+                        let r = i / cols;
+                        let cx = right_x + col as f32 * (card_w + col_gap);
+                        let cy = grid_top + r as f32 * (card_h + row_gap) - self.scroll;
+                        if cy + card_h <= grid_top || cy >= grid_bottom {
+                            continue;
+                        }
+                        let is_unlocked = unlocked_capes.get(i).copied().unwrap_or(false);
+                        let is_equipped = is_unlocked && last_equip.is_some_and(|t| t == item.title);
+                        ui.rounded(
+                            cx,
+                            cy,
+                            card_w,
+                            card_h,
+                            12.0,
+                            if is_equipped {
+                                theme.surface_selected
+                            } else {
+                                theme.surface_dim
+                            },
+                        );
+                        ui.stroke_rounded(
+                            cx,
+                            cy,
+                            card_w,
+                            card_h,
+                            12.0,
+                            if is_equipped || is_unlocked { 1.6 } else { 1.0 },
+                            if is_equipped || is_unlocked {
+                                theme.accent
+                            } else {
+                                theme.border
+                            },
+                        );
+
+                        // Animated HD cape miniature (40x64 -> 50x80)
+                        let thumb_x = cx + 10.0;
+                        let thumb_y = cy + 14.0;
+                        let thumb_w = 50.0;
+                        let thumb_h = 80.0;
+                        ui.rounded(
+                            thumb_x - 3.0,
+                            thumb_y - 3.0,
+                            thumb_w + 6.0,
+                            thumb_h + 6.0,
+                            8.0,
+                            theme.surface,
+                        );
+                        if !item.frame_runs.is_empty() {
+                            let f_idx = ((anim_elapsed * cape_fps) as usize) % item.frame_runs.len();
+                            draw_runs(
+                                ui,
+                                &item.frame_runs[f_idx],
+                                thumb_x,
+                                thumb_y,
+                                thumb_w,
+                                thumb_h,
+                            );
+                        }
+
+                        let tx = thumb_x + thumb_w + 10.0;
+                        let tw = (cx + card_w - tx - 10.0).max(50.0);
+                        let title_fit = ui.fit_text(Face::SemiBold, 12.5, &item.title, tw);
+                        ui.text(
+                            Face::SemiBold,
+                            12.5,
+                            tx,
+                            cy + 12.0,
+                            theme.text_primary,
+                            &title_fit,
+                        );
+                        let kind_tag = format!("Exclusive · {}f", item.frames);
+                        let sub_fit = ui.fit_text(Face::Regular, 9.5, &kind_tag, tw);
+                        ui.text(Face::Regular, 9.5, tx, cy + 32.0, theme.accent, &sub_fit);
+
+                        let lock_note = if is_unlocked {
+                            "Unlocked · Ready"
+                        } else {
+                            "Password Locked"
+                        };
+                        let note_fit = ui.fit_text(Face::Regular, 9.5, lock_note, tw);
+                        ui.text(
+                            Face::Regular,
+                            9.5,
+                            tx,
+                            cy + 49.0,
+                            if is_unlocked {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            },
+                            &note_fit,
+                        );
+
+                        let btn_rect = [tx, cy + card_h - 38.0, tw, 28.0];
+                        if is_unlocked {
+                            push_clipped_button(
+                                ui,
+                                targets,
+                                btn_rect,
+                                if is_equipped { "Equipped" } else { "Equip" },
+                                Action::SkinOnlineEquip(i),
+                                true,
+                            );
+                        } else {
+                            push_clipped_button(
+                                ui,
+                                targets,
+                                btn_rect,
+                                "Unlock",
+                                Action::SkinOnlineExclusivesUnlockPrompt(i),
+                                false,
+                            );
+                        }
                     }
                 }
             });
         }
 
-        // Pagination footer
-        let foot_y = body_bottom - footer_h;
-        button(
-            ui,
-            targets,
-            [right_x, foot_y, 88.0, 30.0],
-            "Prev Page",
-            Action::SkinOnlinePage(-1),
-            false,
-        );
-        ui.centered_fit(
-            Face::Medium,
-            11.5,
-            [right_x + 94.0, foot_y, 120.0, 30.0],
-            theme.text_muted,
-            &format!("Page {}", self.page),
-        );
-        button(
-            ui,
-            targets,
-            [right_x + 220.0, foot_y, 88.0, 30.0],
-            "Next Page",
-            Action::SkinOnlinePage(1),
-            false,
-        );
+        // Pagination footer (Skins & Capes only)
+        if footer_h > 0.0 {
+            let foot_y = body_bottom - footer_h;
+            button(
+                ui,
+                targets,
+                [right_x, foot_y, 88.0, 30.0],
+                "Prev Page",
+                Action::SkinOnlinePage(-1),
+                false,
+            );
+            ui.centered_fit(
+                Face::Medium,
+                11.5,
+                [right_x + 94.0, foot_y, 120.0, 30.0],
+                theme.text_muted,
+                &format!("Page {}", self.page),
+            );
+            button(
+                ui,
+                targets,
+                [right_x + 220.0, foot_y, 88.0, 30.0],
+                "Next Page",
+                Action::SkinOnlinePage(1),
+                false,
+            );
+        }
+
+        // Password modal for Exclusives gate or individual exclusive capes
+        if let Some(target) = self.password_modal {
+            targets.clear();
+            ui.fill(0.0, 0.0, w, full_h, 0xC607_0B10);
+            let mw = (w - 44.0).clamp(280.0, 400.0);
+            let mh = if self.password_error.is_some() { 216.0 } else { 196.0 };
+            let mx = (w - mw) * 0.5;
+            let my = ime_top_dp
+                .map(|top| (top - mh - 12.0).max(12.0))
+                .unwrap_or_else(|| (full_h - mh) * 0.5);
+            ui.rounded(mx, my, mw, mh, 18.0, theme.surface);
+            ui.stroke_rounded(mx, my, mw, mh, 18.0, 1.6, theme.accent);
+
+            let (modal_title, modal_sub) = match target {
+                PasswordTarget::MasterGate => (
+                    "Exclusives Access".to_owned(),
+                    "Enter the master password to unlock Exclusives.".to_owned(),
+                ),
+                PasswordTarget::Cape(idx) => {
+                    let name = EXCLUSIVE_CAPE_SPECS
+                        .get(idx)
+                        .map_or("Exclusive Cape", |s| s.title);
+                    (
+                        format!("Unlock {name}"),
+                        format!("Enter the exclusive password for {name}."),
+                    )
+                }
+            };
+            ui.text_clipped(
+                Face::SemiBold,
+                18.0,
+                mx + 20.0,
+                my + 18.0,
+                mw - 40.0,
+                theme.text_primary,
+                &modal_title,
+            );
+            ui.text_clipped(
+                Face::Regular,
+                12.0,
+                mx + 20.0,
+                my + 44.0,
+                mw - 40.0,
+                theme.text_muted,
+                &modal_sub,
+            );
+
+            let show_btn_w = 58.0;
+            let field_w = (mw - 40.0 - show_btn_w - 8.0).max(140.0);
+            let shown_pw = if self.password_show {
+                self.password_input.clone()
+            } else {
+                "•".repeat(self.password_input.chars().count())
+            };
+            ui.text_field(
+                mx + 20.0,
+                my + 74.0,
+                field_w,
+                40.0,
+                "Password",
+                &shown_pw,
+                "Tap to enter password...",
+                editing == Some("exclusives_pw"),
+            );
+            targets.push((
+                [mx + 20.0, my + 74.0, field_w, 40.0],
+                Action::Field("exclusives_pw"),
+            ));
+            button(
+                ui,
+                targets,
+                [mx + 20.0 + field_w + 8.0, my + 74.0, show_btn_w, 40.0],
+                if self.password_show { "Hide" } else { "Show" },
+                Action::SkinOnlineExclusivesToggleShowPassword,
+                false,
+            );
+
+            if let Some(err) = &self.password_error {
+                ui.text_clipped(
+                    Face::Medium,
+                    11.5,
+                    mx + 20.0,
+                    my + 122.0,
+                    mw - 40.0,
+                    0xFFFF_6B6B,
+                    err,
+                );
+            }
+
+            let btn_w = (mw - 40.0 - 10.0) * 0.5;
+            let btn_y = my + mh - 50.0;
+            button(
+                ui,
+                targets,
+                [mx + 20.0, btn_y, btn_w, 34.0],
+                "Cancel",
+                Action::SkinOnlineExclusivesCancelPassword,
+                false,
+            );
+            button(
+                ui,
+                targets,
+                [mx + 20.0 + btn_w + 10.0, btn_y, btn_w, 34.0],
+                "Unlock",
+                Action::SkinOnlineExclusivesSubmitPassword,
+                true,
+            );
+        }
     }
 }
 
@@ -1342,6 +1831,32 @@ fn extract_cape_front_runs(sheet: &image::RgbaImage, frames: usize, frame_idx: u
     pack_runs(&pixels, 10, 16)
 }
 
+fn extract_cape_front_runs_hd(
+    sheet: &image::RgbaImage,
+    frames: usize,
+    frame_idx: usize,
+    out_w: usize,
+    out_h: usize,
+) -> Vec<([f32; 4], u32)> {
+    let w = sheet.width().max(1);
+    let h = sheet.height().max(1);
+    let frame_h = (h / frames.max(1) as u32).max(1);
+    let y0 = frame_idx as u32 * frame_h;
+    let mut pixels = vec![[0u8; 4]; out_w * out_h];
+    for py in 0..out_h {
+        let sy = (y0 + ((1 + py as u32 * 16 / out_h as u32) * frame_h) / 32
+            + (py as u32 * 16 % out_h as u32) * frame_h / (32 * out_h as u32))
+            .min(h - 1);
+        for px in 0..out_w {
+            let sx = (((1 + px as u32 * 10 / out_w as u32) * w) / 64
+                + (px as u32 * 10 % out_w as u32) * w / (64 * out_w as u32))
+                .min(w - 1);
+            pixels[py * out_w + px] = sheet.get_pixel(sx, sy).0;
+        }
+    }
+    pack_runs(&pixels, out_w, out_h)
+}
+
 fn make_cape_item(
     title: String,
     subtitle: String,
@@ -1357,7 +1872,11 @@ fn make_cape_item(
         } else {
             (i * frames) / preview_count
         };
-        frame_runs.push(extract_cape_front_runs(&sheet, frames, f_idx));
+        if source == "Exclusive" && sheet.width() >= 256 {
+            frame_runs.push(extract_cape_front_runs_hd(&sheet, frames, f_idx, 40, 64));
+        } else {
+            frame_runs.push(extract_cape_front_runs(&sheet, frames, f_idx));
+        }
     }
     Some(CapeItem {
         title,
@@ -1978,6 +2497,296 @@ fn build_builtin_capes() -> Vec<CapeItem> {
         if let Some(bytes) = encode_rgba_png(&img)
             && let Some(item) =
                 make_cape_item(title.into(), "Built-in Static".into(), "Built-in", bytes)
+        {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn cached_exclusive_capes() -> Vec<CapeItem> {
+    static EXCLUSIVES: OnceLock<Vec<CapeItem>> = OnceLock::new();
+    EXCLUSIVES.get_or_init(build_exclusive_capes).clone()
+}
+
+fn clamp_u8(v: f32) -> u8 {
+    v.round().clamp(0.0, 255.0) as u8
+}
+
+fn blend_rgb(dst: [u8; 3], src: [u8; 3], t: f32) -> [u8; 3] {
+    let a = t.clamp(0.0, 1.0);
+    [
+        clamp_u8(dst[0] as f32 * (1.0 - a) + src[0] as f32 * a),
+        clamp_u8(dst[1] as f32 * (1.0 - a) + src[1] as f32 * a),
+        clamp_u8(dst[2] as f32 * (1.0 - a) + src[2] as f32 * a),
+    ]
+}
+
+fn add_glow(dst: [u8; 3], add: [u8; 3], amount: f32) -> [u8; 3] {
+    let a = amount.max(0.0);
+    [
+        clamp_u8(dst[0] as f32 + add[0] as f32 * a),
+        clamp_u8(dst[1] as f32 + add[1] as f32 * a),
+        clamp_u8(dst[2] as f32 + add[2] as f32 * a),
+    ]
+}
+
+fn sample_rgba_bilinear(img: &image::RgbaImage, fx: f32, fy: f32) -> [u8; 3] {
+    let w = img.width().max(1) as f32;
+    let h = img.height().max(1) as f32;
+    let x = fx.clamp(0.0, w - 1.001);
+    let y = fy.clamp(0.0, h - 1.001);
+    let x0 = x.floor() as u32;
+    let y0 = y.floor() as u32;
+    let x1 = (x0 + 1).min(img.width() - 1);
+    let y1 = (y0 + 1).min(img.height() - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let p00 = img.get_pixel(x0, y0).0;
+    let p10 = img.get_pixel(x1, y0).0;
+    let p01 = img.get_pixel(x0, y1).0;
+    let p11 = img.get_pixel(x1, y1).0;
+    let mut out = [0u8; 3];
+    for c in 0..3 {
+        let top = p00[c] as f32 * (1.0 - tx) + p10[c] as f32 * tx;
+        let bot = p01[c] as f32 * (1.0 - tx) + p11[c] as f32 * tx;
+        out[c] = clamp_u8(top * (1.0 - ty) + bot * ty);
+    }
+    out
+}
+
+fn draw_thunder_bolt(
+    buf: &mut [[u8; 3]],
+    w: usize,
+    h: usize,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    seed: u32,
+    core: [u8; 3],
+    halo: [u8; 3],
+    intensity: f32,
+) {
+    let steps = 18usize;
+    let mut prev_x = x0;
+    let mut prev_y = y0;
+    for s in 1..=steps {
+        let t = s as f32 / steps as f32;
+        let hval = (seed.wrapping_mul(1_103_515_245).wrapping_add(s as u32 * 12_345)) & 0xFFFF;
+        let jitter = ((hval as f32 / 65535.0) - 0.5) * 6.5 * (1.0 - (t - 0.5).abs() * 1.4);
+        let nx = x0 + (x1 - x0) * t + jitter;
+        let ny = y0 + (y1 - y0) * t;
+        for p in 0..=4 {
+            let pt = p as f32 / 4.0;
+            let px = prev_x + (nx - prev_x) * pt;
+            let py = prev_y + (ny - prev_y) * pt;
+            for dy in -2i32..=2 {
+                for dx in -2i32..=2 {
+                    let ix = px.round() as i32 + dx;
+                    let iy = py.round() as i32 + dy;
+                    if ix >= 0 && ix < w as i32 && iy >= 0 && iy < h as i32 {
+                        let d2 = (dx * dx + dy * dy) as f32;
+                        let idx = iy as usize * w + ix as usize;
+                        if d2 <= 0.5 {
+                            buf[idx] = add_glow(buf[idx], core, intensity);
+                        } else if d2 <= 4.5 {
+                            buf[idx] = add_glow(buf[idx], halo, intensity * (0.65 / (1.0 + d2)));
+                        }
+                    }
+                }
+            }
+        }
+        prev_x = nx;
+        prev_y = ny;
+    }
+}
+
+fn build_exclusive_capes() -> Vec<CapeItem> {
+    let mut out = Vec::with_capacity(EXCLUSIVE_CAPE_SPECS.len());
+    let frames = 12u32;
+    let frame_w = 256u32;
+    let frame_h = 128u32;
+    let fw = 40usize;
+    let fh = 64usize;
+
+    for spec in &EXCLUSIVE_CAPE_SPECS {
+        let Ok(decoded) = image::load_from_memory(spec.base_png) else {
+            continue;
+        };
+        let base_img = decoded.to_rgba8();
+        let bw = base_img.width() as f32;
+        let bh = base_img.height() as f32;
+        let mut sheet = image::RgbaImage::new(frame_w, frame_h * frames);
+
+        for f in 0..frames {
+            let t = f as f32 / frames as f32;
+            let phase = t * std::f32::consts::TAU;
+            let mut front = vec![[0u8; 3]; fw * fh];
+
+            // 1. Sample & animate the 40x64 front face
+            for py in 0..fh {
+                let fy_norm = py as f32 / fh as f32;
+                for px in 0..fw {
+                    let fx_norm = px as f32 / fw as f32;
+                    let mut rgb = match spec.anim {
+                        ExclusiveAnim::WindFromRight => {
+                            // Wind blowing from right side: gently sway the crowned character left-right
+                            let base_rgb = sample_rgba_bilinear(&base_img, fx_norm * bw, fy_norm * bh);
+                            let is_sky = |c: [u8; 3]| c[2] > 165 && c[1] > 125 && c[0] < 95;
+                            // Displace character pixels with height-dependent wind ripple from right to left
+                            let gust = 0.5 + 0.5 * (phase - fy_norm * 3.8).sin();
+                            let push_x = (1.1 + 1.8 * gust) * (1.0 - fy_norm * 0.25);
+                            let sway_y = 0.5 * (phase * 2.0 + fx_norm * 3.0).cos();
+                            let shifted = sample_rgba_bilinear(
+                                &base_img,
+                                (fx_norm * bw) + push_x * (bw / fw as f32),
+                                (fy_norm * bh) + sway_y * (bh / fh as f32),
+                            );
+                            if !is_sky(shifted) {
+                                // Shimmer on golden arm bands / crown when wind catches light
+                                let gold_highlight = (shifted[0] > 160 && shifted[1] > 110 && shifted[2] < 95)
+                                    .then_some(0.22 * (0.5 + 0.5 * (phase + fy_norm * 5.0).sin()))
+                                    .unwrap_or(0.0);
+                                add_glow(shifted, [255, 220, 120], gold_highlight)
+                            } else if is_sky(base_rgb) {
+                                base_rgb
+                            } else {
+                                // Uncovered right edge behind moving character: clean cyan sky gradient
+                                [
+                                    10,
+                                    clamp_u8(168.0 + (1.0 - fy_norm) * 52.0),
+                                    clamp_u8(226.0 + (1.0 - fy_norm) * 28.0),
+                                ]
+                            }
+                        }
+                        _ => sample_rgba_bilinear(&base_img, fx_norm * bw, fy_norm * bh),
+                    };
+
+                    // 2. Per-cape overlays & glow effects
+                    match spec.anim {
+                        ExclusiveAnim::CrimsonCrown => {
+                            let pulse = 0.5 + 0.5 * phase.sin();
+                            let sheen = (0.5 + 0.5 * (fy_norm * 7.0 - phase).sin()).powf(4.0);
+                            let is_red = rgb[0] > rgb[1].saturating_add(30) && rgb[0] > 70;
+                            if is_red {
+                                rgb = add_glow(rgb, [255, 42, 48], 0.28 * pulse + 0.22 * sheen);
+                            }
+                            // Rising golden-crimson embers
+                            for e in 0..6 {
+                                let ex = ((e * 11 + 5) % fw) as f32;
+                                let ey = ((fh as f32 - ((t * fh as f32 + e as f32 * 11.0) % fh as f32)) + fh as f32) % fh as f32;
+                                let dist = ((px as f32 - ex).powi(2) + (py as f32 - ey).powi(2)).sqrt();
+                                if dist < 1.4 {
+                                    rgb = add_glow(rgb, [255, 190, 90], 0.85 * (1.4 - dist));
+                                }
+                            }
+                        }
+                        ExclusiveAnim::EmeraldCyber => {
+                            let wave = (0.5 + 0.5 * (fy_norm * 8.0 + fx_norm * 3.0 - phase).sin()).powf(3.0);
+                            let is_emerald = rgb[1] > rgb[0].saturating_add(15) && rgb[2] > 80;
+                            if is_emerald {
+                                rgb = add_glow(rgb, [70, 255, 215], 0.35 * wave);
+                            }
+                            // Iridescent wing sparkle sweep
+                            if fy_norm > 0.55 {
+                                let prism = (0.5 + 0.5 * (fx_norm * 10.0 - phase * 2.0).cos()).powf(4.0);
+                                rgb = add_glow(rgb, [160, 120, 255], 0.25 * prism);
+                            }
+                        }
+                        ExclusiveAnim::EclipseFlames => {
+                            let dx = fx_norm - 0.5;
+                            let dy = fy_norm - 0.42;
+                            let ring_dist = (dx * dx + dy * dy).sqrt();
+                            if (ring_dist - 0.24).abs() < 0.08 {
+                                let rot = 0.5 + 0.5 * (dy.atan2(dx) * 3.0 - phase).sin();
+                                rgb = add_glow(rgb, [255, 45, 120], 0.40 * rot);
+                            }
+                            if fy_norm > 0.56 {
+                                let flame = (0.5 + 0.5 * (fy_norm * 12.0 + phase - fx_norm * 6.0).sin()).powf(3.0);
+                                rgb = add_glow(rgb, [185, 80, 255], 0.35 * flame);
+                            }
+                        }
+                        ExclusiveAnim::ThunderEverywhere => {
+                            // Periodic bright sky-thunder ambient pulse behind INSPIRE
+                            let flash = if f % 4 == 1 { 0.22 } else if f % 6 == 3 { 0.14 } else { 0.0 };
+                            if flash > 0.0 && rgb[0] < 35 && rgb[1] < 35 && rgb[2] < 35 {
+                                rgb = add_glow(rgb, [85, 165, 255], flash);
+                            }
+                        }
+                        ExclusiveAnim::WindFromRight => {
+                            // Crisp diagonal wind streaks blowing right-to-left
+                            for s in 0..5 {
+                                let streak_y = ((s as f32 * 13.0 + 6.0) % fh as f32);
+                                let head_x = (fw as f32 - ((t * fw as f32 * 1.4 + s as f32 * 9.0) % (fw as f32 + 12.0)));
+                                let dy_s = py as f32 - (streak_y + (px as f32 - head_x) * 0.16);
+                                if dy_s.abs() < 0.7 && px as f32 >= head_x && px as f32 <= head_x + 9.0 {
+                                    let fade = 1.0 - (px as f32 - head_x) / 9.0;
+                                    rgb = blend_rgb(rgb, [225, 250, 255], 0.55 * fade);
+                                }
+                            }
+                        }
+                    }
+
+                    front[py * fw + px] = rgb;
+                }
+            }
+
+            // 3. Draw multi-forked thunderbolts everywhere for `not void..`
+            if matches!(spec.anim, ExclusiveAnim::ThunderEverywhere) {
+                let bolts = [
+                    (37.0, 2.0, 18.0, 24.0, f * 17 + 1, [255, 255, 255], [90, 200, 255]),
+                    (3.0, 4.0, 22.0, 26.0, f * 23 + 3, [255, 235, 240], [255, 55, 75]),
+                    (8.0, 38.0, 34.0, 62.0, f * 31 + 7, [255, 255, 255], [110, 210, 255]),
+                    (35.0, 35.0, 6.0, 60.0, f * 41 + 11, [255, 230, 235], [255, 65, 90]),
+                    (20.0, 1.0, 20.0, 21.0, f * 13 + 5, [255, 255, 255], [140, 225, 255]),
+                ];
+                for (bi, &(x0, y0, x1, y1, seed, core, halo)) in bolts.iter().enumerate() {
+                    if (f as usize + bi) % 2 == 0 || (f as usize + bi) % 3 == 0 {
+                        draw_thunder_bolt(&mut front, fw, fh, x0, y0, x1, y1, seed, core, halo, 0.95);
+                    }
+                }
+            }
+
+            // 4. Write 40x64 front face, back face & trim into 256x128 frame slot
+            let y_off = f * frame_h;
+            for py in 0..fh {
+                for px in 0..fw {
+                    let c = front[py * fw + px];
+                    let rgba = image::Rgba([c[0], c[1], c[2], 255]);
+                    // Front face: x = 4..44, y = 4..68
+                    sheet.put_pixel(4 + px as u32, y_off + 4 + py as u32, rgba);
+                    // Back face: darkened cohesive inner cape (x = 48..88, y = 4..68)
+                    let back = image::Rgba([c[0] / 2, c[1] / 2, c[2] / 2, 255]);
+                    sheet.put_pixel(48 + (fw - 1 - px) as u32, y_off + 4 + py as u32, back);
+                }
+            }
+            // Top / bottom / side edges so 3D cape borders look seamless
+            for py in 0..fh {
+                let left = front[py * fw];
+                let right = front[py * fw + (fw - 1)];
+                for d in 0..4u32 {
+                    sheet.put_pixel(d, y_off + 4 + py as u32, image::Rgba([left[0], left[1], left[2], 255]));
+                    sheet.put_pixel(44 + d, y_off + 4 + py as u32, image::Rgba([right[0], right[1], right[2], 255]));
+                }
+            }
+            for px in 0..fw {
+                let top = front[px];
+                let bot = front[(fh - 1) * fw + px];
+                for d in 0..4u32 {
+                    sheet.put_pixel(4 + px as u32, y_off + d, image::Rgba([top[0], top[1], top[2], 255]));
+                    sheet.put_pixel(4 + px as u32, y_off + 68 + d, image::Rgba([bot[0], bot[1], bot[2], 255]));
+                }
+            }
+        }
+
+        if let Some(bytes) = encode_rgba_png(&sheet)
+            && let Some(item) = make_cape_item(
+                spec.title.into(),
+                "Exclusive Animated".into(),
+                "Exclusive",
+                bytes,
+            )
         {
             out.push(item);
         }

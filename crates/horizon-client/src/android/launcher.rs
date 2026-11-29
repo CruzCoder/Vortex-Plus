@@ -409,6 +409,34 @@ impl Launcher {
                 }
                 horizon_client::osk::Output::Key(_) => {}
             }
+        } else if self.catalog.editing == Some("exclusives_pw") {
+            match output {
+                horizon_client::osk::Output::Text(t) => {
+                    self.skin_online.password_input.push_str(&t);
+                    self.skin_online.password_error = None;
+                }
+                horizon_client::osk::Output::Backspace => {
+                    self.skin_online.password_input.pop();
+                    self.skin_online.password_error = None;
+                }
+                horizon_client::osk::Output::Enter => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                    if self.skin_online.submit_password()
+                        && self.skin_online.tab == skin_online::Tab::Exclusives
+                        && (self.wardrobe.camera.yaw < 70.0 || self.wardrobe.camera.yaw > 290.0)
+                    {
+                        self.wardrobe.camera.yaw = 155.0;
+                        self.wardrobe.camera.pitch = -6.0;
+                        self.wardrobe.preview();
+                    }
+                }
+                horizon_client::osk::Output::Close => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                }
+                horizon_client::osk::Output::Key(_) => {}
+            }
         } else {
             self.catalog.edit(output, &self.home);
         }

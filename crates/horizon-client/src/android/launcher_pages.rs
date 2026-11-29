@@ -652,6 +652,11 @@ pub(super) enum Action {
     SkinOnlineEquip(usize),
     SkinOnlineToggleWavey,
     SkinOnlineCycleFps,
+    SkinOnlineExclusivesOpen,
+    SkinOnlineExclusivesUnlockPrompt(usize),
+    SkinOnlineExclusivesSubmitPassword,
+    SkinOnlineExclusivesCancelPassword,
+    SkinOnlineExclusivesToggleShowPassword,
     MusicCloseSave,
     MusicAddToPlaylist(usize),
     MusicCreatePlaylist,
@@ -11551,6 +11556,7 @@ impl Launcher {
                     "world_search_query" => &self.catalog.world_search_query,
                     "music_query" => &self.catalog.music_query,
                     "skin_online_search" => &self.catalog.skin_online_query,
+                    "exclusives_pw" => &self.skin_online.password_input,
                     "music_new_playlist" => &self.catalog.music_new_playlist_name,
                     _ => &self.catalog.query,
                 };
@@ -12516,6 +12522,42 @@ impl Launcher {
             }
             Some(Action::SkinOnlineCycleFps) => {
                 self.wardrobe.cycle_cape_fps();
+            }
+            Some(Action::SkinOnlineExclusivesOpen) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                if self.skin_online.open_exclusives() {
+                    if self.wardrobe.camera.yaw < 70.0 || self.wardrobe.camera.yaw > 290.0 {
+                        self.wardrobe.camera.yaw = 155.0;
+                        self.wardrobe.camera.pitch = -6.0;
+                        self.wardrobe.preview();
+                    }
+                }
+            }
+            Some(Action::SkinOnlineExclusivesUnlockPrompt(idx)) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.skin_online.open_cape_password_prompt(idx);
+            }
+            Some(Action::SkinOnlineExclusivesSubmitPassword) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                if self.skin_online.submit_password()
+                    && self.skin_online.tab == super::skin_online::Tab::Exclusives
+                    && (self.wardrobe.camera.yaw < 70.0 || self.wardrobe.camera.yaw > 290.0)
+                {
+                    self.wardrobe.camera.yaw = 155.0;
+                    self.wardrobe.camera.pitch = -6.0;
+                    self.wardrobe.preview();
+                }
+            }
+            Some(Action::SkinOnlineExclusivesCancelPassword) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.skin_online.cancel_password_modal();
+            }
+            Some(Action::SkinOnlineExclusivesToggleShowPassword) => {
+                self.skin_online.password_show = !self.skin_online.password_show;
             }
             Some(Action::MusicTab(playlists_tab)) => {
                 self.catalog.music_tab_playlists = playlists_tab;

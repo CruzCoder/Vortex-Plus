@@ -372,8 +372,8 @@ fn profile_modal_rect(w: f32, h: f32, slide: f32) -> [f32; 4] {
 
 fn stroke_dashed_rounded(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
     let r = radius.min(w * 0.4).min(h * 0.4);
-    let dash = 6.0;
-    let gap = 5.0;
+    let dash: f32 = 6.0;
+    let gap: f32 = 5.0;
     let step = dash + gap;
     let mut t = r;
     while t < w - r {

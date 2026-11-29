@@ -1650,20 +1650,14 @@ impl Launcher {
         ui.h = h;
         self.draw_scene_background(&mut ui, w, full_h);
         let top_compact = w < 596.0;
-        let hide_ui_rect = if top_compact {
-            let bg_w = 84.0;
-            let rx0 = (w - 12.0 - bg_w).max(216.0);
-            [rx0, 52.0, bg_w, 34.0]
-        } else {
-            [w - 174.0, 52.0, 162.0, 34.0]
-        };
+        let hide_ui_rect = [w - 68.0, 52.0, 56.0, 24.0];
 
         if self.hide_ui {
             button(
                 &mut ui,
                 &mut self.targets,
                 hide_ui_rect,
-                "Hide UI: ON",
+                "Show UI",
                 Action::ToggleHideUi,
                 true,
             );

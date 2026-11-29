@@ -1144,12 +1144,6 @@ impl Game<'_> {
 
     pub(super) fn volt_extras_quick_action(&mut self, action: VoltQuickAction) {
         match action {
-            VoltQuickAction::ToggleZoom => {
-                self.settings.extras.volt.zoom.enabled = true;
-                self.settings.extras.volt.zoom.active = !self.settings.extras.volt.zoom.active;
-                let on = self.settings.extras.volt.zoom.active;
-                self.volt_push_toast(if on { "Zoom ON" } else { "Zoom OFF" });
-            }
             VoltQuickAction::ToggleFreecam => {
                 let on = !self.extras.volt.freecam_active;
                 self.settings.extras.volt.freecam.enabled = on;
@@ -1163,27 +1157,10 @@ impl Game<'_> {
                 }
                 self.volt_push_toast(if on { "Freecam ON" } else { "Freecam OFF" });
             }
-            VoltQuickAction::ToggleFreelook => {
-                let on = !self.extras.volt.freelook_active;
-                self.settings.extras.volt.freelook.enabled = on;
-                self.settings.extras.volt.freelook.active = on;
-                self.extras.volt.freelook_active = on;
-                if on {
-                    self.extras.volt.freelook_yaw = self.yaw;
-                    self.extras.volt.freelook_pitch = self.pitch;
-                }
-                self.volt_push_toast(if on { "Freelook ON" } else { "Freelook OFF" });
-            }
             VoltQuickAction::ToggleAutoSprint => {
                 let next = !self.settings.extras.volt.auto_sprint.enabled;
                 self.settings.extras.volt.auto_sprint.enabled = next;
                 self.volt_push_toast(if next { "Auto-Sprint ON" } else { "Auto-Sprint OFF" });
-            }
-            VoltQuickAction::ToggleFullbright => {
-                let next = !self.settings.extras.volt.fullbright.enabled;
-                self.settings.extras.volt.fullbright.enabled = next;
-                self.apply_ui_settings();
-                self.volt_push_toast(if next { "Fullbright ON" } else { "Fullbright OFF" });
             }
             VoltQuickAction::SwapChestElytra => self.volt_swap_chestplate_elytra(),
             VoltQuickAction::QuickOffhandTotem => self.volt_quick_offhand_totem(),
@@ -1427,19 +1404,16 @@ impl Game<'_> {
 
     pub(super) fn volt_trigger_mod_use(&mut self, mod_id: u8) {
         match mod_id {
-            4 => self.volt_extras_quick_action(VoltQuickAction::ToggleFreelook),
-            7 => self.volt_extras_quick_action(VoltQuickAction::QuickOffhandTotem),
-            10 => self.volt_extras_quick_action(VoltQuickAction::AddWaypointHere),
-            16 => self.volt_extras_quick_action(VoltQuickAction::ToggleZoom),
-            19 => self.volt_extras_quick_action(VoltQuickAction::CopyCoords),
-            21 => self.volt_extras_quick_action(VoltQuickAction::ToggleChunkBorders),
-            25 => self.volt_extras_quick_action(VoltQuickAction::ToggleFreecam),
-            28 => self.volt_extras_quick_action(VoltQuickAction::RunChatMacro(1)),
-            31 => self.volt_extras_quick_action(VoltQuickAction::SwapChestElytra),
-            33 => self.volt_extras_quick_action(VoltQuickAction::ToggleAutoSprint),
-            36 => self.volt_extras_quick_action(VoltQuickAction::ToggleFullbright),
-            67 => self.volt_extras_quick_action(VoltQuickAction::ResetSessionStats),
-            72 => {
+            6 => self.volt_extras_quick_action(VoltQuickAction::QuickOffhandTotem),
+            9 => self.volt_extras_quick_action(VoltQuickAction::AddWaypointHere),
+            16 => self.volt_extras_quick_action(VoltQuickAction::CopyCoords),
+            18 => self.volt_extras_quick_action(VoltQuickAction::ToggleChunkBorders),
+            22 => self.volt_extras_quick_action(VoltQuickAction::ToggleFreecam),
+            25 => self.volt_extras_quick_action(VoltQuickAction::RunChatMacro(1)),
+            28 => self.volt_extras_quick_action(VoltQuickAction::SwapChestElytra),
+            30 => self.volt_extras_quick_action(VoltQuickAction::ToggleAutoSprint),
+            62 => self.volt_extras_quick_action(VoltQuickAction::ResetSessionStats),
+            66 => {
                 if self.extras.volt.ruler_a.is_none() {
                     self.volt_extras_quick_action(VoltQuickAction::SetRulerPointA);
                 } else if self.extras.volt.ruler_b.is_none() {
@@ -1448,10 +1422,10 @@ impl Game<'_> {
                     self.volt_extras_quick_action(VoltQuickAction::ClearRuler);
                 }
             }
-            73 => self.volt_extras_quick_action(VoltQuickAction::SetHomeWaypoint),
-            79 => self.volt_extras_quick_action(VoltQuickAction::TogglePhotoMode),
-            80 => self.volt_extras_quick_action(VoltQuickAction::ToggleJei),
-            81 => self.volt_extras_quick_action(VoltQuickAction::StartStopTimelapse),
+            67 => self.volt_extras_quick_action(VoltQuickAction::SetHomeWaypoint),
+            73 => self.volt_extras_quick_action(VoltQuickAction::TogglePhotoMode),
+            74 => self.volt_extras_quick_action(VoltQuickAction::ToggleJei),
+            75 => self.volt_extras_quick_action(VoltQuickAction::StartStopTimelapse),
             other => {
                 let cur = volt_mod_enabled(&self.settings.extras.volt, other);
                 set_volt_mod_enabled(&mut self.settings.extras.volt, other, !cur);
@@ -1466,11 +1440,9 @@ impl Game<'_> {
     fn volt_set_hold_mod_active(&mut self, mod_id: u8, active: bool) {
         set_volt_mod_enabled(&mut self.settings.extras.volt, mod_id, active);
         match mod_id {
-            4 => self.settings.extras.volt.freelook.active = active,
-            16 => self.settings.extras.volt.zoom.active = active,
-            25 => self.settings.extras.volt.freecam.active = active,
-            79 => self.settings.extras.volt.photo_mode.active = active,
-            80 => {
+            22 => self.settings.extras.volt.freecam.active = active,
+            73 => self.settings.extras.volt.photo_mode.active = active,
+            74 => {
                 self.extras.volt.jei_open = active;
                 if !active {
                     self.extras.volt.jei_search_focused = false;
@@ -1502,17 +1474,11 @@ impl Game<'_> {
                         if pressed && !repeat {
                             let cur = volt_mod_enabled(&self.settings.extras.volt, id as u8);
                             set_volt_mod_enabled(&mut self.settings.extras.volt, id as u8, !cur);
-                            if id == 4 {
-                                self.settings.extras.volt.freelook.active = !cur;
-                            } else if id == 16 {
-                                self.settings.extras.volt.zoom.active = !cur;
-                            } else if id == 25 {
+                            if id == 22 {
                                 self.settings.extras.volt.freecam.active = !cur;
-                            } else if id == 36 {
-                                self.apply_ui_settings();
-                            } else if id == 79 {
+                            } else if id == 73 {
                                 self.settings.extras.volt.photo_mode.active = !cur;
-                            } else if id == 80 {
+                            } else if id == 74 {
                                 self.extras.volt.jei_open = !cur;
                                 if !self.extras.volt.jei_open {
                                     self.extras.volt.jei_search_focused = false;
@@ -1532,9 +1498,6 @@ impl Game<'_> {
                     VoltKeybindMode::Hold => {
                         if !repeat {
                             self.volt_set_hold_mod_active(id as u8, pressed);
-                            if id == 36 {
-                                self.apply_ui_settings();
-                            }
                         }
                     }
                 }
@@ -1550,7 +1513,7 @@ impl Game<'_> {
                     }
                     VoltKeybindMode::Hold => {
                         if !repeat {
-                            if id == 81 {
+                            if id == 75 {
                                 if pressed && !self.extras.volt.timelapse_active {
                                     self.volt_toggle_timelapse();
                                 } else if !pressed && self.extras.volt.timelapse_active {

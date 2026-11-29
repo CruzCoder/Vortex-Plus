@@ -6320,7 +6320,7 @@ impl TouchUi {
                         if ry + 48.0 < body_top || ry > body_top + body_h {
                             continue;
                         }
-                        let badge_override = if mod_idx == 83 && r == 0 {
+                        let badge_override = if mod_idx == 75 && r == 0 {
                             self.volt_timelapse_status.as_deref()
                         } else {
                             None

@@ -419,9 +419,9 @@ impl Game<'_> {
         }
         let reload = state.stamp.is_some();
         state.stamp = stamp;
-        let Some(renderer) = &mut self.renderer else {
+        if self.renderer.is_none() {
             return;
-        };
+        }
         let path_owned = path.to_path_buf();
         let checked = run_on_large_stack("native-shader-check", move || {
             Pack::read(&path_owned).map_err(|e| vec![e]).and_then(|mut pack| {
@@ -455,6 +455,9 @@ impl Game<'_> {
                     }
                 }
             }
+            let Some(renderer) = &mut self.renderer else {
+                return Err(vec!["renderer unavailable".into()]);
+            };
             let labels = horizon_client::crash::contain(|| {
                 renderer.set_native_shader_pack(Some((report, constants, tags, materials, lights)))
             })
@@ -487,7 +490,11 @@ impl Game<'_> {
                 }
             }
             Err(problems) => {
-                let _ = horizon_client::crash::contain(|| renderer.set_native_shader_pack(None));
+                if let Some(renderer) = &mut self.renderer {
+                    let _ = horizon_client::crash::contain(|| {
+                        renderer.set_native_shader_pack(None)
+                    });
+                }
                 log::warn!("shader pack {name} refused: {}", problems.join("; "));
                 self.system_message(Text::colored(format!("Shader pack {name} refused:"), RED));
                 for p in problems {

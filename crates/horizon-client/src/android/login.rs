@@ -428,13 +428,29 @@ impl Login {
             login_text(),
         );
         targets.push((close, Action::CloseLogin));
+        let online_w = if w < 380.0 { 92.0 } else { 104.0 };
+        let online_x = x + w - 62.0 - online_w;
+        button(
+            ui,
+            targets,
+            [online_x, y + 16.0, online_w, 38.0],
+            "Skin Online",
+            Action::OpenSkinOnline,
+            true,
+        );
         let text_x = if self.providers { x + 22.0 } else { x + 64.0 };
-        ui.text(Face::SemiBold, 20.0, text_x, y + 14.0, login_text(), title);
+        let fitted_title = ui.fit_text(
+            Face::SemiBold,
+            20.0,
+            title,
+            (online_x - 10.0 - text_x).max(60.0),
+        );
+        ui.text(Face::SemiBold, 20.0, text_x, y + 14.0, login_text(), &fitted_title);
         let fitted = ui.fit_text(
             Face::Regular,
             12.5,
             &subtitle,
-            (x + w - 70.0 - text_x).max(70.0),
+            (online_x - 10.0 - text_x).max(70.0),
         );
         ui.text(
             Face::Regular,

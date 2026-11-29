@@ -255,7 +255,7 @@ pub(super) fn native_pipeline(
         bind_group_layouts: &groups,
         ..Default::default()
     });
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let checks = super::GpuChecks::push(device);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(&stage.label),
         source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
@@ -306,7 +306,7 @@ pub(super) fn native_pipeline(
         multiview_mask: None,
         cache: None,
     });
-    if let Some(e) = pollster::block_on(scope.pop()) {
+    if let Some(e) = checks.pop() {
         return Err(format!("{}: {e}", stage.file));
     }
     Ok(pipeline)

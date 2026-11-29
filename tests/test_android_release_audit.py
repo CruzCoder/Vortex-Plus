@@ -105,3 +105,22 @@ class ReleaseAuditTests(unittest.TestCase):
     def test_nested_traversal_is_rejected(self):
         with self.assertRaises(ValueError):
             self.inspect({'../account.json': b'{}'})
+
+    def test_release_1_0_manifest_and_workflow_avoid_installer_warnings(self):
+        root = Path(__file__).resolve().parents[1]
+        manifest = (root / 'packaging/android/AndroidManifest.xml').read_text(encoding='utf-8')
+        activity = (root / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text(encoding='utf-8')
+        gradle = (root / 'packaging/android/build.gradle').read_text(encoding='utf-8')
+        workflow = (root / '.github/workflows/volt-plus.yml').read_text(encoding='utf-8')
+        pages_sync = (root / 'tools/build_pages_site.py').read_text(encoding='utf-8')
+
+        self.assertNotIn('REQUEST_INSTALL_PACKAGES', manifest)
+        self.assertNotIn('ApkUpdateProvider', manifest)
+        self.assertFalse((root / 'packaging/android/java/dev/horizon/android/ApkUpdateProvider.java').exists())
+        self.assertNotIn('ACTION_MANAGE_UNKNOWN_APP_SOURCES', activity)
+        self.assertNotIn('application/vnd.android.package-archive', activity)
+        self.assertIn("versionName '1.1'", gradle)
+        self.assertIn('publish-release:', workflow)
+        self.assertIn('gh release create v1.1', workflow)
+        self.assertIn('deploy-website:', workflow)
+        self.assertIn('"tag_name": "v1.1"', pages_sync)

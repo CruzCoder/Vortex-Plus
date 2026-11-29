@@ -493,8 +493,6 @@ impl ToolHighlight {
                 ..Style::default()
             });
         }
-        let str_width = width(font, &name);
-        let x = (w - str_width) / 2;
         let mut y = h - bar_height.max(59);
         if !can_hurt {
             y += 14;
@@ -502,7 +500,32 @@ impl ToolHighlight {
         let alpha = ((self.timer as f32 * 256.0 / 10.0) as i32).min(255);
         if alpha > 0 {
             let color = crate::hud_layout::argb(alpha as u32, 255, 255, 255);
-            text_with_backdrop(&mut out, name, x, y, str_width, color, background);
+            let plain = name.plain();
+            if plain.contains('\n') {
+                let lines: Vec<&str> = plain
+                    .lines()
+                    .map(str::trim_end)
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let count = lines.len().max(1) as i32;
+                let base_y = y - (count - 1) * 11;
+                for (idx, line) in lines.into_iter().enumerate() {
+                    let mut line_text = Text::literal(line).with_color(last.rarity_color);
+                    if last.custom_name {
+                        line_text = line_text.with_style(&Style {
+                            italic: Some(true),
+                            ..Style::default()
+                        });
+                    }
+                    let lw = width(font, &line_text);
+                    let lx = (w - lw) / 2;
+                    text_with_backdrop(&mut out, line_text, lx, base_y + idx as i32 * 11, lw, color, background);
+                }
+            } else {
+                let str_width = width(font, &name);
+                let x = (w - str_width) / 2;
+                text_with_backdrop(&mut out, name, x, y, str_width, color, background);
+            }
         }
         out
     }
@@ -643,6 +666,19 @@ pub fn sidebar(
     background: u32,
     header: u32,
 ) -> Vec<GuiDraw> {
+    sidebar_with_options(w, h, board, objective, font, background, header, false)
+}
+
+pub fn sidebar_with_options(
+    w: i32,
+    h: i32,
+    board: &crate::scoreboard::Scoreboard,
+    objective: &crate::scoreboard::Objective,
+    font: &Font,
+    background: u32,
+    header: u32,
+    hide_numbers: bool,
+) -> Vec<GuiDraw> {
     use crate::scoreboard::NumberFormat;
     let format = objective.format_or_default(NumberFormat::sidebar_default());
     let mut entries: Vec<_> = board
@@ -667,9 +703,13 @@ pub fn sidebar(
                 None => e.owner_name(),
             }
             .resolve_legacy();
-            let score = e.format_value(&format).resolve_legacy();
-            let score_width = width(font, &score);
-            (name, score, score_width)
+            if hide_numbers {
+                (name, Text::empty(), 0)
+            } else {
+                let score = e.format_value(&format).resolve_legacy();
+                let score_width = width(font, &score);
+                (name, score, score_width)
+            }
         })
         .collect();
     let title = objective.display_text().resolve_legacy();
@@ -1201,12 +1241,15 @@ impl SubtitleOverlay {
             let half_width = width / 2;
             let height = 9;
             let half_height = height / 2;
+            let row_y = (frame.height - 35) as f32 - (row * (height + 1)) as f32 * 1.0;
+            if row_y < 10.0 {
+                break;
+            }
+            let row_x = (frame.width as f32 - half_width as f32 * 1.0 - 2.0)
+                .max(half_width as f32 + 2.0);
             let brightness = s.brightness(closest, frame.multiplier, now);
             out.push(GuiDraw::Push(vec![
-                PoseOp::Translate(
-                    frame.width as f32 - half_width as f32 * 1.0 - 2.0,
-                    (frame.height - 35) as f32 - (row * (height + 1)) as f32 * 1.0,
-                ),
+                PoseOp::Translate(row_x, row_y),
                 PoseOp::Scale(1.0, 1.0),
             ]));
             out.push(fill(

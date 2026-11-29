@@ -5,7 +5,8 @@
 <h1 align="center">Volt Plus</h1>
 
 <p align="center">
-  <b>A high-performance native Android port of Minecraft: Java Edition 26.3, rewritten in Rust with <code>wgpu</code> (Vulkan &amp; OpenGL ES).</b>
+  <b>A high-performance native Android port of Minecraft: Java Edition 26.3, rewritten in Rust with <code>wgpu</code> (Vulkan &amp; OpenGL ES).</b><br />
+  <sub>An open <a href="LICENSE">MIT-licensed</a> fork of <b>Starling</b> (built on the <b>Horizon</b> Rust engine) — fork it and add whatever you want.</sub>
 </p>
 
 <p align="center">
@@ -15,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://discord.gg/WsBxGsKyhU"><img src="https://img.shields.io/badge/Join%20the%20Discord-WsBxGsKyhU-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Volt Plus Discord" /></a>
+  <a href="https://discord.gg/pSVVJ7PbrJ"><img src="https://img.shields.io/badge/Join%20the%20Discord-pSVVJ7PbrJ-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Volt Plus Discord" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4527A0?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License: MIT" /></a>
   <a href="https://github.com/entitybrian69-bit/volt-plus"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
   <a href="https://github.com/entitybrian69-bit/volt-plus"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
@@ -24,7 +25,7 @@
 <p align="center">
   <a href="https://github.com/entitybrian69-bit/volt-plus/releases/latest"><b>⬇ Download the latest APK</b></a>
   &nbsp;·&nbsp;
-  <a href="https://discord.gg/WsBxGsKyhU"><b>💬 Discord</b></a>
+  <a href="https://discord.gg/pSVVJ7PbrJ"><b>💬 Discord</b></a>
   &nbsp;·&nbsp;
   <a href="docs/android.md">Build guide</a>
   &nbsp;·&nbsp;
@@ -115,12 +116,18 @@ Contributions, bug reports and optimisations are welcome.
 
 ---
 
+## About this fork
+
+**Volt Plus** is an open fork of **Starling**, which itself builds on the **Horizon** Rust engine and Android port. It is maintained in the open so you can fork it, customize it, and add whatever features, mods, themes, or improvements you want under the terms of the [MIT License](LICENSE).
+
+---
+
 ## License & legal
 
-- Code is licensed under the **[MIT License](LICENSE)**.
-- Volt Plus is built on the Horizon Rust engine, which remains the work of the Horizon project; this repository adds the Android launcher and mobile-facing work.
-- Minecraft is a trademark of Mojang Synergies AB. This project is not affiliated with, endorsed by or associated with Mojang or Microsoft.
-- No proprietary game assets, jars or binary resources are stored in this repository.
+- **Real MIT License:** Volt Plus is genuinely licensed under the standard, verbatim OSI-approved **[MIT License](LICENSE)**. It is not a custom or fake license — anyone is free to use, copy, modify, merge, publish, distribute, fork, and add what they want, provided the original copyright and permission notices are kept intact.
+- **Upstream attribution:** Volt Plus is a fork of **Starling**, built on the **Horizon** Rust engine (`Copyright (c) 2026 Ludovic Marie and the Horizon contributors`). Both upstream copyright notices are preserved in [`LICENSE`](LICENSE), and full third-party component licenses and provenance are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- **Trademarks & assets:** Minecraft is a trademark of Mojang Synergies AB. This project is not affiliated with, endorsed by, or associated with Mojang or Microsoft.
+- **Clean source tree:** No proprietary game assets, jars, or binary resources are stored in this repository.
 
 ---
 
@@ -132,5 +139,5 @@ Contributions, bug reports and optimisations are welcome.
 
 <p align="center">
   <b>Volt Plus</b> is built and maintained by its owner.<br />
-  Questions, bug reports and builds: <a href="https://discord.gg/WsBxGsKyhU">Discord</a> · <a href="https://github.com/entitybrian69-bit/volt-plus">GitHub</a>
+  Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/entitybrian69-bit/volt-plus">GitHub</a>
 </p>

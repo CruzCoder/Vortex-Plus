@@ -3,7 +3,7 @@ run-name: Volt Plus · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus]
+    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus]
   workflow_dispatch:
     inputs:
       all_abis:
@@ -12,8 +12,10 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
   actions: read
+  pages: write
+  id-token: write
 concurrency:
   group: volt-plus-${{ github.ref }}
   cancel-in-progress: true
@@ -21,7 +23,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the permanent signing identity; never PRs.
-    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -102,7 +104,7 @@ jobs:
           esac
           rustup target add "$target"
       - name: Compare signing identity and version with a previous APK
-        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus'
+        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -164,18 +166,21 @@ jobs:
           python3 tools/check_public_tree.py
           python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
       - name: Prepare private engine inputs from official downloads
-        run: python3 tools/android_prepare.py --java-home "$JAVA_HOME"
+        run: |
+          set -o pipefail
+          python3 tools/android_prepare.py --java-home "$JAVA_HOME" 2>&1 | tee "$RUNNER_TEMP/volt-build.log"
       - name: Build optimized public Volt Plus APK
         env:
           ABI: ${{ matrix.abi }}
         run: |
           set -o pipefail
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
           python3 tools/android_build.py --abi "$ABI" --public --profile release \
             --sdk "$ANDROID_HOME" --java-home "${JAVA_HOME_17_X64:-$JAVA_HOME}" --gradle "$(command -v gradle)" \
             --ndk-version 28.2.13676358 --build-tools-version 35.0.0 \
             --release-version-code "$((2026112100 + GITHUB_RUN_NUMBER))" 2>&1 | tee "$RUNNER_TEMP/volt-build.log"
       - name: Verify APK signing certificate
-        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus'
+        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus'
         env:
           ABI: ${{ matrix.abi }}
         run: |
@@ -251,10 +256,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'package': 'vp.net.voltplus', 'experimental': True,
+              'version': '1.1', 'channel': 'release',
+              'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; experimental build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -360,7 +366,8 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'package': 'vp.net.voltplus', 'experimental': True,
+              'version': '1.1', 'channel': 'release',
+              'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
           }, indent=2) + '\n')
@@ -378,3 +385,114 @@ jobs:
       - name: Remove signing key
         if: always()
         run: rm -f .local/android/ci.keystore .local/android/debug.keystore
+
+  publish-release:
+    needs: [build, universal]
+    if: needs.build.result == 'success' && needs.universal.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Download signed Release APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*' --dir apks --repo "$GITHUB_REPOSITORY"
+      - name: Prepare Release 1.0 assets and checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, shutil
+          from pathlib import Path
+
+          out = Path('release-assets')
+          out.mkdir(parents=True, exist_ok=True)
+          mapping = {
+              'arm64-v8a': 'Volt-Plus-arm64-v8a.apk',
+              'armeabi-v7a': 'Volt-Plus-armeabi-v7a.apk',
+              'universal': 'Volt-Plus-universal.apk',
+          }
+          sums = []
+          for needle, target in mapping.items():
+              matches = [p for p in Path('apks').rglob('*.apk') if needle in p.name]
+              if len(matches) != 1:
+                  raise SystemExit(f'Expected 1 APK for {needle}, found {matches}')
+              dest = out / target
+              shutil.copyfile(matches[0], dest)
+              digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+              sums.append(f'{digest}  {target}')
+          (out / 'SHA256SUMS.txt').write_text('\n'.join(sums) + '\n', encoding='utf-8')
+          shutil.copyfile('LICENSE', out / 'LICENSE.txt')
+          shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
+
+          notes = "\n".join([
+              "## Volt Launcher Plus 1.1",
+              "",
+              "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
+              "",
+              "### Downloads",
+              "- **`Volt-Plus-arm64-v8a.apk`** — Recommended for modern 64-bit Android devices",
+              "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
+              "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
+              "",
+              "### Highlights in v1.1",
+              "- **Vulkan Startup Stability Fix:** Eliminates split-second launcher crashes on ARM Mali / Immortalis GPUs (e.g. Vivo Y18i, Infinix Smart 8, Realme GT 7) by removing redundant swapchain `MUTABLE_FORMAT` flags, clamping frame latency to surface limits, stopping fake `Immediate`->`Mailbox` fallback, pacing the launcher loop, and adding automatic OpenGL ES fallback after repeated Vulkan startup failures",
+              "- **Working Launcher Theme & Background Customization:** Settings -> Theme presets, Dark/Light mode, custom accent/background/gradient colors, Horizon/Nightly/Custom GIF backgrounds, UI Opacity, and a 1-tap Live BG toggle now apply directly across the launcher UI and background",
+              "- **Clean Gameplay Without Stray Mouse Cursor:** Fixes the virtual/OS mouse pointer appearing during active gameplay in MCPE mode (including when hiding HUD/touch controls, on uncaptured Android frames, or when pressing hardware volume/system keys)",
+              "- **Signed Release Builds:** Signed v1/v2/v3 with the permanent Volt Plus release certificate, `REQUEST_INSTALL_PACKAGES` removed, and SHA-256 checksums included in `SHA256SUMS.txt`.",
+              "",
+              "### SHA-256 Checksums",
+              "```",
+              *sums,
+              "```",
+          ])
+          Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
+          PY
+      - name: Publish GitHub Release v1.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v1.1 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit v1.1 \
+              --latest \
+              --title "Volt Launcher Plus 1.1" \
+              --notes-file release-notes.md \
+              --draft=false \
+              --prerelease=false \
+              --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create v1.1 release-assets/* \
+              --target "$GITHUB_SHA" \
+              --latest \
+              --title "Volt Launcher Plus 1.1" \
+              --notes-file release-notes.md \
+              --repo "$GITHUB_REPOSITORY"
+          fi
+
+  deploy-website:
+    needs: [build, universal, publish-release]
+    if: needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Build GitHub Pages site with all 3 fresh APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/build_pages_site.py --repo "${{ github.repository }}" --run-id "${{ github.run_id }}"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: '_site'
+      - name: Wait for artifact registration
+        run: sleep 5
+      - name: Deploy updated APKs to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

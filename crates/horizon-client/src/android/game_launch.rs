@@ -8,6 +8,8 @@ pub(crate) struct LaunchRequest {
     pub session_file: Option<PathBuf>,
     pub offline_name: String,
     pub server: String,
+    pub world: Option<String>,
+    pub replay_path: Option<PathBuf>,
     pub control_socket: Option<PathBuf>,
     pub extra_arguments: Vec<String>,
     pub open_gl: bool,
@@ -35,7 +37,14 @@ impl LaunchRequest {
         } else if !self.offline_name.is_empty() {
             args.extend(["--name".into(), self.offline_name.clone()]);
         }
-        if !self.server.is_empty() {
+        if let Some(replay) = &self.replay_path {
+            args.extend([
+                "--replay".into(),
+                replay.to_string_lossy().into_owned(),
+            ]);
+        } else if let Some(world) = &self.world {
+            args.extend(["--world".into(), world.clone()]);
+        } else if !self.server.is_empty() {
             args.extend(["--server".into(), self.server.clone()]);
         }
         args.extend(self.extra_arguments.iter().cloned());
@@ -51,6 +60,7 @@ pub(crate) fn start(
         return Err("Game and resource directories must be absolute".into());
     }
     let previous = std::env::current_dir()?;
+    let _ = std::fs::create_dir_all(request.game_home.join("screenshots"));
     std::env::set_current_dir(&request.game_home)?;
     if request.open_gl {
         horizon_client::android_runtime::configure_graphics(true);
@@ -76,6 +86,8 @@ mod tests {
             session_file: None,
             offline_name: "Offline".into(),
             server: "example.test".into(),
+            world: None,
+            replay_path: None,
             control_socket: None,
             extra_arguments: vec![],
             open_gl: false,
@@ -106,5 +118,13 @@ mod tests {
                 .windows(2)
                 .any(|a| a == ["--server", "example.test"])
         );
+    }
+    #[test]
+    fn world_launch_wins_over_server() {
+        let mut r = request();
+        r.world = Some("My World".into());
+        let args = r.arguments();
+        assert!(args.windows(2).any(|a| a == ["--world", "My World"]));
+        assert!(!args.iter().any(|a| a == "--server"));
     }
 }

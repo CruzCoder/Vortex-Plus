@@ -24,14 +24,15 @@ pub const DISCORD_APP_ID: &str = "1574331637087469588";
 pub const PRODUCT: &str = "Volt+";
 /// The launcher's own version, the one Settings shows (mirrors `android_main`'s).
 #[cfg(target_os = "android")]
-const VERSION: &str = "1.0.1";
+const VERSION: &str = "1.1";
 #[cfg(not(target_os = "android"))]
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Where the button on the card leads.
 const DOWNLOAD_URL: &str = "https://github.com/entitybrian69-bit/volt-plus";
-/// The logo the phone's card shows: a picture address Discord fetches itself, pinned to the
-/// commit that added it so it cannot change under the card.
-const LOGO_URL: &str = "https://raw.githubusercontent.com/entitybrian69-bit/volt-plus/ed65ec90fad334947e1dd12825e74569e7ed7749/packaging/android/res/drawable-nodpi/launcher_icon.png";
+/// Official Volt+ Discord invite link shown in Rich Presence.
+const DISCORD_URL: &str = "https://discord.gg/pSVVJ7PbrJ";
+/// The logo the phone's card shows: a picture address Discord fetches itself.
+const LOGO_URL: &str = "https://raw.githubusercontent.com/entitybrian69-bit/volt-plus/android/packaging/android/res/drawable-nodpi/launcher_icon.png";
 /// The Rich Presence assets the card draws, by the names they must be uploaded under in the
 /// developer portal: the square logo, and one 512x512 picture a dimension.
 const LOGO_ASSET: &str = "volt";
@@ -79,15 +80,64 @@ pub enum Play {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LauncherSection {
+    Play,
+    Worlds,
+    Mods,
+    Shaders,
+    Resources,
+    Replays,
+    Account,
+    Performance,
+    Settings,
+    Music,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayView {
+    FreeCam,
+    Spectating,
+    PathPreview,
+    Rendering,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     /// The player turned Rich Presence off: the activity is cleared.
     Off,
     Menus,
+    Launcher(LauncherSection),
+    Replay {
+        view: ReplayView,
+        paused: bool,
+    },
     World {
         play: Play,
         dimension: Dimension,
         mode: GameMode,
     },
+}
+
+/// Optional rich context shown alongside [`Status`] when available. Kept separate
+/// from [`Status`] so [`Status`] stays `Copy`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PresenceDetails {
+    pub world_name: Option<String>,
+    pub server_name: Option<String>,
+    pub server_address: Option<String>,
+    pub server_brand: Option<String>,
+    pub biome: Option<String>,
+    pub ping_ms: Option<u64>,
+    pub replay_name: Option<String>,
+    pub day: Option<u64>,
+    pub hearts: Option<u8>,
+    pub shaders_active: bool,
+    pub shader_name: Option<String>,
+    pub recording_replay: bool,
+    pub screen_recording: bool,
+    pub music_now_playing: Option<String>,
+    pub launcher_profile: Option<String>,
+    pub launcher_quick_server: Option<String>,
 }
 
 /// What the game wants shown, and since when it has been in a world.
@@ -103,10 +153,10 @@ impl Wanted {
         if self.status == status {
             return false;
         }
-        let in_world = |s: Status| matches!(s, Status::World { .. });
-        if !in_world(status) {
+        let in_session = |s: Status| matches!(s, Status::World { .. } | Status::Replay { .. });
+        if !in_session(status) {
             self.since = None;
-        } else if !in_world(self.status) {
+        } else if !in_session(self.status) {
             self.since = Some(now);
         }
         self.status = status;
@@ -116,6 +166,7 @@ impl Wanted {
 
 struct Shared {
     wanted: Wanted,
+    details: PresenceDetails,
     stop: bool,
     stopped: bool,
 }
@@ -123,6 +174,24 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     wanted: Wanted {
         status: Status::Menus,
         since: None,
+    },
+    details: PresenceDetails {
+        world_name: None,
+        server_name: None,
+        server_address: None,
+        server_brand: None,
+        biome: None,
+        ping_ms: None,
+        replay_name: None,
+        day: None,
+        hearts: None,
+        shaders_active: false,
+        shader_name: None,
+        recording_replay: false,
+        screen_recording: false,
+        music_now_playing: None,
+        launcher_profile: None,
+        launcher_quick_server: None,
     },
     stop: false,
     stopped: false,
@@ -192,17 +261,26 @@ pub fn start(enabled: bool, automated: bool) {
 
 /// What the player does now; only a change is published. Free without [`start`] or a sink.
 pub fn set(status: Status) {
+    set_detailed(status, PresenceDetails::default());
+}
+
+/// Updates Rich Presence with rich world/replay/launcher context. Only emits an
+/// IPC or platform update when either `status` or `details` changes.
+pub fn set_detailed(status: Status, details: PresenceDetails) {
     if let Some(sink) = SINK.get() {
         // The platform publishes a whole card per change; the desktop thread wakes instead.
-        let wanted = {
+        let (wanted, details) = {
             let mut shared = lock();
-            if !shared.wanted.update(status, unix_now()) {
+            let status_changed = shared.wanted.update(status, unix_now());
+            let details_changed = shared.details != details;
+            if !status_changed && !details_changed {
                 return;
             }
-            shared.wanted
+            shared.details = details;
+            (shared.wanted, shared.details.clone())
         };
         let session = SESSION.get().copied().unwrap_or(0);
-        match platform_activity(wanted.status, wanted.since, session) {
+        match platform_activity_with_details(wanted.status, wanted.since, session, &details) {
             Some(card) => (sink.publish)(&card.to_string()),
             None => (sink.clear)(),
         }
@@ -211,7 +289,12 @@ pub fn set(status: Status) {
     let Some(thread) = THREAD.get() else {
         return;
     };
-    if lock().wanted.update(status, unix_now()) {
+    let mut shared = lock();
+    let status_changed = shared.wanted.update(status, unix_now());
+    let details_changed = shared.details != details;
+    if status_changed || details_changed {
+        shared.details = details;
+        drop(shared);
         thread.unpark();
     }
 }
@@ -219,6 +302,7 @@ pub fn set(status: Status) {
 /// On quit: clears the activity, waiting at most a moment for Discord.
 pub fn stop() {
     if let Some(sink) = SINK.get() {
+        lock().wanted.status = Status::Off;
         (sink.clear)();
         return;
     }
@@ -243,13 +327,13 @@ fn unix_now() -> u64 {
 
 fn run() {
     let mut client: Option<Client> = None;
-    let mut sent: Option<(Wanted, Instant)> = None;
+    let mut sent: Option<(Wanted, PresenceDetails, Instant)> = None;
     let mut last_try: Option<Instant> = None;
     let mut limit = RateLimit::default();
     loop {
-        let (wanted, stop) = {
+        let (wanted, details, stop) = {
             let s = lock();
-            (s.wanted, s.stop)
+            (s.wanted, s.details.clone(), s.stop)
         };
         if stop || wanted.status == Status::Off {
             if let Some(mut c) = client.take() {
@@ -277,10 +361,12 @@ fn run() {
                 continue;
             }
         }
-        let due = sent.is_none_or(|(w, at)| w != wanted || now - at >= REFRESH);
+        let due = sent
+            .as_ref()
+            .is_none_or(|(w, d, at)| *w != wanted || *d != details || now - *at >= REFRESH);
         if !due {
-            let (_, at) = sent.expect("sent");
-            std::thread::park_timeout(REFRESH - (now - at));
+            let (_, _, at) = sent.as_ref().expect("sent");
+            std::thread::park_timeout(REFRESH - (now - *at));
             continue;
         }
         let wait = limit.wait(now);
@@ -290,12 +376,13 @@ fn run() {
         }
         limit.record(now);
         let c = client.as_mut().expect("connected");
-        match c.set_activity(activity(
+        match c.set_activity(activity_with_details(
             wanted.status,
             wanted.since,
             SESSION.get().copied().unwrap_or(0),
+            &details,
         )) {
-            Ok(()) => sent = Some((wanted, now)),
+            Ok(()) => sent = Some((wanted, details, now)),
             Err(e) => {
                 log::info!("Volt+: Discord presence disconnected ({e})");
                 client = None;
@@ -308,8 +395,19 @@ fn run() {
 /// The card Discord shows for `status`; `None` clears it. Discord gives a card two lines of
 /// text, two pictures with their own tooltip, a start time (so it counts up), a party size and
 /// two buttons: all of them are used, and every line stays under Discord's 128 characters.
+#[allow(dead_code)]
 fn activity(status: Status, since: Option<u64>, session: u64) -> Option<Value> {
-    let (details, state, place, start, party) = card_lines(status, since, session)?;
+    activity_with_details(status, since, session, &PresenceDetails::default())
+}
+
+fn activity_with_details(
+    status: Status,
+    since: Option<u64>,
+    session: u64,
+    extra: &PresenceDetails,
+) -> Option<Value> {
+    let (details, state, place, start, party) =
+        card_lines_with_details(status, since, session, extra)?;
     let mut assets = json!({
         "large_image": LOGO_ASSET,
         "large_text": format!("{PRODUCT} {VERSION}"),
@@ -323,7 +421,10 @@ fn activity(status: Status, since: Option<u64>, session: u64) -> Option<Value> {
         "details": short(&details),
         "state": short(&state),
         "assets": assets,
-        "buttons": [{"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL}],
+        "buttons": [
+            {"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL},
+            {"label": "Join Discord", "url": DISCORD_URL},
+        ],
     });
     if start > 0 {
         a["timestamps"] = json!({"start": start});
@@ -339,8 +440,19 @@ fn activity(status: Status, since: Option<u64>, session: u64) -> Option<Value> {
 
 /// The card the phone's Discord app shows: the Social SDK's own shape, whose pictures and
 /// clickable lines take plain addresses, so a card is detailed without uploading any asset.
+#[allow(dead_code)]
 fn platform_activity(status: Status, since: Option<u64>, session: u64) -> Option<Value> {
-    let (details, state, _place, start, party) = card_lines(status, since, session)?;
+    platform_activity_with_details(status, since, session, &PresenceDetails::default())
+}
+
+fn platform_activity_with_details(
+    status: Status,
+    since: Option<u64>,
+    session: u64,
+    extra: &PresenceDetails,
+) -> Option<Value> {
+    let (details, state, _place, start, party) =
+        card_lines_with_details(status, since, session, extra)?;
     let mut a = json!({
         // "Playing Volt+": the card is the app's, so its name is the product's.
         "name": PRODUCT,
@@ -355,7 +467,10 @@ fn platform_activity(status: Status, since: Option<u64>, session: u64) -> Option
             "large_text": format!("{PRODUCT} {VERSION}"),
             "large_url": DOWNLOAD_URL,
         },
-        "buttons": [{"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL}],
+        "buttons": [
+            {"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL},
+            {"label": "Join Discord", "url": DISCORD_URL},
+        ],
     });
     if start > 0 {
         a["timestamps"] = json!({"start": start});
@@ -371,20 +486,104 @@ fn platform_activity(status: Status, since: Option<u64>, session: u64) -> Option
 
 /// The two lines, the dimension, the clock and the party a card is made of; `None` when the
 /// card must be cleared. Both transports share it, so they can never say different things.
+#[allow(dead_code)]
 fn card_lines(
     status: Status,
     since: Option<u64>,
     session: u64,
 ) -> Option<(String, String, Option<Dimension>, u64, Option<usize>)> {
+    card_lines_with_details(status, since, session, &PresenceDetails::default())
+}
+
+fn clean_opt(opt: &Option<String>) -> Option<&str> {
+    opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn format_server_label(name: Option<&str>, address: Option<&str>) -> Option<String> {
+    match (name, address) {
+        (Some(n), Some(a)) if !n.eq_ignore_ascii_case(a) => Some(format!("{n} ({a})")),
+        (Some(n), _) => Some(n.to_owned()),
+        (None, Some(a)) => Some(a.to_owned()),
+        (None, None) => None,
+    }
+}
+
+fn card_lines_with_details(
+    status: Status,
+    since: Option<u64>,
+    session: u64,
+    extra: &PresenceDetails,
+) -> Option<(String, String, Option<Dimension>, u64, Option<usize>)> {
     match status {
         Status::Off => None,
-        Status::Menus => Some((
-            format!("In the {PRODUCT} launcher"),
-            format!("{PRODUCT} {VERSION} • {}", platform()),
-            None,
-            session,
-            None,
-        )),
+        Status::Menus => {
+            let state = match clean_opt(&extra.music_now_playing) {
+                Some(track) => format!("♪ {track}"),
+                None => format!("{PRODUCT} {VERSION} • {}", platform()),
+            };
+            Some((
+                format!("In the {PRODUCT} launcher"),
+                state,
+                None,
+                session,
+                None,
+            ))
+        }
+        Status::Launcher(section) => {
+            let section_label = match section {
+                LauncherSection::Play => format!("In the {PRODUCT} Launcher"),
+                LauncherSection::Worlds => "Browsing Worlds & Servers".to_owned(),
+                LauncherSection::Mods => "Browsing Modrinth Mods".to_owned(),
+                LauncherSection::Shaders => "Configuring Volt+ Shaders".to_owned(),
+                LauncherSection::Resources => "Browsing Resource Packs".to_owned(),
+                LauncherSection::Replays => "Browsing Replay Archive".to_owned(),
+                LauncherSection::Account => "Managing Accounts".to_owned(),
+                LauncherSection::Performance => "Checking Performance Telemetry".to_owned(),
+                LauncherSection::Settings => "Configuring Volt+ Settings".to_owned(),
+                LauncherSection::Music => "Browsing & Playing Music".to_owned(),
+            };
+            let state = if let Some(track) = clean_opt(&extra.music_now_playing) {
+                format!("♪ {track}")
+            } else {
+                let mut s = format!("{PRODUCT} {VERSION} • {}", platform());
+                if let Some(profile) = clean_opt(&extra.launcher_profile) {
+                    s.push_str(&format!(" • {profile}"));
+                }
+                if section == LauncherSection::Play
+                    && let Some(srv) = clean_opt(&extra.launcher_quick_server)
+                {
+                    s.push_str(&format!(" • Server: {srv}"));
+                }
+                s
+            };
+            Some((section_label, state, None, session, None))
+        }
+        Status::Replay { view, paused } => {
+            let title = clean_opt(&extra.replay_name);
+            let details = match title {
+                Some(name) => format!("Watching Replay • {name}"),
+                None => "Watching Replay".to_owned(),
+            };
+            let mode = match view {
+                ReplayView::FreeCam => "Free-Cam",
+                ReplayView::Spectating => "Spectating",
+                ReplayView::PathPreview => "Path Preview",
+                ReplayView::Rendering => "Exporting Video",
+            };
+            let mut state = mode.to_owned();
+            if paused {
+                state.push_str(" • Paused");
+            }
+            if let Some(shader) = clean_opt(&extra.shader_name) {
+                state.push_str(&format!(" • Shaders: {shader}"));
+            } else if extra.shaders_active {
+                state.push_str(" • Volt+ Shaders");
+            }
+            if let Some(track) = clean_opt(&extra.music_now_playing) {
+                state.push_str(&format!(" • ♪ {track}"));
+            }
+            Some((details, state, None, since.unwrap_or(session), None))
+        }
         Status::World {
             play,
             dimension,
@@ -392,17 +591,59 @@ fn card_lines(
         } => {
             let place = place_name(dimension);
             let mode = mode_name(mode);
-            let details = match play {
-                Play::Singleplayer => format!("{mode} • Singleplayer"),
-                Play::Multiplayer { players: 0 } => format!("{mode} • Multiplayer"),
-                Play::Multiplayer { players } => format!("{mode} • Multiplayer, {players} online"),
-                Play::Hosting { .. } => format!("{mode} • LAN world"),
+            let world_label = clean_opt(&extra.world_name);
+            let server_label = format_server_label(
+                clean_opt(&extra.server_name),
+                clean_opt(&extra.server_address),
+            );
+            let mut details = match play {
+                Play::Singleplayer => match world_label {
+                    Some(name) => format!("{mode} • {name}"),
+                    None => format!("{mode} • Singleplayer"),
+                },
+                Play::Multiplayer { players } => match (server_label, players) {
+                    (Some(srv), 0) => format!("{mode} • Playing on {srv}"),
+                    (Some(srv), n) => format!("{mode} • {srv} ({n} online)"),
+                    (None, 0) => format!("{mode} • Multiplayer"),
+                    (None, n) => format!("{mode} • Multiplayer, {n} online"),
+                },
+                Play::Hosting { .. } => match world_label {
+                    Some(name) => format!("{mode} • LAN: {name}"),
+                    None => format!("{mode} • LAN world"),
+                },
             };
+            if extra.recording_replay || extra.screen_recording {
+                details.push_str(" • REC");
+            }
             let max = crate::lan::MAX_PLAYERS;
-            let state = match play {
-                Play::Hosting { players } => format!("{place} • {players} of {max} players"),
-                _ => place.to_owned(),
+            let place_with_biome = match clean_opt(&extra.biome) {
+                Some(biome) => format!("{place} ({biome})"),
+                None => place.to_owned(),
             };
+            let mut state = match play {
+                Play::Hosting { players } => format!("{place_with_biome} • {players} of {max} players"),
+                _ => place_with_biome,
+            };
+            if let Some(ping) = extra.ping_ms {
+                state.push_str(&format!(" • {ping}ms"));
+            }
+            if let Some(brand) = clean_opt(&extra.server_brand) {
+                state.push_str(&format!(" • {brand}"));
+            }
+            if let Some(day) = extra.day {
+                state.push_str(&format!(" • Day {day}"));
+            }
+            if let Some(hearts) = extra.hearts {
+                state.push_str(&format!(" • {hearts}♥"));
+            }
+            if let Some(shader) = clean_opt(&extra.shader_name) {
+                state.push_str(&format!(" • Shaders: {shader}"));
+            } else if extra.shaders_active {
+                state.push_str(" • Volt+ Shaders");
+            }
+            if let Some(track) = clean_opt(&extra.music_now_playing) {
+                state.push_str(&format!(" • ♪ {track}"));
+            }
             let party = match play {
                 Play::Hosting { players } => Some(players.clamp(1, max)),
                 _ => None,
@@ -758,6 +999,7 @@ mod tests {
         assert_eq!(card["details_url"], DOWNLOAD_URL);
         assert_eq!(card["state_url"], DOWNLOAD_URL);
         assert_eq!(card["buttons"][0]["url"], DOWNLOAD_URL);
+        assert_eq!(card["buttons"][1]["url"], DISCORD_URL);
         assert_eq!(platform_activity(Status::Off, None, 900), None);
         // Both transports agree on the words.
         let desktop = activity(
@@ -768,6 +1010,70 @@ mod tests {
         .unwrap();
         assert_eq!(desktop["details"], card["details"]);
         assert_eq!(desktop["state"], card["state"]);
+
+        let launcher = activity(Status::Launcher(LauncherSection::Worlds), None, 900).unwrap();
+        assert_eq!(launcher["details"], "Browsing Worlds & Servers");
+
+        let replay = activity_with_details(
+            Status::Replay {
+                view: ReplayView::FreeCam,
+                paused: false,
+            },
+            Some(50),
+            900,
+            &PresenceDetails {
+                replay_name: Some("Boss Fight".into()),
+                shaders_active: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(replay["details"], "Watching Replay • Boss Fight");
+        assert_eq!(replay["state"], "Free-Cam • Volt+ Shaders");
+
+        let rich_world = activity_with_details(
+            world(Play::Singleplayer, Dimension::Overworld),
+            Some(100),
+            900,
+            &PresenceDetails {
+                world_name: Some("Survival Island".into()),
+                day: Some(12),
+                hearts: Some(10),
+                shaders_active: true,
+                recording_replay: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rich_world["details"], "Survival • Survival Island • REC");
+        assert_eq!(rich_world["state"], "In the Overworld • Day 12 • 10♥ • Volt+ Shaders");
+
+        let server_world = activity_with_details(
+            world(Play::Multiplayer { players: 84 }, Dimension::Overworld),
+            Some(200),
+            900,
+            &PresenceDetails {
+                server_name: Some("Hypixel".into()),
+                server_address: Some("mc.hypixel.net".into()),
+                server_brand: Some("Paper".into()),
+                biome: Some("Plains".into()),
+                ping_ms: Some(40),
+                day: Some(4),
+                hearts: Some(10),
+                shaders_active: true,
+                shader_name: Some("Complementary".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            server_world["details"],
+            "Survival • Hypixel (mc.hypixel.net) (84 online)"
+        );
+        assert_eq!(
+            server_world["state"],
+            "In the Overworld (Plains) • 40ms • Paper • Day 4 • 10♥ • Shaders: Complementary"
+        );
     }
 
     #[test]

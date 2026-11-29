@@ -1,5 +1,12 @@
 # Third-party notices
 
+## Upstream Lineage (Horizon & Starling)
+
+Volt Plus is a fork of **Starling**, which builds on the **Horizon** Rust engine and
+Horizon-Android port (copyright 2026 Ludovic Marie and the Horizon contributors, MIT).
+Original MIT copyright and permission notices from Horizon and Starling are preserved
+in [`LICENSE`](LICENSE).
+
 ## wgpu-hal
 
 `third_party/wgpu-hal` is [wgpu-hal](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs

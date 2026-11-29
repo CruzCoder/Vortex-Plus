@@ -15,6 +15,10 @@ pub struct CustomButton {
     pub custom_label: String,
     #[serde(default)]
     pub always_visible: bool,
+    #[serde(default)]
+    pub layer_id: String,
+    #[serde(default)]
+    pub hidden: bool,
     pub layouts: [Placement; 3],
 }
 impl CustomButton {
@@ -26,6 +30,8 @@ impl CustomButton {
             fourth_key: String::new(),
             custom_label: String::new(),
             always_visible: false,
+            layer_id: String::new(),
+            hidden: false,
             layouts: [Placement::new(
                 0.68 + (index % 3) as f32 * 0.1,
                 0.35 + (index / 3 % 3) as f32 * 0.12,
@@ -39,8 +45,20 @@ impl CustomButton {
             || crate::keybinds::mouse_button(token).is_some()
             || matches!(
                 token,
-                "mouse.scroll.up" | "mouse.scroll.down" | "mouse.virtual.toggle" | "mouse.look"
+                "mouse.scroll.up"
+                    | "mouse.scroll.down"
+                    | "mouse.scroll.up.held"
+                    | "mouse.scroll.down.held"
+                    | "mouse.virtual.toggle"
+                    | "mouse.look"
+                    | "action:horizon.toggle_keyboard"
+                    | "action:horizon.toggle_controls"
+                    | "action:horizon.open_menu"
             )
+            || token.starts_with("action:horizon.switch_layer:")
+            || token.starts_with("action:horizon.show_layer:")
+            || token.starts_with("action:horizon.hide_layer:")
+            || token.starts_with("action:horizon.send_text:")
             || token
                 .strip_prefix("action:")
                 .is_some_and(|name| crate::keybinds::MAPPINGS.iter().any(|m| m.0 == name))
@@ -81,34 +99,13 @@ impl CustomButton {
                 };
             }
             1 => {
-                if (self.key.is_empty() || self.key == "key.keyboard.unknown")
-                    && !token.is_empty()
-                    && token != "key.keyboard.unknown"
-                {
-                    self.key = token;
-                } else {
-                    self.second_key = token;
-                }
+                self.second_key = token;
             }
             2 => {
-                if (self.key.is_empty() || self.key == "key.keyboard.unknown")
-                    && !token.is_empty()
-                    && token != "key.keyboard.unknown"
-                {
-                    self.key = token;
-                } else {
-                    self.third_key = token;
-                }
+                self.third_key = token;
             }
             _ => {
-                if (self.key.is_empty() || self.key == "key.keyboard.unknown")
-                    && !token.is_empty()
-                    && token != "key.keyboard.unknown"
-                {
-                    self.key = token;
-                } else {
-                    self.fourth_key = token;
-                }
+                self.fourth_key = token;
             }
         }
     }
@@ -188,10 +185,17 @@ pub fn friendly_token_name(token: &str) -> String {
         "key.mouse.middle" => "MMB (Pick)".into(),
         "key.mouse.4" => "Mouse 4".into(),
         "key.mouse.5" => "Mouse 5".into(),
-        "mouse.scroll.up" => "Wheel Up".into(),
-        "mouse.scroll.down" => "Wheel Down".into(),
+        "mouse.scroll.up" | "mouse.scroll.up.held" => "Wheel Up".into(),
+        "mouse.scroll.down" | "mouse.scroll.down.held" => "Wheel Down".into(),
         "mouse.virtual.toggle" => "Virtual Mouse".into(),
         "mouse.look" => "Mouse Look".into(),
+        "action:horizon.toggle_keyboard" => "Keyboard".into(),
+        "action:horizon.toggle_controls" => "GUI Toggle".into(),
+        "action:horizon.open_menu" => "Menu".into(),
+        _ if token.starts_with("action:horizon.switch_layer:") => "Layer".into(),
+        _ if token.starts_with("action:horizon.show_layer:") => "Show Layer".into(),
+        _ if token.starts_with("action:horizon.hide_layer:") => "Hide Layer".into(),
+        _ if token.starts_with("action:horizon.send_text:") => "Send Text".into(),
         _ => {
             if let Some(name) = token.strip_prefix("action:") {
                 let tr = crate::text::Text::translate(name, &[]).plain();
@@ -318,10 +322,18 @@ impl TouchControls {
         handled
     }
     pub fn fit_placement(&self, mut p: Placement) -> Placement {
+        let eff_aspect = if p.ref_aspect.is_finite() && p.ref_aspect > 0.1 {
+            p.ref_aspect
+        } else {
+            self.aspect()
+        };
         p.size = (p.size * self.settings.button_scale)
-            .min(self.aspect())
+            .min(eff_aspect)
             .min(1.0);
-        let half = [p.size / self.aspect() / 2.0, p.size / 2.0];
+        let half = [
+            ((p.size * p.width_ratio) / eff_aspect / 2.0).min(0.5),
+            ((p.size * p.height_ratio) / 2.0).min(0.5),
+        ];
         for (i, half) in half.into_iter().enumerate() {
             p.center[i] = p.center[i].clamp(half, 1.0 - half);
         }
@@ -338,9 +350,9 @@ impl TouchControls {
         self.fit_placement(p)
     }
     pub fn custom_visible_for_state(&self, index: usize, in_menu: bool) -> bool {
-        if index >= self.settings.custom_buttons.len() {
+        let Some(btn) = self.settings.custom_buttons.get(index) else {
             return false;
-        }
+        };
         let p = self.custom_placement(index);
         let is_goy =
             self.settings.control_style == layout::ControlStyle::GoyControl || p.use_goy_style;
@@ -351,11 +363,25 @@ impl TouchControls {
         if self.editor.is_some() {
             return true;
         }
+        if btn.hidden {
+            return false;
+        }
+        if self.hide_non_always_visible && !btn.always_visible {
+            return false;
+        }
         if in_menu {
-            p.visible_in_menu
+            (self.settings.overlay_show_controls_in_menus && p.visible_in_game)
+                || p.visible_in_menu
         } else {
             p.visible_in_game
         }
+    }
+    pub fn has_menu_visible_custom(&self) -> bool {
+        self.settings
+            .custom_buttons
+            .iter()
+            .enumerate()
+            .any(|(i, _)| self.custom_visible_for_state(i, true))
     }
     pub fn custom_at(&self, point: [f32; 2]) -> Option<usize> {
         (0..self.settings.custom_buttons.len()).rev().find(|&i| {
@@ -369,16 +395,46 @@ impl TouchControls {
         let Some(tokens) = self.custom_fingers.remove(&id) else {
             return;
         };
+        let mut released = Vec::new();
         for tok in tokens.into_iter().rev() {
+            if released.contains(&tok) {
+                continue;
+            }
             let still_held = self
                 .custom_fingers
                 .values()
                 .any(|other| other.contains(&tok))
                 || self.latched_custom.contains(&tok);
             if !still_held {
+                released.push(tok.clone());
                 self.custom_events.push((tok, false));
             }
         }
+    }
+    fn is_instant_custom_token(tok: &str) -> bool {
+        matches!(
+            tok,
+            "mouse.virtual.toggle"
+                | "action:horizon.toggle_keyboard"
+                | "action:horizon.open_menu"
+                | "action:horizon.toggle_controls"
+        ) || tok.starts_with("action:horizon.switch_layer:")
+            || tok.starts_with("action:horizon.show_layer:")
+            || tok.starts_with("action:horizon.hide_layer:")
+            || tok.starts_with("action:horizon.send_text:")
+    }
+    fn is_repeatable_click_token(tok: &str) -> bool {
+        matches!(
+            tok,
+            "key.mouse.left"
+                | "key.mouse.right"
+                | "key.mouse.middle"
+                | "mouse.scroll.up"
+                | "mouse.scroll.down"
+                | "action:key.attack"
+                | "action:key.use"
+                | "action:key.pickItem"
+        ) || Self::is_instant_custom_token(tok)
     }
     fn activate_custom_button_at(
         &mut self,
@@ -391,19 +447,95 @@ impl TouchControls {
             return false;
         };
         let active = btn.active_tokens();
-        let Some(key) = active.first().cloned() else {
+        if active.is_empty() {
             return false;
-        };
+        }
         let placement = self.custom_placement(index);
         self.clicked = true;
         self.custom_swipe_btn.insert(id, index);
 
-        if placement.toggleable && key != "mouse.virtual.toggle" {
-            let all_latched = active.iter().all(|t| self.latched_custom.contains(t));
+        // Apply layout-local layer & control-visibility actions immediately on press.
+        if !is_swipe {
+            let mut local_handled = false;
+            for tok in &active {
+                if tok == "action:horizon.toggle_controls" {
+                    self.hide_non_always_visible = !self.hide_non_always_visible;
+                    local_handled = true;
+                } else if let Some(ids) = tok.strip_prefix("action:horizon.switch_layer:") {
+                    for target in ids.split(',').filter(|s| !s.is_empty()) {
+                        for b in &mut self.settings.custom_buttons {
+                            if b.layer_id == target {
+                                b.hidden = !b.hidden;
+                            }
+                        }
+                    }
+                    local_handled = true;
+                } else if let Some(ids) = tok.strip_prefix("action:horizon.show_layer:") {
+                    for target in ids.split(',').filter(|s| !s.is_empty()) {
+                        for b in &mut self.settings.custom_buttons {
+                            if b.layer_id == target {
+                                b.hidden = false;
+                            }
+                        }
+                    }
+                    local_handled = true;
+                } else if let Some(ids) = tok.strip_prefix("action:horizon.hide_layer:") {
+                    for target in ids.split(',').filter(|s| !s.is_empty()) {
+                        for b in &mut self.settings.custom_buttons {
+                            if b.layer_id == target {
+                                b.hidden = true;
+                            }
+                        }
+                    }
+                    local_handled = true;
+                }
+            }
+            let has_non_local = active.iter().any(|t| {
+                t != "action:horizon.toggle_controls"
+                    && !t.starts_with("action:horizon.switch_layer:")
+                    && !t.starts_with("action:horizon.show_layer:")
+                    && !t.starts_with("action:horizon.hide_layer:")
+            });
+            if local_handled && !has_non_local {
+                if placement.passthrough && !self.in_menu && !self.ctrl_origin_fingers.contains(&id) {
+                    self.passthrough_fingers.insert(id);
+                    self.fingers.insert(
+                        id,
+                        (
+                            Role::Look {
+                                start: point,
+                                since: Instant::now(),
+                                dragged: false,
+                                held_use: false,
+                                committed: false,
+                            },
+                            point,
+                        ),
+                    );
+                } else {
+                    self.fingers.insert(id, (Role::Ignore, point));
+                }
+                return true;
+            }
+        }
+
+        let has_latchable = active.iter().any(|t| !Self::is_instant_custom_token(t));
+        if placement.toggleable && has_latchable {
+            let latchable: Vec<String> = active
+                .iter()
+                .filter(|t| !Self::is_instant_custom_token(t))
+                .cloned()
+                .collect();
+            let all_latched = latchable.iter().all(|t| self.latched_custom.contains(t));
             let now_on = !all_latched;
             for tok in active {
-                if now_on {
-                    if self.latched_custom.insert(tok.clone()) {
+                if Self::is_instant_custom_token(&tok) {
+                    self.custom_events.push((tok.clone(), true));
+                    self.custom_events.push((tok, false));
+                } else if now_on {
+                    if self.latched_custom.insert(tok.clone())
+                        || Self::is_repeatable_click_token(&tok)
+                    {
                         self.custom_events.push((tok, true));
                     }
                 } else if self.latched_custom.remove(&tok) {
@@ -428,12 +560,18 @@ impl TouchControls {
 
         let mut to_emit = Vec::with_capacity(active.len());
         for tok in &active {
-            to_emit.push((tok.clone(), true));
+            let is_repeatable_click = Self::is_repeatable_click_token(tok);
+            let already_held = !is_repeatable_click
+                && (self.custom_fingers.values().any(|other| other.contains(tok))
+                    || self.latched_custom.contains(tok));
+            if !already_held {
+                to_emit.push((tok.clone(), true));
+            }
         }
         self.custom_fingers.insert(id, active);
         self.custom_events.extend(to_emit);
 
-        if placement.passthrough && !self.in_menu {
+        if placement.passthrough && !self.in_menu && !self.ctrl_origin_fingers.contains(&id) {
             self.passthrough_fingers.insert(id);
             if !self
                 .fingers
@@ -473,6 +611,7 @@ impl TouchControls {
     ) -> bool {
         if ended {
             self.custom_last_pos.remove(&id);
+            self.ctrl_origin_fingers.remove(&id);
             let had_swipe = self.custom_swipe_btn.remove(&id).is_some();
             if self.custom_fingers.contains_key(&id) {
                 self.release_custom_finger_key(id);
@@ -489,17 +628,20 @@ impl TouchControls {
         if started {
             self.custom_last_pos.insert(id, point);
             if let Some(index) = self.custom_at(point) {
+                self.ctrl_origin_fingers.insert(id);
                 return self.activate_custom_button_at(id, index, point, false);
             }
             return false;
         }
 
         // Moving finger (`!started && !ended`): interpolate along `prev -> point` so even very fast
-        // swipes across multiple `swipeable` ("Swipe: ON") buttons trigger each button in sequence!
+        // swipes across multiple controls switch smoothly from one control to the next.
         let prev = self.custom_last_pos.insert(id, point).unwrap_or(point);
         let dist = (point[0] - prev[0]).hypot(point[1] - prev[1]);
         let steps = ((dist / 0.015).ceil() as usize).clamp(1, 12);
         let mut swiped_any = false;
+        let started_on_custom =
+            self.ctrl_origin_fingers.contains(&id) || self.custom_swipe_btn.contains_key(&id);
 
         for step in 1..=steps {
             let frac = step as f32 / steps as f32;
@@ -510,22 +652,37 @@ impl TouchControls {
             let hit = self.custom_at(sample);
             let prev_btn = self.custom_swipe_btn.get(&id).copied();
 
-            // 1. Check if the finger slid out of its previous custom button
+            // 1. Release previous custom button when sliding off it onto another button,
+            //    or when sliding into empty space if swipeable (or non-passthrough non-toggleable).
             if let Some(old_idx) = prev_btn
                 && hit != Some(old_idx)
             {
-                let old_swipeable = self.custom_placement(old_idx).swipeable;
+                let old_placement = self.custom_placement(old_idx);
+                let is_sneak_btn = self.settings.custom_buttons.get(old_idx).is_some_and(|b| {
+                    b.active_tokens().iter().any(|t| {
+                        matches!(
+                            t.as_str(),
+                            "key.keyboard.left.shift"
+                                | "key.keyboard.right.shift"
+                                | "action:key.sneak"
+                        )
+                    })
+                });
                 let new_swipeable = hit.is_some_and(|idx| self.custom_placement(idx).swipeable);
-                if old_swipeable || new_swipeable {
+                let switched_to_other = hit.is_some();
+                let left_non_passthrough =
+                    !is_sneak_btn && !old_placement.passthrough && !old_placement.toggleable;
+                if switched_to_other || old_placement.swipeable || new_swipeable || left_non_passthrough {
                     self.release_custom_finger_key(id);
                     self.custom_swipe_btn.remove(&id);
                     swiped_any = true;
                 }
             }
 
-            // 2. Check if the finger slid onto a `swipeable` ("Swipe: ON") custom button
+            // 2. Activate a custom button when sliding onto it (either from another control
+            //    started by this finger, or onto any button marked `swipeable`).
             if let Some(idx) = hit
-                && self.custom_placement(idx).swipeable
+                && (started_on_custom || self.custom_placement(idx).swipeable)
                 && self.custom_swipe_btn.get(&id) != Some(&idx)
             {
                 if self.custom_fingers.contains_key(&id) {
@@ -537,6 +694,15 @@ impl TouchControls {
         }
 
         if self.custom_fingers.contains_key(&id) || swiped_any {
+            if self.ctrl_origin_fingers.contains(&id) {
+                if !self.in_menu
+                    && self.custom_at(point).is_none()
+                    && self.control_at(point).is_some_and(|c| c != Control::Move)
+                {
+                    return false;
+                }
+                return true;
+            }
             // If Pass-through is enabled in gameplay, allow TouchControls::update to also compute camera look delta!
             if !self.in_menu
                 && self
@@ -556,6 +722,15 @@ impl TouchControls {
             .flat_map(|v| v.iter())
             .chain(self.latched_custom.iter())
             .map(String::as_str)
+    }
+    pub fn custom_hold_count_for(&self, mut pred: impl FnMut(&str) -> bool) -> usize {
+        let finger_count = self
+            .custom_fingers
+            .values()
+            .filter(|tokens| tokens.iter().any(|t| pred(t)))
+            .count();
+        let latched = usize::from(self.latched_custom.iter().any(|t| pred(t)));
+        finger_count + latched
     }
     pub fn custom_button_held(&self, index: usize) -> bool {
         self.custom_swipe_btn.values().any(|&idx| idx == index)
@@ -782,5 +957,98 @@ mod tests {
         // Slide off button 3 into empty space (0.80, 0.50) -> button 3 releases immediately
         t.update(1, [0.80, 0.50], false, false);
         assert_eq!(t.key_events(), [("key.keyboard.3".into(), false)]);
+    }
+
+    #[test]
+    fn four_event_slots_emit_in_order_including_duplicates_and_toggle_instant_actions() {
+        let mut t = TouchControls::default();
+        t.viewport(1920, 1080);
+
+        let mut macro_btn = CustomButton::new("key.keyboard.2".into(), 0);
+        macro_btn.set_event_slot(1, "key.mouse.right".into());
+        macro_btn.set_event_slot(2, "key.mouse.right".into());
+        macro_btn.set_event_slot(3, "key.keyboard.1".into());
+        for m in 0..3 {
+            macro_btn.layouts[m].center = [0.35, 0.50];
+            macro_btn.layouts[m].size = 0.12;
+        }
+        t.settings.custom_buttons.push(macro_btn);
+
+        let mut toggle_btn = CustomButton::new("key.keyboard.w".into(), 1);
+        toggle_btn.set_event_slot(1, "mouse.virtual.toggle".into());
+        for m in 0..3 {
+            toggle_btn.layouts[m].center = [0.65, 0.50];
+            toggle_btn.layouts[m].size = 0.12;
+            toggle_btn.layouts[m].toggleable = true;
+        }
+        t.settings.custom_buttons.push(toggle_btn);
+
+        // Press 4-slot macro: all 4 slots fire in order, including duplicate mouse.right.
+        t.update(1, [0.35, 0.50], true, false);
+        assert_eq!(t.custom_hold_count_for(|tok| tok == "key.mouse.right"), 1);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.2".into(), true),
+                ("key.mouse.right".into(), true),
+                ("key.mouse.right".into(), true),
+                ("key.keyboard.1".into(), true),
+            ]
+        );
+        // Release emits each unique token once in reverse order.
+        t.update(1, [0.35, 0.50], false, true);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.1".into(), false),
+                ("key.mouse.right".into(), false),
+                ("key.keyboard.2".into(), false),
+            ]
+        );
+
+        // Toggleable button with instant token in slot 2 latches W without latching the instant token.
+        t.update(2, [0.65, 0.50], true, false);
+        t.update(2, [0.65, 0.50], false, true);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.w".into(), true),
+                ("mouse.virtual.toggle".into(), true),
+                ("mouse.virtual.toggle".into(), false),
+            ]
+        );
+        t.update(3, [0.65, 0.50], true, false);
+        t.update(3, [0.65, 0.50], false, true);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.w".into(), false),
+                ("mouse.virtual.toggle".into(), true),
+                ("mouse.virtual.toggle".into(), false),
+            ]
+        );
+
+        // Toggleable 4-slot button keeps repeatable clicks in slots 3/4.
+        let mut toggle_macro = CustomButton::new("key.keyboard.2".into(), 2);
+        toggle_macro.set_event_slot(1, "key.mouse.right".into());
+        toggle_macro.set_event_slot(2, "key.keyboard.3".into());
+        toggle_macro.set_event_slot(3, "key.mouse.right".into());
+        for m in 0..3 {
+            toggle_macro.layouts[m].center = [0.85, 0.50];
+            toggle_macro.layouts[m].size = 0.12;
+            toggle_macro.layouts[m].toggleable = true;
+        }
+        t.settings.custom_buttons.push(toggle_macro);
+        t.update(4, [0.85, 0.50], true, false);
+        t.update(4, [0.85, 0.50], false, true);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.2".into(), true),
+                ("key.mouse.right".into(), true),
+                ("key.keyboard.3".into(), true),
+                ("key.mouse.right".into(), true),
+            ]
+        );
     }
 }

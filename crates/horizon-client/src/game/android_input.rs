@@ -127,53 +127,378 @@ impl Game<'_> {
         true
     }
 
-    pub(super) fn android_custom_key_held(&self, key: KeyCode) -> bool {
-        self.pad
-            .touch
-            .held_custom_tokens()
-            .chain(self.pad.late_custom_releases.iter().map(String::as_str))
-            .any(|token| {
-                if let Some(mapping) = token.strip_prefix("action:") {
-                    horizon_client::keybinds::key_code(
-                        horizon_client::keybinds::KeyBinds::default_of(mapping),
-                    ) == Some(key)
-                } else {
-                    horizon_client::keybinds::key_code(token).is_some_and(|physical| {
-                        physical == key
-                            || self
-                                .settings
-                                .keys
-                                .translate_all(physical)
-                                .contains(&Ok(key))
-                    })
-                }
+    fn token_maps_to_key(&self, token: &str, key: KeyCode) -> bool {
+        if let Some(mapping) = token.strip_prefix("action:") {
+            horizon_client::keybinds::key_code(
+                horizon_client::keybinds::KeyBinds::default_of(mapping),
+            ) == Some(key)
+        } else {
+            horizon_client::keybinds::key_code(token).is_some_and(|physical| {
+                physical == key
+                    || self
+                        .settings
+                        .keys
+                        .translate_all(physical)
+                        .contains(&Ok(key))
             })
+        }
+    }
+
+    fn token_maps_to_mouse(&self, token: &str, button: MouseButton) -> bool {
+        if let Some(mapping) = token.strip_prefix("action:") {
+            horizon_client::keybinds::mouse_button(
+                horizon_client::keybinds::KeyBinds::default_of(mapping),
+            ) == Some(button)
+        } else if horizon_client::keybinds::mouse_button(token) == Some(button) {
+            true
+        } else {
+            horizon_client::keybinds::key_code(token).is_some_and(|physical| {
+                self.settings
+                    .keys
+                    .translate_all(physical)
+                    .contains(&Err(button))
+            })
+        }
+    }
+
+    pub(super) fn android_custom_key_held(&self, key: KeyCode) -> bool {
+        let count = self
+            .pad
+            .touch
+            .custom_hold_count_for(|tok| self.token_maps_to_key(tok, key));
+        let skip = usize::from(
+            self.pad
+                .releasing_step_token
+                .as_deref()
+                .is_some_and(|tok| self.token_maps_to_key(tok, key)),
+        );
+        count > skip
+            || (self.pad.releasing_step_token.is_none()
+                && self
+                    .pad
+                    .late_custom_releases
+                    .iter()
+                    .any(|tok| self.token_maps_to_key(tok, key)))
     }
     pub(super) fn android_custom_mouse_held(&self, button: MouseButton) -> bool {
-        self.pad
+        let count = self
+            .pad
             .touch
-            .held_custom_tokens()
-            .chain(self.pad.late_custom_releases.iter().map(String::as_str))
-            .any(|token| {
-                if let Some(mapping) = token.strip_prefix("action:") {
-                    horizon_client::keybinds::mouse_button(
-                        horizon_client::keybinds::KeyBinds::default_of(mapping),
-                    ) == Some(button)
-                } else if horizon_client::keybinds::mouse_button(token) == Some(button) {
-                    true
-                } else {
-                    horizon_client::keybinds::key_code(token).is_some_and(|physical| {
-                        self.settings
-                            .keys
-                            .translate_all(physical)
-                            .contains(&Err(button))
-                    })
-                }
-            })
+            .custom_hold_count_for(|tok| self.token_maps_to_mouse(tok, button));
+        let skip = usize::from(
+            self.pad
+                .releasing_step_token
+                .as_deref()
+                .is_some_and(|tok| self.token_maps_to_mouse(tok, button)),
+        );
+        count > skip
+            || (self.pad.releasing_step_token.is_none()
+                && self
+                    .pad
+                    .late_custom_releases
+                    .iter()
+                    .any(|tok| self.token_maps_to_mouse(tok, button)))
     }
+    fn is_hotbar_switch_token(token: &str) -> bool {
+        matches!(
+            token,
+            "key.keyboard.1"
+                | "key.keyboard.2"
+                | "key.keyboard.3"
+                | "key.keyboard.4"
+                | "key.keyboard.5"
+                | "key.keyboard.6"
+                | "key.keyboard.7"
+                | "key.keyboard.8"
+                | "key.keyboard.9"
+                | "action:key.hotbar.1"
+                | "action:key.hotbar.2"
+                | "action:key.hotbar.3"
+                | "action:key.hotbar.4"
+                | "action:key.hotbar.5"
+                | "action:key.hotbar.6"
+                | "action:key.hotbar.7"
+                | "action:key.hotbar.8"
+                | "action:key.hotbar.9"
+                | "mouse.scroll.up"
+                | "mouse.scroll.down"
+                | "mouse.scroll.up.held"
+                | "mouse.scroll.down.held"
+        )
+    }
+
+    fn is_hotbar_switch_token_resolved(&self, token: &str) -> bool {
+        if Self::is_hotbar_switch_token(token) {
+            return true;
+        }
+        if let Some(code) = horizon_client::keybinds::key_code(token) {
+            for mapped in self.settings.keys.translate_all(code) {
+                if matches!(
+                    mapped,
+                    Ok(KeyCode::Digit1
+                        | KeyCode::Digit2
+                        | KeyCode::Digit3
+                        | KeyCode::Digit4
+                        | KeyCode::Digit5
+                        | KeyCode::Digit6
+                        | KeyCode::Digit7
+                        | KeyCode::Digit8
+                        | KeyCode::Digit9)
+                ) {
+                    return true;
+                }
+            }
+        }
+        if let Some(button) = horizon_client::keybinds::mouse_button(token) {
+            for mapped in self.settings.keys.translate_mouse_all(button) {
+                if matches!(
+                    mapped,
+                    Ok(KeyCode::Digit1
+                        | KeyCode::Digit2
+                        | KeyCode::Digit3
+                        | KeyCode::Digit4
+                        | KeyCode::Digit5
+                        | KeyCode::Digit6
+                        | KeyCode::Digit7
+                        | KeyCode::Digit8
+                        | KeyCode::Digit9)
+                ) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn is_tick_deferred_hand_token(&self, token: &str) -> bool {
+        if matches!(
+            token,
+            "key.mouse.left"
+                | "key.mouse.right"
+                | "key.mouse.middle"
+                | "action:key.attack"
+                | "action:key.use"
+                | "action:key.pickItem"
+        ) {
+            return true;
+        }
+        if self.remote.is_some()
+            && matches!(
+                token,
+                "key.keyboard.f" | "key.keyboard.q" | "action:key.swapOffhand" | "action:key.drop"
+            )
+        {
+            return true;
+        }
+        if let Some(code) = horizon_client::keybinds::key_code(token) {
+            for mapped in self.settings.keys.translate_all(code) {
+                match mapped {
+                    Err(MouseButton::Left | MouseButton::Right | MouseButton::Middle) => {
+                        return true;
+                    }
+                    Ok(KeyCode::KeyF | KeyCode::KeyQ) if self.remote.is_some() => {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(button) = horizon_client::keybinds::mouse_button(token) {
+            for mapped in self.settings.keys.translate_mouse_all(button) {
+                match mapped {
+                    Err(MouseButton::Left | MouseButton::Right | MouseButton::Middle) => {
+                        return true;
+                    }
+                    Ok(KeyCode::KeyF | KeyCode::KeyQ) if self.remote.is_some() => {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
     pub(super) fn android_custom_events(&mut self) {
-        for (name, down) in self.pad.touch.key_events() {
+        let events = self.pad.touch.key_events();
+        if !events.is_empty() {
+            self.android_process_custom_events(events);
+        }
+    }
+
+    fn enqueue_deferred_custom_release(&mut self, name: String) {
+        if let Some(idx) = self
+            .pad
+            .deferred_custom_events
+            .iter()
+            .rposition(|(tok, d)| *d && tok == &name)
+        {
+            self.pad.deferred_custom_events.insert(idx + 1, (name, false));
+        } else {
+            self.pad.deferred_custom_events.push_back((name, false));
+        }
+    }
+
+    pub(super) fn android_flush_late_custom_releases(&mut self) {
+        if self.pad.late_custom_releases.is_empty() {
+            return;
+        }
+        let ticking = self.title.is_none() && self.screen == Screen::Playing && !self.pause;
+        for token in std::mem::take(&mut self.pad.late_custom_releases) {
+            if !ticking || self.pad.custom_pressed_at.get(&token) != Some(&self.ticks) {
+                self.android_dispatch_custom_token(&token, false);
+            } else {
+                self.pad.late_custom_releases.push(token);
+            }
+        }
+    }
+
+    fn android_release_step_hand_tokens(&mut self) {
+        let tokens = std::mem::take(&mut self.pad.step_hand_tokens);
+        if tokens.is_empty() {
+            return;
+        }
+        self.android_flush_late_custom_releases();
+        for token in tokens {
+            self.pad.late_custom_releases.retain(|t| t != &token);
+            self.pad.releasing_step_token = Some(token.clone());
+            self.android_dispatch_custom_token(&token, false);
+            self.pad.releasing_step_token = None;
+        }
+        if !self.right && self.using.is_some() {
+            if self.remote.is_some() {
+                self.release_remote_use();
+            } else {
+                self.tick_using();
+            }
+        }
+    }
+
+    pub(super) fn android_process_custom_events(
+        &mut self,
+        events: impl IntoIterator<Item = (String, bool)>,
+    ) {
+        let in_gameplay = self.title.is_none()
+            && self.screen == Screen::Playing
+            && !self.pause
+            && !self.pad_in_menu();
+        let mut hand_action_queued = in_gameplay
+            && (self.attack_clicks > 0
+                || self.use_clicks > 0
+                || self
+                    .remote
+                    .as_ref()
+                    .is_some_and(|r| r.input.has_pending() || !r.pending_keys.is_empty()));
+        let mut hotbar_switched_this_tick = false;
+        let mut deferring = false;
+        let mut immediate_hand_tokens: Vec<String> = Vec::new();
+        for (name, down) in events {
+            if !in_gameplay {
+                self.android_custom_token_edge(&name, down);
+                continue;
+            }
+            if deferring {
+                if down {
+                    self.pad.deferred_custom_events.push_back((name, true));
+                } else {
+                    self.enqueue_deferred_custom_release(name);
+                }
+                continue;
+            }
+            if down {
+                let is_hotbar = self.is_hotbar_switch_token_resolved(&name);
+                let is_hand = self.is_tick_deferred_hand_token(&name);
+                let needs_next_tick = (hand_action_queued && (is_hotbar || is_hand))
+                    || (hotbar_switched_this_tick && is_hotbar)
+                    || (self.pad.deferred_custom_events.iter().any(|(_, d)| *d)
+                        && (is_hotbar || is_hand));
+                if needs_next_tick {
+                    deferring = true;
+                    self.pad.deferred_custom_events.push_back((name, true));
+                    continue;
+                }
+                self.android_custom_token_edge(&name, true);
+                if is_hand {
+                    hand_action_queued = true;
+                    if !immediate_hand_tokens.iter().any(|t| t == &name) {
+                        immediate_hand_tokens.push(name);
+                    }
+                }
+                if is_hotbar {
+                    hotbar_switched_this_tick = true;
+                }
+            } else {
+                if self
+                    .pad
+                    .deferred_custom_events
+                    .iter()
+                    .any(|(tok, d)| *d && tok == &name)
+                {
+                    self.enqueue_deferred_custom_release(name);
+                    continue;
+                }
+                self.android_custom_token_edge(&name, false);
+            }
+        }
+        if self.pad.deferred_custom_events.iter().any(|(_, d)| *d) {
+            for tok in immediate_hand_tokens {
+                if !self.pad.step_hand_tokens.iter().any(|t| t == &tok) {
+                    self.pad.step_hand_tokens.push(tok);
+                }
+            }
+        }
+    }
+
+    pub(super) fn android_drain_deferred_custom_events(&mut self) {
+        if self.pad.deferred_custom_events.is_empty() {
+            return;
+        }
+        let in_gameplay = self.title.is_none()
+            && self.screen == Screen::Playing
+            && !self.pause
+            && !self.pad_in_menu();
+        if !in_gameplay {
+            self.pad.step_hand_tokens.clear();
+            while let Some((name, down)) = self.pad.deferred_custom_events.pop_front() {
+                self.android_custom_token_edge(&name, down);
+            }
+            return;
+        }
+        let mut hand_action_queued = self.attack_clicks > 0
+            || self.use_clicks > 0
+            || self
+                .remote
+                .as_ref()
+                .is_some_and(|r| r.input.has_pending() || !r.pending_keys.is_empty());
+        let mut hotbar_switched_this_tick = false;
+        let mut released_prev_step = false;
+        while let Some((name, down)) = self.pad.deferred_custom_events.front().cloned() {
+            let is_hotbar = down && self.is_hotbar_switch_token_resolved(&name);
+            let is_hand = down && self.is_tick_deferred_hand_token(&name);
+            if down
+                && ((hand_action_queued && (is_hotbar || is_hand))
+                    || (hotbar_switched_this_tick && is_hotbar))
+            {
+                break;
+            }
+            if down && !released_prev_step {
+                released_prev_step = true;
+                self.android_release_step_hand_tokens();
+            }
+            self.pad.deferred_custom_events.pop_front();
             self.android_custom_token_edge(&name, down);
+            if is_hand {
+                hand_action_queued = true;
+                if !self.pad.step_hand_tokens.iter().any(|t| t == &name) {
+                    self.pad.step_hand_tokens.push(name);
+                }
+            }
+            if is_hotbar {
+                hotbar_switched_this_tick = true;
+            }
+        }
+        if !self.pad.deferred_custom_events.iter().any(|(_, d)| *d) {
+            self.pad.step_hand_tokens.clear();
         }
     }
 
@@ -200,6 +525,8 @@ impl Game<'_> {
                 self.pad.late_custom_releases.push(token.to_owned());
             }
             return;
+        } else {
+            self.pad.step_hand_tokens.retain(|t| t != token);
         }
         self.android_dispatch_custom_token(token, down);
     }
@@ -214,11 +541,61 @@ impl Game<'_> {
         }
     }
 
+    fn android_step_scroll(&mut self, up: bool) {
+        let sign = if up { 1.0_f32 } else { -1.0_f32 };
+        let d = sign * self.settings.mouse_wheel_sensitivity;
+        if self.dialog_open() {
+            self.dialog_scroll(d);
+            return;
+        }
+        if self.code_of_conduct.is_some() {
+            self.code_of_conduct_scroll(d);
+            return;
+        }
+        if self.screen == Screen::Options {
+            let _ = self.options_scroll(d);
+            return;
+        }
+        if self.screen == Screen::Chat {
+            self.chat_scroll(d);
+            return;
+        }
+        if self.screen == Screen::WorldOptions {
+            self.world_options_scroll(d);
+            return;
+        }
+        if self.screen == Screen::DebugOptions {
+            self.debug_options_scroll(d);
+            return;
+        }
+        if self.screen == Screen::Mod {
+            self.mod_screen_scroll(d);
+            return;
+        }
+        let scale = self.gui_scale();
+        if let Some(title) = &mut self.title {
+            if let Some(b) = scale {
+                title.scroll_worlds(d, self.cursor, (b.width, b.height));
+            }
+            return;
+        }
+        let delta = if up { 8.0 } else { 1.0 };
+        let next = horizon_client::mouse::ScrollWheelHandler::next_selection(
+            delta,
+            self.selected as i32,
+            9,
+        );
+        self.selected = next as usize;
+    }
+
     pub(super) fn android_dispatch_custom_token(&mut self, name: &str, down: bool) {
         self.last_input = Instant::now();
         self.pad.in_use = true;
         if down && !self.pad_in_menu() && !self.captured && self.focused {
             self.capture(true);
+        }
+        if self.screen == Screen::Playing {
+            let _ = self.volt_handle_key_token(name, down, false);
         }
         if self.screen == Screen::Options && self.options_waiting_for_key() {
             if !down {
@@ -243,6 +620,28 @@ impl Game<'_> {
             }
         }
         if let Some(mapping) = name.strip_prefix("action:") {
+            if mapping == "horizon.toggle_keyboard" {
+                if down {
+                    self.android_show_keyboard();
+                }
+                return;
+            }
+            if mapping == "horizon.open_menu" {
+                if down {
+                    if self.pad_in_menu() {
+                        let _ = self.pad_back();
+                    } else {
+                        let _ = self.key_pressed(KeyCode::Escape);
+                    }
+                }
+                return;
+            }
+            if let Some(text_msg) = mapping.strip_prefix("horizon.send_text:") {
+                if down {
+                    self.open_chat(text_msg);
+                }
+                return;
+            }
             if mapping == "key.sneak" || mapping == "key.sprint" {
                 let slot = usize::from(mapping == "key.sprint");
                 let key = [KeyCode::ShiftLeft, KeyCode::ControlLeft][slot];
@@ -255,6 +654,7 @@ impl Game<'_> {
                     self.physical_keys.remove(&key);
                     self.keys.remove(&key);
                 }
+                self.toggles.drop_pad_toggle(slot);
                 self.toggles.0[slot].set_down(down, false);
                 self.sync_toggle(slot);
                 if slot == 1 && !down {
@@ -294,15 +694,19 @@ impl Game<'_> {
             }
             return;
         }
-        if name == "mouse.scroll.up" || name == "mouse.scroll.down" {
+        if matches!(
+            name,
+            "mouse.scroll.up" | "mouse.scroll.down" | "mouse.scroll.up.held" | "mouse.scroll.down.held"
+        ) {
+            let up = name.starts_with("mouse.scroll.up");
+            let held = name.ends_with(".held");
             if down {
-                let delta = if name == "mouse.scroll.up" { 8.0 } else { 1.0 };
-                let next = horizon_client::mouse::ScrollWheelHandler::next_selection(
-                    delta,
-                    self.selected as i32,
-                    9,
-                );
-                self.selected = next as usize;
+                self.android_step_scroll(up);
+                if held {
+                    self.pad.held_scroll = Some((up, Instant::now()));
+                }
+            } else if held && self.pad.held_scroll.is_some_and(|(u, _)| u == up) {
+                self.pad.held_scroll = None;
             }
             return;
         }
@@ -311,20 +715,12 @@ impl Game<'_> {
         }
         if name == "mouse.virtual.toggle" {
             if down {
-                if self.pad_in_menu() || !self.pad.touch.settings.virtual_mouse_enabled {
-                    self.pad.touch.settings.virtual_mouse_enabled =
-                        !self.pad.touch.settings.virtual_mouse_enabled;
-                    self.pad.touch_ui.pointer_off = !self.pad.touch.settings.virtual_mouse_enabled;
-                    if self.pad.touch.settings.virtual_mouse_enabled && !self.pad_in_menu() {
-                        self.pad.touch_ui.goy_in_game_mouse = true;
-                    } else {
-                        self.pad.touch_ui.goy_in_game_mouse = false;
-                    }
-                    let _ = self.pad.touch.settings.save();
-                    self.settings.touch = self.pad.touch.settings.clone();
-                } else {
-                    self.pad.touch_ui.goy_in_game_mouse = !self.pad.touch_ui.goy_in_game_mouse;
-                }
+                self.pad.touch_ui.goy_in_game_mouse = false;
+                let next = !self.pad.touch.settings.virtual_mouse_enabled;
+                self.pad.touch.settings.virtual_mouse_enabled = next;
+                self.pad.touch_ui.pointer_off = !next;
+                let _ = self.pad.touch.settings.save();
+                self.settings.touch = self.pad.touch.settings.clone();
                 self.android_sync_pointer();
                 self.android_touch_haptic(14);
             }
@@ -379,6 +775,7 @@ impl Game<'_> {
                 self.keys.remove(&key);
             }
             let slot = usize::from(matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight));
+            self.toggles.drop_pad_toggle(slot);
             self.toggles.0[slot].set_down(down, false);
             self.sync_toggle(slot);
             if slot == 1 && !down {
@@ -410,6 +807,18 @@ impl Game<'_> {
         if self.pad_in_menu() && down {
             if key == KeyCode::Escape {
                 let _ = self.pad_back();
+                return;
+            }
+            if self.dialog_open() {
+                let _ = self.dialog_key(key, None, None);
+                return;
+            }
+            if self.screen == Screen::Paused && self.pause_menu {
+                let _ = self.pause_key(key);
+                return;
+            }
+            if self.screen == Screen::Dead {
+                let _ = self.death_key(key);
                 return;
             }
             if key == KeyCode::KeyE && matches!(self.screen, Screen::Inventory | Screen::Creative) {
@@ -460,6 +869,11 @@ impl Game<'_> {
         }
         let translated = self.settings.keys.translate_all(key);
         if translated.is_empty() {
+            if down {
+                self.keys.insert(key);
+            } else {
+                self.keys.remove(&key);
+            }
             if down && matches!(self.screen, Screen::Inventory | Screen::Creative) {
                 let _ = self.key_pressed(key);
             }
@@ -501,9 +915,16 @@ impl Game<'_> {
                 let _ = self.android_custom_mouse(button, false);
             }
             self.pad.touch_ui.virtual_mouse = false;
+            if self.captured && crate::keyboard_mouse_input() && !self.os_mouse_captured {
+                self.os_mouse_captured = crate::platform::capture_mouse(true);
+            }
             return;
         }
         self.pad.touch_ui.virtual_mouse = true;
+        if self.os_mouse_captured {
+            self.os_mouse_captured = false;
+            let _ = crate::platform::capture_mouse(false);
+        }
         if let Some(b) = self.gui_scale() {
             self.pad
                 .touch_ui
@@ -520,13 +941,17 @@ impl Game<'_> {
                 .touch_ui
                 .sync_viewport_cursor(&mut self.cursor, [b.width, b.height]);
         }
-        let want = self.pad.touch_ui.compute_virtual_mouse_visibility(
-            &self.pad.touch,
-            in_menu,
-            self.ui.hide_gui,
-            crate::touch_visible(),
-            self.captured,
-        );
+        let want = if self.replay.is_some() && !in_menu {
+            false
+        } else {
+            self.pad.touch_ui.compute_virtual_mouse_visibility(
+                &self.pad.touch,
+                in_menu || self.volt_jei_visible(),
+                self.ui.hide_gui,
+                crate::touch_visible(),
+                self.captured,
+            )
+        };
         if self.pad.touch_ui.virtual_mouse != want {
             self.android_set_virtual_mouse(want);
         }
@@ -547,6 +972,18 @@ impl Game<'_> {
                 return self.options_bind_mouse(button);
             }
             return Ok(());
+        }
+        if self.volt_jei_visible()
+            && matches!(button, MouseButton::Left | MouseButton::Right)
+            && let Some(b) = self.gui_scale()
+        {
+            if down {
+                if self.volt_jei_click(b.width, b.height, button == MouseButton::Right) {
+                    return Ok(());
+                }
+            } else if self.volt_jei_contains(b.width, b.height) {
+                return Ok(());
+            }
         }
         if self.pad_in_menu() && !matches!(self.screen, Screen::Inventory | Screen::Creative) {
             let right = button == MouseButton::Right;
@@ -699,9 +1136,25 @@ impl Game<'_> {
         };
         let mut b = HudBatch::new([size.width, size.height]);
         let p = [t.location.x as f32 / b.scale, t.location.y as f32 / b.scale];
-        if (self.pad_in_menu() || horizon_client::recorder::hiding_controls())
-            && !self.pad.touch_ui.owns_relative(t.id)
+        #[cfg(target_os = "android")]
+        if self.pad_in_menu()
+            && !self.pad.touch_ui.floating_menu
+            && self.android_updater_modal_touch(t.phase, [t.location.x as f32, t.location.y as f32], size.width, size.height)
+        {
+            self.pad.touch.clear();
+            self.pad.touch.ignore(t.id);
+            return Ok(true);
+        }
+        if self.pad.touch_ui.overlay_button_visible(
+            &self.pad.touch.settings,
+            self.pad_in_menu(),
+            horizon_client::recorder::hiding_controls(),
+        ) && !self.pad.touch_ui.owns_relative(t.id)
             && !self.pad.touch_ui.owns_gesture(t.id)
+            && {
+                self.sync_volt_touch_ui();
+                true
+            }
             && let Some(menu_act) = self.pad.touch_ui.floating_menu_touch(
                 &mut b,
                 &self.gui.atlas,
@@ -712,6 +1165,7 @@ impl Game<'_> {
             )
         {
             use horizon_client::touch_ui::InGameMenuAction;
+            self.android_release_touch_keys(false);
             self.pad.touch.clear();
             self.pad.touch.ignore(t.id);
             if t.phase == TouchPhase::Started {
@@ -1004,6 +1458,7 @@ impl Game<'_> {
                     if changed {
                         let _ = self.pad.touch.settings.save();
                         self.settings.save(&Self::options_path());
+                        sync_launcher_render_scale(clamped);
                     }
                 }
                 InGameMenuAction::ToggleGameAnimations => {
@@ -1048,6 +1503,31 @@ impl Game<'_> {
                         s.record_controls = !s.record_controls
                     });
                 }
+                InGameMenuAction::SetOverlayScale(scale) => {
+                    self.pad.touch.settings.overlay_scale = scale.clamp(0.5, 2.0);
+                    let _ = self.pad.touch.settings.save();
+                    self.settings.touch = self.pad.touch.settings.clone();
+                }
+                InGameMenuAction::SetOverlayOpacity(opacity) => {
+                    self.pad.touch.settings.overlay_opacity = opacity.clamp(0.20, 1.0);
+                    let _ = self.pad.touch.settings.save();
+                    self.settings.touch = self.pad.touch.settings.clone();
+                }
+                InGameMenuAction::ToggleOverlayHidden => {
+                    let next = !self.pad.touch.settings.overlay_hidden;
+                    self.pad.touch.settings.overlay_hidden = next;
+                    if next {
+                        self.pad.touch_ui.floating_menu = false;
+                    }
+                    let _ = self.pad.touch.settings.save();
+                    self.settings.touch = self.pad.touch.settings.clone();
+                }
+                InGameMenuAction::ToggleOverlayShowControlsInMenus => {
+                    self.pad.touch.settings.overlay_show_controls_in_menus =
+                        !self.pad.touch.settings.overlay_show_controls_in_menus;
+                    let _ = self.pad.touch.settings.save();
+                    self.settings.touch = self.pad.touch.settings.clone();
+                }
                 InGameMenuAction::RecorderStart => crate::screen_record::start(),
                 InGameMenuAction::RecorderStop => crate::screen_record::stop(),
                 InGameMenuAction::RecorderPlay(uri) => {
@@ -1058,6 +1538,193 @@ impl Game<'_> {
                     }
                     horizon_client::recorder::publish(status);
                 }
+                InGameMenuAction::Replay(act) => {
+                    self.handle_replay_action(act)?;
+                }
+                InGameMenuAction::MusicTogglePause => {
+                    horizon_client::internet_music::toggle_pause();
+                    self.update_discord_presence();
+                }
+                InGameMenuAction::MusicNext => {
+                    horizon_client::internet_music::next_track();
+                    self.update_discord_presence();
+                }
+                InGameMenuAction::MusicPrev => {
+                    horizon_client::internet_music::prev_track();
+                    self.update_discord_presence();
+                }
+                InGameMenuAction::MusicSeekBy(delta_ms) => {
+                    horizon_client::internet_music::seek_by_ms(delta_ms);
+                }
+                InGameMenuAction::MusicSeekFrac(frac) => {
+                    let snap = horizon_client::internet_music::snapshot();
+                    if snap.duration_ms > 0 {
+                        let target = ((snap.duration_ms as f32) * frac.clamp(0.0, 1.0)) as u64;
+                        horizon_client::internet_music::seek_to_ms(target);
+                    }
+                }
+                InGameMenuAction::MusicSetVolume(vol) => {
+                    horizon_client::internet_music::set_volume(vol);
+                }
+                InGameMenuAction::MusicToggleMute => {
+                    horizon_client::internet_music::toggle_mute();
+                }
+                InGameMenuAction::MusicToggleVanilla => {
+                    let off = horizon_client::internet_music::toggle_vanilla_music_disabled();
+                    if off {
+                        self.music.stop_playing(None, &mut self.audio);
+                    }
+                }
+                InGameMenuAction::MusicSelectPlaylist(_) => {}
+                InGameMenuAction::MusicPlayPlaylist(pi) => {
+                    let pls = horizon_client::internet_music::playlists();
+                    if let Some(pl) = pls.get(pi) {
+                        horizon_client::internet_music::play_playlist(&pl.name, 0);
+                        self.update_discord_presence();
+                    }
+                }
+                InGameMenuAction::MusicPlayPlaylistTrack(pi, ti) => {
+                    let pls = horizon_client::internet_music::playlists();
+                    if let Some(pl) = pls.get(pi) {
+                        horizon_client::internet_music::play_playlist(&pl.name, ti);
+                        self.update_discord_presence();
+                    }
+                }
+                InGameMenuAction::MusicSetSearchTab(search_tab) => {
+                    if search_tab {
+                        let s = horizon_client::internet_music::in_game_search_snapshot();
+                        if !s.fetched_initial && !s.searching {
+                            horizon_client::internet_music::trigger_in_game_search(
+                                s.query,
+                                s.genre,
+                                s.sort,
+                                0,
+                            );
+                        }
+                    } else {
+                        horizon_client::internet_music::invalidate_offline_cache();
+                    }
+                }
+                InGameMenuAction::MusicOpenSearchKeyboard => {
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    crate::platform::show(&s.query);
+                }
+                InGameMenuAction::MusicTriggerSearch => {
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    crate::platform::hide();
+                    horizon_client::internet_music::trigger_in_game_search(
+                        s.query,
+                        s.genre,
+                        s.sort,
+                        0,
+                    );
+                }
+                InGameMenuAction::MusicSelectGenre(genre) => {
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    let next_genre = match genre {
+                        None => None,
+                        Some(g) => {
+                            if s.genre.as_deref().is_some_and(|cur| cur.eq_ignore_ascii_case(g)) {
+                                None
+                            } else {
+                                Some(g.to_owned())
+                            }
+                        }
+                    };
+                    horizon_client::internet_music::trigger_in_game_search(
+                        s.query,
+                        next_genre,
+                        s.sort,
+                        0,
+                    );
+                }
+                InGameMenuAction::MusicCycleSort => {
+                    use horizon_client::internet_music::MusicSort;
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    let idx = MusicSort::ALL
+                        .iter()
+                        .position(|&x| x == s.sort)
+                        .unwrap_or(0);
+                    let next_sort = MusicSort::ALL[(idx + 1) % MusicSort::ALL.len()];
+                    horizon_client::internet_music::trigger_in_game_search(
+                        s.query,
+                        s.genre,
+                        next_sort,
+                        0,
+                    );
+                }
+                InGameMenuAction::MusicPrevPage => {
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    if s.page > 0 {
+                        horizon_client::internet_music::trigger_in_game_search(
+                            s.query,
+                            s.genre,
+                            s.sort,
+                            s.page - 1,
+                        );
+                    }
+                }
+                InGameMenuAction::MusicNextPage => {
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    if s.has_next {
+                        horizon_client::internet_music::trigger_in_game_search(
+                            s.query,
+                            s.genre,
+                            s.sort,
+                            s.page + 1,
+                        );
+                    }
+                }
+                InGameMenuAction::MusicPlaySearchResult(idx) => {
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    if idx < s.results.len() {
+                        horizon_client::internet_music::play_queue(&s.results, idx, "");
+                        self.update_discord_presence();
+                    }
+                }
+                InGameMenuAction::MusicDownloadSearchResult(idx) => {
+                    let s = horizon_client::internet_music::in_game_search_snapshot();
+                    if let Some(track) = s.results.get(idx).cloned()
+                        && !horizon_client::internet_music::is_track_downloaded(&track)
+                    {
+                        horizon_client::internet_music::start_download_track(track);
+                    }
+                }
+                InGameMenuAction::UpdateVoltExtras(volt) => {
+                    let was_timelapse = self.settings.extras.volt.cinematic_timelapse.enabled;
+                    self.settings.extras.volt = volt;
+                    self.volt_sync_timelapse_from_settings(was_timelapse);
+                    self.settings.extras.save(std::path::Path::new("."));
+                    self.apply_ui_settings();
+                    self.sync_volt_touch_ui();
+                }
+                InGameMenuAction::VoltQuickAction(act) => {
+                    self.volt_extras_quick_action(act);
+                    self.settings.extras.save(std::path::Path::new("."));
+                }
+                InGameMenuAction::FocusVoltExtrasSearch => {
+                    self.pad.touch_ui.volt_extras_search_focused = true;
+                    crate::platform::show(&self.pad.touch_ui.volt_extras_search);
+                }
+            }
+            return Ok(true);
+        }
+        if self.replay.is_some()
+            && self.screen == Screen::Playing
+            && let Some(maybe_act) =
+                self.pad
+                    .touch_ui
+                    .replay_touch(&mut b, &self.gui.atlas, t.id, t.phase, p)
+        {
+            if t.phase == TouchPhase::Started {
+                self.pad.touch.ignore(t.id);
+            }
+            if let Some(act) = maybe_act {
+                if t.phase == TouchPhase::Started {
+                    self.audio.play_button_click();
+                    self.android_touch_haptic(10);
+                }
+                self.handle_replay_action(act)?;
             }
             return Ok(true);
         }
@@ -1263,11 +1930,20 @@ impl Game<'_> {
 
     pub(super) fn android_poll_keyboard(&mut self) {
         self.android_custom_events();
+        if let Some((up, last)) = self.pad.held_scroll
+            && last.elapsed() >= std::time::Duration::from_millis(120)
+        {
+            self.pad.held_scroll = Some((up, Instant::now()));
+            self.android_step_scroll(up);
+        }
         self.android_sync_pointer();
         if let Some(ed) = self.pad.touch.editor.as_mut()
             && std::mem::take(&mut ed.keyboard_request)
         {
-            let text = if ed.editing_button_label {
+            let text = if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker
+            {
+                String::new()
+            } else if ed.editing_button_label {
                 ed.button_label_input.clone()
             } else if ed.editing_save_desc {
                 ed.save_desc_input.clone()
@@ -1304,6 +1980,27 @@ impl Game<'_> {
                     continue;
                 }
             }
+            if self.pad.touch_ui.volt_key_picker.is_some() {
+                let captured = match &out {
+                    Output::Text(t) => self.pad.touch_ui.capture_volt_key_picker_text(t),
+                    Output::Key(code) => self.pad.touch_ui.capture_volt_key_picker_key(*code),
+                    Output::Backspace => self
+                        .pad
+                        .touch_ui
+                        .capture_volt_key_picker_key(KeyCode::Backspace),
+                    Output::Enter => self.pad.touch_ui.capture_volt_key_picker_key(KeyCode::Enter),
+                    Output::Close => None,
+                };
+                if let Some(volt) = captured {
+                    crate::platform::hide();
+                    self.android_sync_pointer();
+                    self.settings.extras.volt = volt;
+                    self.settings.extras.save(std::path::Path::new("."));
+                    self.apply_ui_settings();
+                    self.sync_volt_touch_ui();
+                    continue;
+                }
+            }
             if self.pad.touch_ui.custom_input_picker != horizon_client::touch::PickerStep::None {
                 let captured = match &out {
                     Output::Text(t) => self.pad.touch_ui.capture_custom_input_text(t),
@@ -1332,6 +2029,162 @@ impl Game<'_> {
             if self.android_preset_typing(&out) {
                 continue;
             }
+            if self.pad.touch_ui.floating_menu && self.pad.touch_ui.volt_extras_search_focused {
+                match &out {
+                    Output::Text(t) => {
+                        for ch in t.chars() {
+                            if ch == '\n' || ch == '\r' {
+                                self.pad.touch_ui.volt_extras_search_focused = false;
+                                crate::platform::hide();
+                                break;
+                            } else if !ch.is_control() {
+                                self.pad.touch_ui.volt_extras_search.push(ch);
+                                self.pad.touch_ui.hub_scroll = 0.0;
+                            }
+                        }
+                    }
+                    Output::Backspace => {
+                        self.pad.touch_ui.volt_extras_search.pop();
+                        self.pad.touch_ui.hub_scroll = 0.0;
+                    }
+                    Output::Enter | Output::Close => {
+                        self.pad.touch_ui.volt_extras_search_focused = false;
+                        crate::platform::hide();
+                    }
+                    Output::Key(code) => {
+                        use winit::keyboard::KeyCode;
+                        match code {
+                            KeyCode::Backspace => {
+                                self.pad.touch_ui.volt_extras_search.pop();
+                                self.pad.touch_ui.hub_scroll = 0.0;
+                            }
+                            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
+                                self.pad.touch_ui.volt_extras_search_focused = false;
+                                crate::platform::hide();
+                            }
+                            _ => {
+                                if let Some(ch) = horizon_client::touch_ui::key_code_to_char(*code) {
+                                    self.pad.touch_ui.volt_extras_search.push(ch);
+                                    self.pad.touch_ui.hub_scroll = 0.0;
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if self.volt_jei_visible() && self.extras.volt.jei_search_focused {
+                match &out {
+                    Output::Text(t) => {
+                        for ch in t.chars() {
+                            if ch == '\n' || ch == '\r' {
+                                self.extras.volt.jei_search_focused = false;
+                                crate::platform::hide();
+                                break;
+                            } else if !ch.is_control() {
+                                self.extras.volt.jei_search.push(ch);
+                                self.extras.volt.jei_page = 0;
+                            }
+                        }
+                    }
+                    Output::Backspace => {
+                        self.extras.volt.jei_search.pop();
+                        self.extras.volt.jei_page = 0;
+                    }
+                    Output::Enter | Output::Close => {
+                        self.extras.volt.jei_search_focused = false;
+                        crate::platform::hide();
+                    }
+                    Output::Key(code) => {
+                        use winit::keyboard::KeyCode;
+                        match code {
+                            KeyCode::Backspace => {
+                                self.extras.volt.jei_search.pop();
+                                self.extras.volt.jei_page = 0;
+                            }
+                            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
+                                self.extras.volt.jei_search_focused = false;
+                                crate::platform::hide();
+                            }
+                            _ => {
+                                if let Some(ch) = horizon_client::touch_ui::key_code_to_char(*code) {
+                                    self.extras.volt.jei_search.push(ch);
+                                    self.extras.volt.jei_page = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if self.pad.touch_ui.floating_menu && self.pad.touch_ui.music_editing_search {
+                match &out {
+                    Output::Text(t) => {
+                        let mut s = horizon_client::internet_music::in_game_search_snapshot();
+                        for ch in t.chars() {
+                            if ch == '\n' || ch == '\r' {
+                                self.pad.touch_ui.music_editing_search = false;
+                                crate::platform::hide();
+                                horizon_client::internet_music::set_in_game_query(s.query.clone());
+                                horizon_client::internet_music::trigger_in_game_search(
+                                    s.query.clone(), s.genre, s.sort, 0,
+                                );
+                                break;
+                            } else if !ch.is_control() {
+                                s.query.push(ch);
+                            }
+                        }
+                        if self.pad.touch_ui.music_editing_search {
+                            horizon_client::internet_music::set_in_game_query(s.query);
+                        }
+                    }
+                    Output::Backspace => {
+                        let mut s = horizon_client::internet_music::in_game_search_snapshot();
+                        s.query.pop();
+                        horizon_client::internet_music::set_in_game_query(s.query);
+                    }
+                    Output::Enter => {
+                        self.pad.touch_ui.music_editing_search = false;
+                        crate::platform::hide();
+                        let s = horizon_client::internet_music::in_game_search_snapshot();
+                        horizon_client::internet_music::trigger_in_game_search(
+                            s.query, s.genre, s.sort, 0,
+                        );
+                    }
+                    Output::Close => {
+                        self.pad.touch_ui.music_editing_search = false;
+                        crate::platform::hide();
+                    }
+                    Output::Key(code) => {
+                        use winit::keyboard::KeyCode;
+                        let mut s = horizon_client::internet_music::in_game_search_snapshot();
+                        match code {
+                            KeyCode::Backspace => {
+                                s.query.pop();
+                                horizon_client::internet_music::set_in_game_query(s.query);
+                            }
+                            KeyCode::Enter | KeyCode::NumpadEnter => {
+                                self.pad.touch_ui.music_editing_search = false;
+                                crate::platform::hide();
+                                horizon_client::internet_music::trigger_in_game_search(
+                                    s.query, s.genre, s.sort, 0,
+                                );
+                            }
+                            KeyCode::Escape => {
+                                self.pad.touch_ui.music_editing_search = false;
+                                crate::platform::hide();
+                            }
+                            _ => {
+                                if let Some(ch) = horizon_client::touch_ui::key_code_to_char(*code) {
+                                    s.query.push(ch);
+                                    horizon_client::internet_music::set_in_game_query(s.query);
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             let next_sign_line = self.sign_edit.is_some() && matches!(out, Output::Enter);
             let done =
                 matches!(out, Output::Close) || (matches!(out, Output::Enter) && !next_sign_line);
@@ -1342,11 +2195,19 @@ impl Game<'_> {
                 self.android_show_keyboard();
             }
         }
+        if !self.pad.touch_ui.floating_menu {
+            self.pad.touch_ui.music_editing_search = false;
+            self.pad.touch_ui.volt_extras_search_focused = false;
+        }
         // Title screens also use Playing: their focused text fields must keep
         // the IME until the user confirms or closes the editor.
         if !self.pad_in_menu()
             && self.pad.touch.editor.is_none()
             && self.pad.touch_ui.custom_input_picker == horizon_client::touch::PickerStep::None
+            && self.pad.touch_ui.volt_key_picker.is_none()
+            && !self.pad.touch_ui.music_editing_search
+            && !self.pad.touch_ui.volt_extras_search_focused
+            && !(self.volt_jei_visible() && self.extras.volt.jei_search_focused)
             && crate::platform::active()
         {
             crate::platform::hide();
@@ -1572,7 +2433,7 @@ impl Game<'_> {
             }
             return;
         }
-        if !self.pad_in_menu() {
+        if !self.pad_in_menu() && !self.volt_jei_visible() {
             return;
         }
         let Some(right) = self.pad.touch_ui.relative_click(true) else {
@@ -1583,7 +2444,7 @@ impl Game<'_> {
         } else {
             MouseButton::Left
         };
-        if matches!(self.screen, Screen::Inventory | Screen::Creative) {
+        if matches!(self.screen, Screen::Inventory | Screen::Creative) || self.volt_jei_visible() {
             if let Err(e) = self
                 .android_custom_mouse(button, true)
                 .and_then(|()| self.android_custom_mouse(button, false))
@@ -1604,4 +2465,266 @@ impl Game<'_> {
             }
         }
     }
+
+    #[cfg(target_os = "android")]
+    fn android_updater_modal_rects(w: f32, h: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        let mw = 390.0_f32.min(w - 32.0);
+        let mh = 230.0_f32.min(h - 32.0);
+        let mx = (w - mw) * 0.5;
+        let my = (h - mh) * 0.5;
+        let btn_y = my + mh - 50.0;
+        let btn_w = (mw - 52.0) * 0.5;
+        let later_r = [mx + 20.0, btn_y, btn_w, 34.0];
+        let action_r = [mx + 32.0 + btn_w, btn_y, btn_w, 34.0];
+        ([mx, my, mw, mh], later_r, action_r)
+    }
+
+    #[cfg(target_os = "android")]
+    fn android_updater_modal_active() -> Option<crate::updater::UpdateStatus> {
+        let status = crate::updater::get_status();
+        match &status {
+            crate::updater::UpdateStatus::Available(info)
+                if info.download_url.is_some() && crate::updater::should_auto_prompt() =>
+            {
+                Some(status)
+            }
+            crate::updater::UpdateStatus::Downloading { .. }
+            | crate::updater::UpdateStatus::Downloaded { .. } => Some(status),
+            crate::updater::UpdateStatus::Error(_)
+                if (crate::updater::last_release_info().is_some()
+                    || crate::updater::last_downloaded_path().is_some())
+                    && crate::updater::should_auto_prompt() =>
+            {
+                Some(status)
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn android_draw_updater_modal(&self, hud: &mut HudBatch) {
+        use horizon_client::ui_theme::{Face, Icon, Ui, active_theme};
+        static IN_GAME_CHECK: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !self.pad_in_menu() || self.pad.touch_ui.floating_menu {
+            return;
+        }
+        if let Ok(home) = std::env::current_dir() {
+            crate::updater::init_home(&home);
+        }
+        if !IN_GAME_CHECK.swap(true, std::sync::atomic::Ordering::Relaxed)
+            && crate::updater::get_status() == crate::updater::UpdateStatus::Idle
+        {
+            crate::updater::check_in_background();
+        }
+        let Some(status) = Self::android_updater_modal_active() else {
+            return;
+        };
+        crate::updater::mark_auto_prompt_shown();
+        let mut ui = Ui::mobile(&self.gui.atlas, hud, (0.0, 0.0));
+        let theme = active_theme();
+        let (modal_r, later_r, action_r) = Self::android_updater_modal_rects(ui.w, ui.h);
+        let [mx, my, mw, mh] = modal_r;
+
+        ui.fill(0.0, 0.0, ui.w, ui.h, 0x9900_0000);
+        ui.rounded(mx, my, mw, mh, 20.0, theme.bg_solid);
+        ui.stroke_rounded(mx, my, mw, mh, 20.0, 1.5, theme.accent);
+
+        ui.rounded(mx + 20.0, my + 18.0, 38.0, 38.0, 12.0, theme.accent_soft);
+        ui.icon(Icon::HorizonLogo, mx + 29.0, my + 27.0, 20.0, theme.accent);
+        ui.text(
+            Face::SemiBold,
+            16.5,
+            mx + 68.0,
+            my + 19.0,
+            theme.text_primary,
+            "Volt Plus Update",
+        );
+
+        let info = crate::updater::last_release_info();
+        let ver_badge = if let Some(ref rel) = info {
+            format!("v{}  ->  v{}", crate::backend::VERSION, rel.version)
+        } else if let crate::updater::UpdateStatus::Downloaded { ref version, .. } = status {
+            format!("v{}  ->  v{}", crate::backend::VERSION, version)
+        } else {
+            format!("v{}", crate::backend::VERSION)
+        };
+        ui.text(Face::Medium, 11.5, mx + 68.0, my + 40.0, theme.accent_text, &ver_badge);
+
+        match &status {
+            crate::updater::UpdateStatus::Available(rel) => {
+                let note = rel
+                    .changelog
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("New release available on GitHub.");
+                let fitted = ui.fit_text(Face::Regular, 11.5, note, mw - 44.0);
+                ui.text(Face::Regular, 11.5, mx + 22.0, my + 74.0, theme.text_muted, &fitted);
+                ui.text(
+                    Face::Regular,
+                    10.5,
+                    mx + 22.0,
+                    my + 98.0,
+                    theme.text_muted,
+                    &ui.fit_text(Face::Regular, 10.5, &rel.asset_name, mw - 44.0),
+                );
+            }
+            crate::updater::UpdateStatus::Downloading {
+                progress,
+                downloaded,
+                total,
+            } => {
+                let pct = (progress * 100.0).clamp(0.0, 100.0);
+                let label = if *total > 0 {
+                    format!(
+                        "Downloading APK... {pct:.0}% ({:.1} / {:.1} MB)",
+                        *downloaded as f32 / 1_048_576.0,
+                        *total as f32 / 1_048_576.0
+                    )
+                } else {
+                    format!("Downloading APK... {pct:.0}%")
+                };
+                ui.text(Face::Medium, 12.0, mx + 22.0, my + 82.0, theme.text_primary, &label);
+                ui.rounded(mx + 22.0, my + 112.0, mw - 44.0, 10.0, 5.0, theme.surface);
+                ui.rounded(
+                    mx + 22.0,
+                    my + 112.0,
+                    ((mw - 44.0) * progress.clamp(0.04, 1.0)).max(10.0),
+                    10.0,
+                    5.0,
+                    theme.accent,
+                );
+            }
+            crate::updater::UpdateStatus::Downloaded { version, .. } => {
+                ui.text(
+                    Face::Medium,
+                    12.0,
+                    mx + 22.0,
+                    my + 86.0,
+                    theme.text_primary,
+                    &format!("Volt Plus v{version} is ready to install."),
+                );
+            }
+            crate::updater::UpdateStatus::Error(err) => {
+                let mut err_y = my + 74.0;
+                for line in horizon_client::ui_theme::wrapping_lines(&ui, Face::Regular, 11.0, err, mw - 44.0)
+                    .into_iter()
+                    .take(3)
+                {
+                    ui.text(Face::Regular, 11.0, mx + 22.0, err_y, theme.text_muted, &line);
+                    err_y += 16.0;
+                }
+            }
+            _ => {}
+        }
+
+        ui.rounded(later_r[0], later_r[1], later_r[2], later_r[3], 14.0, theme.surface);
+        ui.border(later_r[0], later_r[1], later_r[2], later_r[3], 14.0, theme.border);
+        ui.centered_fit(Face::Medium, 12.5, later_r, theme.text_primary, "Later");
+
+        let action_label = match &status {
+            crate::updater::UpdateStatus::Available(_) => "Update Now",
+            crate::updater::UpdateStatus::Downloading { .. } => "Downloading...",
+            crate::updater::UpdateStatus::Downloaded { .. } => "Install APK",
+            crate::updater::UpdateStatus::Error(_) => "Retry",
+            _ => "Update",
+        };
+        ui.rounded(
+            action_r[0],
+            action_r[1],
+            action_r[2],
+            action_r[3],
+            14.0,
+            theme.accent,
+        );
+        ui.centered_fit(Face::SemiBold, 12.5, action_r, theme.on_accent, action_label);
+        ui.finish();
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn android_updater_modal_touch(
+        &mut self,
+        phase: TouchPhase,
+        phys_pos: [f32; 2],
+        width_px: u32,
+        height_px: u32,
+    ) -> bool {
+        if !self.pad_in_menu() || self.pad.touch_ui.floating_menu {
+            return false;
+        }
+        let Some(status) = Self::android_updater_modal_active() else {
+            return false;
+        };
+        let mut dummy = HudBatch::new([width_px, height_px]);
+        let ui = horizon_client::ui_theme::Ui::mobile(&self.gui.atlas, &mut dummy, (0.0, 0.0));
+        let p = [phys_pos[0] / ui.density, phys_pos[1] / ui.density];
+        let (_modal_r, later_r, action_r) = Self::android_updater_modal_rects(ui.w, ui.h);
+        ui.finish();
+        if phase == TouchPhase::Started {
+            let hit = |r: [f32; 4]| {
+                p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
+            };
+            if hit(later_r) {
+                crate::updater::dismiss();
+                self.audio.play_button_click();
+                self.android_touch_haptic(10);
+            } else if hit(action_r) {
+                self.audio.play_button_click();
+                self.android_touch_haptic(12);
+                match status {
+                    crate::updater::UpdateStatus::Available(info) => {
+                        let home = std::env::current_dir()
+                            .unwrap_or_else(|_| std::path::PathBuf::from("."));
+                        crate::updater::download_and_install_in_background(info, home);
+                    }
+                    crate::updater::UpdateStatus::Downloaded { path, .. } => {
+                        crate::updater::trigger_install(&path);
+                    }
+                    crate::updater::UpdateStatus::Error(_) => {
+                        if let Some(apk) = crate::updater::last_downloaded_path() {
+                            crate::updater::trigger_install(&apk);
+                        } else if let Some(info) = crate::updater::last_release_info() {
+                            let home = std::env::current_dir()
+                                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+                            crate::updater::download_and_install_in_background(info, home);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        true
+    }
 }
+
+pub(super) fn sync_launcher_render_scale(pct: u32) {
+    let clamped = pct.clamp(25, 100);
+    let Ok(mut dir) = std::env::current_dir() else {
+        return;
+    };
+    for _ in 0..4 {
+        let launcher_cfg = dir.join("android-launcher.json");
+        if launcher_cfg.is_file() {
+            if let Ok(bytes) = std::fs::read(&launcher_cfg)
+                && let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                && let Some(obj) = json.as_object_mut()
+            {
+                obj.insert(
+                    "render_scale".to_owned(),
+                    serde_json::Value::Number(serde_json::Number::from(clamped)),
+                );
+                if let Ok(pretty) = serde_json::to_vec_pretty(&json) {
+                    let partial = dir.join("android-launcher.partial");
+                    if std::fs::write(&partial, &pretty).is_ok() {
+                        let _ = std::fs::rename(&partial, &launcher_cfg);
+                    }
+                }
+            }
+            return;
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+}
+

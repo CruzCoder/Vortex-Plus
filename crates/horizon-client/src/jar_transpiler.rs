@@ -459,15 +459,39 @@ pub fn infer_features_from_id_and_signals(
 ) -> BTreeSet<String> {
     let mut features = class_signals.clone();
     let id_low = mod_id.to_ascii_lowercase();
-    let combined = format!(
-        "{} {} {} {}",
+    let is_generated_template = rust_src.contains("All Ported Features Active")
+        || rust_src.contains("Pure logic & settings state")
+        || rust_src.contains("horizon-inproc-v2")
+        || rust_src.contains("Auto-compiled Java Mod");
+    let combined = if is_generated_template {
+        format!(
+            "{} {} {}",
+            id_low,
+            title.to_ascii_lowercase(),
+            description.to_ascii_lowercase()
+        )
+    } else {
+        format!(
+            "{} {} {} {}",
+            id_low,
+            title.to_ascii_lowercase(),
+            description.to_ascii_lowercase(),
+            rust_src.to_ascii_lowercase()
+        )
+    };
+    let meta_only = format!(
+        "{} {} {}",
         id_low,
         title.to_ascii_lowercase(),
-        description.to_ascii_lowercase(),
-        rust_src.to_ascii_lowercase()
+        description.to_ascii_lowercase()
     );
 
-    if id_low == "wrench" || combined.contains("wrench") || combined.contains("takes_apart") {
+    if id_low == "wrench"
+        || id_low.ends_with("_wrench")
+        || id_low.starts_with("wrench_")
+        || meta_only.contains("wrench")
+        || (!is_generated_template && rust_src.to_ascii_lowercase().contains("takes_apart"))
+    {
         features.insert("wrench".to_owned());
     }
     if id_low == "treefall"
@@ -614,8 +638,10 @@ pub fn infer_features_from_id_and_signals(
         features.insert("light_overlay".to_owned());
     }
     if id_low == "eatinganimation"
-        || id_low.contains("food")
-        || id_low.contains("eat")
+        || id_low == "eating_animation"
+        || id_low.contains("eatinganimation")
+        || id_low.contains("eating_animation")
+        || id_low.contains("foodanimation")
         || combined.contains("eatinganimation")
         || combined.contains("foodanimation")
         || combined.contains("notenoughanimations")
@@ -709,6 +735,8 @@ pub fn parse_rust_mod_metadata(rust_src: &str, mod_id: &str) -> (Option<String>,
                     if !label_prefix.is_empty()
                         && label_prefix.len() <= 36
                         && !label_prefix.contains('{')
+                        && !label_prefix.eq_ignore_ascii_case("Mode")
+                        && !label_prefix.contains("Vein / Action Limit")
                         && !label_prefix.contains("HUD Overlay")
                         && !label_prefix.contains("Active Ability")
                         && !label_prefix.contains("Active Gameplay Effect")
@@ -1248,7 +1276,7 @@ pub fn transpile_jar_to_horizon_mods_with_progress(
                     if lower.contains("tooltip") || lower.contains("appendhovertext") {
                         class_signals.insert("tooltip".to_owned());
                     }
-                    if lower.contains("wrench") || lower.contains("rotate") {
+                    if lower.contains("wrench") {
                         class_signals.insert("wrench".to_owned());
                     }
                     if lower.contains("dynamiclight") {
@@ -1653,6 +1681,72 @@ fn build_hnmod_from_jar(
         custom_commands,
     );
 
+    let mut custom_buttons: Vec<String> = Vec::new();
+    let clean_title = title.trim();
+    if !features.is_empty() {
+        for feat in features.iter().take(4) {
+            let lbl = match feat.as_str() {
+                "fullbright" => "Fullbright Gamma Boost",
+                "dynamic_lights" => "Dynamic Held & Dropped Lights",
+                "zoom" => "Smooth Optical Zoom",
+                "toggle_sprint" => "Toggle Sprint",
+                "fps_overlay" => "Show FPS & 1% Low HUD",
+                "keystrokes" => "Show Keystrokes & CPS",
+                "coords_hud" => "Show Coordinates & Direction",
+                "armor_status" => "Show Armor & Durability HUD",
+                "appleskin_hud" => "Show Food & Saturation Overlay",
+                "jade_hud" => "Show Targeted Block & State Info",
+                "minimap" => "Show World Minimap Overlay",
+                "veinminer" => "Vein Mine Matching Ore Veins",
+                "treefall" => "Timber / Tree Feller",
+                "rightclickharvest" => "Right-Click Crop Replant",
+                "carryblock" => "Sneak + Right-Click Block Carry",
+                "waypoints" => "Show Waypoint Distance HUD",
+                "wrench" => "Block Rotate & Disassemble",
+                "enchantmenthints" => "Show Enchantment Descriptions",
+                "shulkerpeek" => "Preview Container Contents",
+                "eating_animation" => "Eating Crumbs & Bite Animation",
+                "motion_blur" => "Camera Motion Blur",
+                "immersive_thunder" => "Atmospheric Storm Thunder",
+                _ => continue,
+            };
+            if !custom_buttons.iter().any(|b| b == lbl) {
+                custom_buttons.push(lbl.to_owned());
+            }
+        }
+    }
+    if custom_buttons.is_empty() && (!items.is_empty() || !blocks.is_empty()) {
+        custom_buttons.push(format!("{clean_title} Effects & Gear Perks"));
+        if !items.is_empty() {
+            custom_buttons.push(format!(
+                "Custom Items ({} registered) Tooltips",
+                items.len()
+            ));
+        }
+        if !blocks.is_empty() {
+            custom_buttons.push(format!(
+                "Custom Blocks ({} registered) Worldgen",
+                blocks.len()
+            ));
+        }
+        custom_buttons.push(format!("Show {clean_title} HUD Status"));
+    } else if custom_buttons.is_empty() {
+        for (_, key_lbl, _) in custom_keys.iter().take(2) {
+            if !key_lbl.trim().is_empty() {
+                custom_buttons.push(format!("{} Enabled", key_lbl.trim()));
+            }
+        }
+        for cmd in custom_commands.iter().take(2) {
+            if !cmd.trim().is_empty() {
+                custom_buttons.push(format!("/{cmd} Command Active"));
+            }
+        }
+        if custom_buttons.is_empty() {
+            custom_buttons.push(format!("{clean_title} Active"));
+            custom_buttons.push(format!("Show {clean_title} Status Pill"));
+        }
+    }
+
     let compiled_json = serde_json::json!({
         "id": mod_id,
         "title": title,
@@ -1662,6 +1756,7 @@ fn build_hnmod_from_jar(
         "abi": "horizon-inproc-v2",
         "hooks_api": 415,
         "features": features,
+        "custom_buttons": custom_buttons,
         "items": items,
         "blocks": blocks,
         "keys": custom_keys,
@@ -1904,6 +1999,23 @@ pub fn is_vein_target(name: &str) -> bool {{
         block_len = blocks.len(),
     );
 
+    let mut opt_lines = Vec::new();
+    if !items.is_empty() {
+        opt_lines.push(format!("format!(\"{safe_title} Items ({} loaded): {{}}\", if hud {{ \"ON\" }} else {{ \"OFF\" }})", items.len()));
+    }
+    if !blocks.is_empty() {
+        opt_lines.push(format!("format!(\"{safe_title} Blocks ({} loaded): {{}}\", if hud {{ \"ON\" }} else {{ \"OFF\" }})", blocks.len()));
+    }
+    if opt_lines.is_empty() {
+        opt_lines.push(format!("format!(\"{safe_title} Active: {{}}\", if hud {{ \"ON\" }} else {{ \"OFF\" }})"));
+        if features.iter().any(|f| f == "veinminer" || f == "treefall") {
+            opt_lines.push("format!(\"Max Chain Blocks: {power}\")".to_owned());
+        } else {
+            opt_lines.push(format!("format!(\"{safe_title} Status Indicator: {{}}\", if mode == \"all\" {{ \"ON\" }} else {{ \"MINIMAL\" }})"));
+        }
+    }
+    let settings_vec_body = opt_lines.join(",\n            ");
+
     let native_rs = format!(
         r#"//! Engine adapter for {safe_title} (`{mod_id}`), injected into `crates/horizon-client/src/game.rs`.
 use super::{mod_mod_name} as rt;
@@ -1921,9 +2033,7 @@ impl Game<'_> {{
         let hud = rt::is_hud_on(self.native_setting(rt::ID, rt::HUD_SETTING).as_deref());
         let power = rt::power_level(self.native_setting(rt::ID, rt::POWER_SETTING).as_deref());
         vec![
-            format!("Mode: {{mode}}"),
-            format!("HUD Overlay: {{}}", if hud {{ "ON" }} else {{ "OFF" }}),
-            format!("Vein / Action Limit: {{power}} blocks"),
+            {settings_vec_body},
         ]
     }}
 

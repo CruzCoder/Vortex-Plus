@@ -110,12 +110,20 @@ pub struct Config {
     pub max_fps_unlocked_v3: bool,
     #[serde(default)]
     pub theme: horizon_client::ui_theme::LauncherThemeConfig,
+    #[serde(default = "default_true")]
+    pub use_wallpaper_background: bool,
     #[serde(default = "default_scene_gyro")]
     pub scene_gyro_sensitivity: u32,
     #[serde(default)]
     pub wallpaper_index: Option<usize>,
     #[serde(default)]
+    pub custom_wallpaper_path: Option<String>,
+    #[serde(default)]
+    pub custom_wallpaper_is_video: bool,
+    #[serde(default)]
     pub volt_fullscreen_default_v1: bool,
+    #[serde(default)]
+    pub dashboard_tutorial_done: bool,
 }
 
 fn default_scene_gyro() -> u32 { 150 }
@@ -159,11 +167,30 @@ impl Default for Config {
             max_fps_unlocked_v2: true,
             max_fps_unlocked_v3: true,
             theme: horizon_client::ui_theme::LauncherThemeConfig::default(),
+            use_wallpaper_background: true,
             scene_gyro_sensitivity: default_scene_gyro(),
             wallpaper_index: None,
+            custom_wallpaper_path: None,
+            custom_wallpaper_is_video: false,
             volt_fullscreen_default_v1: true,
+            dashboard_tutorial_done: false,
         }
     }
+}
+
+pub fn tutorial_sentinel_path(home: &Path) -> PathBuf {
+    home.join(".volt_dashboard_tutorial_done")
+}
+
+pub fn is_dashboard_tutorial_done(home: &Path, config: &Config) -> bool {
+    config.dashboard_tutorial_done || tutorial_sentinel_path(home).is_file()
+}
+
+pub fn mark_dashboard_tutorial_done(home: &Path, config: &mut Config) {
+    config.dashboard_tutorial_done = true;
+    let _ = std::fs::create_dir_all(home);
+    let _ = std::fs::write(tutorial_sentinel_path(home), b"1\n");
+    let _ = config.save(home);
 }
 
 pub use horizon_client::android_gamepad::InputMode as InputHost;
@@ -235,6 +262,13 @@ impl Config {
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .unwrap_or_default();
         config.device.migrate_missing(&value, &legacy);
+        if let Some(pct) = legacy
+            .get("resolution_scale_percent")
+            .and_then(|v| v.as_u64())
+            .filter(|&p| (25..=100).contains(&p))
+        {
+            config.render_scale = crate::display::RenderScale::new(pct as u32);
+        }
         if !config.max_fps_unlocked_v3 {
             config.max_fps_unlocked_v2 = true;
             config.max_fps_unlocked_v3 = true;
@@ -377,7 +411,9 @@ impl Config {
         }
         settings.horizon.cave_culling = true;
         settings.horizon.entity_culling = true;
-        settings.horizon.resolution_scale = self.render_scale.percent().clamp(25, 100);
+        if !(self.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
+            settings.horizon.resolution_scale = self.render_scale.percent().clamp(25, 100);
+        }
         match self.renderer {
             RendererMode::OpenGl => {
                 settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
@@ -427,34 +463,49 @@ impl CompilerMode {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Play,
+    Worlds,
+    Inventory,
     Mods,
     Packs,
+    ControlsStudio,
     Shaders,
     Compiler,
     Installed,
+    Replays,
     Settings,
     Skins,
+    Music,
+    SkinOnline,
 }
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::Play,
+        Self::Worlds,
         Self::Mods,
         Self::Packs,
+        Self::ControlsStudio,
         Self::Shaders,
         Self::Installed,
+        Self::Replays,
         Self::Settings,
         Self::Skins,
     ];
     pub fn name(self) -> &'static str {
         match self {
             Page::Play => "Play",
+            Page::Worlds => "Worlds",
+            Page::Inventory => "Inventory",
             Page::Mods => "Mods",
             Page::Packs => "Resource Pack",
+            Page::ControlsStudio => "Controls Studio",
             Page::Shaders => "Shaders",
             Page::Compiler => "Compiler",
             Page::Installed => "Installed",
+            Page::Replays => "Replays",
             Page::Settings => "Settings",
             Page::Skins => "Skins",
+            Page::Music => "Musics",
+            Page::SkinOnline => "Skin Online",
         }
     }
     pub fn is_catalog(self) -> bool {
@@ -478,8 +529,10 @@ pub enum SettingsCategory {
     Launcher,
     Theme,
     Controls,
+    Mouse,
     Experimental,
     Diagnostics,
+    About,
     Account,
 }
 impl SettingsCategory {
@@ -490,11 +543,89 @@ impl SettingsCategory {
             Self::Launcher => "Launcher Settings",
             Self::Theme => "Theme Customization",
             Self::Controls => "Controls & HUD Layout",
+            Self::Mouse => "Mouse Customization",
             Self::Experimental => "Experimental Stuff",
             Self::Diagnostics => "Diagnostics & Logs",
+            Self::About => "About",
             Self::Account => "Account",
         }
     }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum InventorySubTab {
+    #[default]
+    World,
+    Server,
+    Screenshot,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReplaysSubTab {
+    #[default]
+    Raw,
+    Rendered,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScreenshotSummary {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub modified_secs: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorldSummary {
+    pub folder: String,
+    pub name: String,
+    pub game_mode: i32,
+    pub hardcore: bool,
+    pub version: String,
+    pub commands: bool,
+    pub corrupted: bool,
+    pub locked: bool,
+    pub size_bytes: u64,
+    pub play_time_secs: u64,
+    pub day: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct WorldStatsSummary {
+    pub play_time_secs: u64,
+    pub deaths: u64,
+    pub mob_kills: u64,
+    pub player_kills: u64,
+    pub jumps: u64,
+    pub walked_meters: u64,
+    pub blocks_mined: u64,
+    pub items_crafted: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorldInspection {
+    pub folder: String,
+    pub name: String,
+    pub game_mode: i32,
+    pub hardcore: bool,
+    pub seed: i64,
+    pub dimension: String,
+    pub day: u64,
+    pub health: f32,
+    pub food: i32,
+    pub xp_level: i32,
+    pub difficulty: String,
+    pub allow_commands: bool,
+    pub size_bytes: u64,
+    pub stats: WorldStatsSummary,
+    pub armor: [Option<String>; 4],
+    pub offhand: Option<String>,
+    pub hotbar: Vec<(u8, String, u32)>,
+    pub inventory: Vec<(String, u32)>,
+    pub ender_chest: Vec<(String, u32)>,
+    pub occupied_slots: usize,
+    pub total_items: u64,
+    pub ender_stacks: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -751,9 +882,54 @@ pub struct Catalog {
     pub compiler_query: String,
     pub compiler_logs: Vec<String>,
     pub last_port_result: Option<horizon_port_pack::android_port::AndroidPortResult>,
+    pub replays_sub_tab: ReplaysSubTab,
+    pub replays: Vec<horizon_client::replay::ReplaySummary>,
+    pub replay_delete_confirm: Option<usize>,
+    pub rendered_replays: Vec<horizon_client::replay::RenderedReplaySummary>,
+    pub rendered_replay_delete_confirm: Option<usize>,
+    pub inventory_sub_tab: InventorySubTab,
+    pub worlds: Vec<WorldSummary>,
+    pub world_delete_confirm: Option<usize>,
+    pub world_inspection: Option<WorldInspection>,
+    pub servers: Vec<horizon_protocol::servers::ServerEntry>,
+    pub server_delete_confirm: Option<usize>,
+    pub add_server_name: String,
+    pub add_server_ip: String,
+    pub screenshots: Vec<ScreenshotSummary>,
+    pub screenshot_delete_confirm: Option<usize>,
+    pub world_search_query: String,
+    pub world_discover_results: Vec<Project>,
+    pub world_discover_busy: bool,
+    world_discover_worker: Option<mpsc::Receiver<Result<Vec<Project>, String>>>,
+    world_discover_install_worker: Option<mpsc::Receiver<Result<String, String>>>,
+    pub music_query: String,
+    pub music_genre: Option<String>,
+    pub music_sort: horizon_client::internet_music::MusicSort,
+    pub music_sort_modal: bool,
+    pub music_downloads_modal: bool,
+    pub music_page: usize,
+    pub music_has_next: bool,
+    pub music_results: Vec<horizon_client::internet_music::MusicTrack>,
+    pub music_icons: HashMap<String, (u32, u32, Vec<u8>)>,
+    pub music_tab_playlists: bool,
+    pub music_selected_playlist: Option<String>,
+    pub music_save_modal: Option<horizon_client::internet_music::MusicTrack>,
+    pub music_new_playlist_name: String,
+    pub music_scroll: f32,
+    pub music_status: String,
+    pub music_return_page: Page,
+    pub skin_online_query: String,
+    pub skin_online_return_page: Page,
+    pub music_fetched_initial: bool,
+    pub music_searching: bool,
+    music_search_gen: u64,
+    music_search_worker: Option<mpsc::Receiver<(u64, Result<horizon_client::internet_music::MusicSearchPage, String>)>>,
+    music_icon_worker: Option<mpsc::Receiver<(String, u32, u32, Vec<u8>)>>,
     worker: Option<mpsc::Receiver<Result<Reply, String>>>,
     search_worker: Option<mpsc::Receiver<Result<Vec<Project>, String>>>,
-    icon_worker: Option<mpsc::Receiver<IconData>>,
+    icon_workers: Vec<mpsc::Receiver<IconData>>,
+    icon_inflight: std::collections::HashSet<String>,
+    local_icon_aliases: std::collections::HashMap<String, Vec<String>>,
     searches: crate::search_queue::Queue<(Page, browser::SourceId, String, usize), Vec<Project>>,
 }
 #[derive(Clone)]
@@ -798,6 +974,26 @@ impl Catalog {
             page: Page::Play,
             query: String::new(),
             results: vec![],
+            replays_sub_tab: ReplaysSubTab::Raw,
+            replays: vec![],
+            replay_delete_confirm: None,
+            rendered_replays: vec![],
+            rendered_replay_delete_confirm: None,
+            inventory_sub_tab: InventorySubTab::World,
+            worlds: vec![],
+            world_delete_confirm: None,
+            world_inspection: None,
+            servers: vec![],
+            server_delete_confirm: None,
+            add_server_name: String::new(),
+            add_server_ip: String::new(),
+            screenshots: vec![],
+            screenshot_delete_confirm: None,
+            world_search_query: String::new(),
+            world_discover_results: vec![],
+            world_discover_busy: false,
+            world_discover_worker: None,
+            world_discover_install_worker: None,
             icons: HashMap::new(),
             enriched_summaries: HashMap::new(),
             project_modal: None,
@@ -822,14 +1018,312 @@ impl Catalog {
                 "Select a Java .jar, Modrinth .mrpack, or 26.2 data pack — or enter a Modrinth mod slug/URL above.".into(),
             ],
             last_port_result: None,
+            music_query: String::new(),
+            music_genre: None,
+            music_sort: horizon_client::internet_music::MusicSort::Popular,
+            music_sort_modal: false,
+            music_downloads_modal: false,
+            music_page: 0,
+            music_has_next: false,
+            music_results: Vec::new(),
+            music_icons: HashMap::new(),
+            music_tab_playlists: false,
+            music_selected_playlist: None,
+            music_save_modal: None,
+            music_new_playlist_name: String::new(),
+            music_scroll: 0.0,
+            music_status: String::new(),
+            music_return_page: Page::Play,
+            skin_online_query: String::new(),
+            skin_online_return_page: Page::Play,
+            music_fetched_initial: false,
+            music_searching: false,
+            music_search_gen: 0,
+            music_search_worker: None,
+            music_icon_worker: None,
             worker: None,
             search_worker: None,
-            icon_worker: None,
+            icon_workers: Vec::new(),
+            icon_inflight: std::collections::HashSet::new(),
+            local_icon_aliases: std::collections::HashMap::new(),
             searches: crate::search_queue::Queue::new(),
         };
+        crate::updater::init_home(home);
         crate::updater::check_in_background();
         result.refresh(home);
+        result.refresh_replays(home);
+        result.refresh_worlds(home);
+        result.refresh_screenshots(home);
         result
+    }
+
+    pub fn refresh_replays(&mut self, home: &Path) {
+        let game_home = self.config.game_home(home);
+        horizon_client::replay::init_settings(&game_home);
+        self.replays = horizon_client::replay::list_replays(&game_home);
+        self.rendered_replays = horizon_client::replay::list_rendered_replays(&game_home);
+        self.replay_delete_confirm = None;
+        self.rendered_replay_delete_confirm = None;
+    }
+
+    pub fn refresh_screenshots(&mut self, home: &Path) {
+        let shots_dir = self.config.game_home(home).join("screenshots");
+        let mut out = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&shots_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_img = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"));
+                if !is_img {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let file_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let modified_secs = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs());
+                out.push(ScreenshotSummary {
+                    path,
+                    file_name,
+                    size_bytes: meta.len(),
+                    modified_secs,
+                });
+            }
+        }
+        out.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs));
+        self.screenshots = out;
+        self.screenshot_delete_confirm = None;
+    }
+
+    pub fn delete_screenshot(&mut self, home: &Path, idx: usize) {
+        let Some(shot) = self.screenshots.get(idx) else {
+            return;
+        };
+        let name = shot.file_name.clone();
+        match std::fs::remove_file(&shot.path) {
+            Ok(()) => {
+                self.refresh_screenshots(home);
+                self.status = format!("Deleted screenshot '{name}'.");
+            }
+            Err(err) => {
+                self.status = format!("Could not delete '{name}': {err}");
+            }
+        }
+    }
+
+    pub fn export_screenshot(&mut self, idx: usize) {
+        let Some(shot) = self.screenshots.get(idx) else {
+            return;
+        };
+        let name = shot.file_name.clone();
+        match crate::gallery::save(&shot.path) {
+            Ok(()) => self.status = format!("Exported '{name}' to Gallery!"),
+            Err(err) => self.status = format!("Export failed for '{name}': {err}"),
+        }
+    }
+
+    pub fn refresh_worlds(&mut self, home: &Path) {
+        let game_home = self.config.game_home(home);
+        let saves_dir = game_home.join("saves");
+        let entries = horizon_client::title::list_worlds(&saves_dir);
+        self.worlds = entries
+            .into_iter()
+            .map(|w| {
+                let path = saves_dir.join(&w.folder);
+                let size_bytes = dir_size_bytes(&path, 0);
+                let stats = read_world_stats(&path);
+                let level = horizon_client::save::Level::read_summary(&path);
+                let day = level
+                    .as_ref()
+                    .map_or(1, |l| (l.day_time.max(0) as u64 / 24_000) + 1);
+                let fallback_play = level
+                    .as_ref()
+                    .map_or(0, |l| (l.time.max(0) as u64) / 20);
+                WorldSummary {
+                    folder: w.folder,
+                    name: w.name,
+                    game_mode: w.game_mode,
+                    hardcore: w.hardcore,
+                    version: w.version,
+                    commands: w.commands,
+                    corrupted: w.corrupted,
+                    locked: w.locked,
+                    size_bytes,
+                    play_time_secs: if stats.play_time_secs > 0 {
+                        stats.play_time_secs
+                    } else {
+                        fallback_play
+                    },
+                    day,
+                }
+            })
+            .collect();
+        self.world_delete_confirm = None;
+        self.servers = horizon_protocol::servers::load(&game_home.join("servers.dat"));
+        self.server_delete_confirm = None;
+    }
+
+    pub fn inspect_world(&mut self, home: &Path, idx: usize) {
+        let Some(summary) = self.worlds.get(idx).cloned() else {
+            return;
+        };
+        let world_dir = self.config.game_home(home).join("saves").join(&summary.folder);
+        match build_world_inspection(&world_dir, &summary) {
+            Ok(info) => self.world_inspection = Some(info),
+            Err(err) => self.status = format!("Could not inspect '{}': {err}", summary.name),
+        }
+    }
+
+    pub fn delete_world(&mut self, home: &Path, idx: usize) {
+        let Some(summary) = self.worlds.get(idx).cloned() else {
+            return;
+        };
+        if summary.locked {
+            self.status = format!("'{}' is currently locked by an active session.", summary.name);
+            return;
+        }
+        let world_dir = self.config.game_home(home).join("saves").join(&summary.folder);
+        match std::fs::remove_dir_all(&world_dir) {
+            Ok(()) => {
+                self.world_inspection = None;
+                self.refresh_worlds(home);
+                self.status = format!("Deleted world '{}'.", summary.name);
+            }
+            Err(err) => self.status = format!("Could not delete world: {err}"),
+        }
+    }
+
+    pub fn add_server(&mut self, home: &Path) {
+        let ip = self.add_server_ip.trim().to_owned();
+        if ip.is_empty() {
+            self.status = "Enter a server address first.".into();
+            return;
+        }
+        let name = if self.add_server_name.trim().is_empty() {
+            ip.clone()
+        } else {
+            self.add_server_name.trim().to_owned()
+        };
+        let game_home = self.config.game_home(home);
+        let path = game_home.join("servers.dat");
+        let mut servers = horizon_protocol::servers::load(&path);
+        servers.push(horizon_protocol::servers::ServerEntry::new(&name, &ip));
+        match horizon_protocol::servers::save(&path, &servers) {
+            Ok(()) => {
+                self.servers = servers;
+                self.add_server_name.clear();
+                self.add_server_ip.clear();
+                self.status = format!("Added server '{name}'.");
+            }
+            Err(err) => self.status = format!("Could not save servers.dat: {err}"),
+        }
+    }
+
+    pub fn delete_server(&mut self, home: &Path, idx: usize) {
+        if idx >= self.servers.len() {
+            return;
+        }
+        let removed = self.servers.remove(idx);
+        let path = self.config.game_home(home).join("servers.dat");
+        match horizon_protocol::servers::save(&path, &self.servers) {
+            Ok(()) => {
+                self.server_delete_confirm = None;
+                self.status = format!("Removed server '{}'.", removed.name);
+            }
+            Err(err) => {
+                self.servers.insert(idx, removed);
+                self.status = format!("Could not update servers.dat: {err}");
+            }
+        }
+    }
+
+    pub fn search_discover_worlds(&mut self) {
+        const WORLDS_CURSEFORGE_API_KEY: &str =
+            "$2a$10$bL4bIL5pUWqfcO7KQtnMReakwtfHbNKh6v1uTpKlzhwoueEJQnPnm";
+        let query = self.world_search_query.clone();
+        self.world_discover_busy = true;
+        let (tx, rx) = mpsc::channel();
+        self.world_discover_worker = Some(rx);
+        std::thread::spawn(move || {
+            let cf = browser::curseforge::CurseForge::with_key(WORLDS_CURSEFORGE_API_KEY);
+            let res = cf.search_worlds(&query, 25);
+            let _ = tx.send(res);
+        });
+    }
+
+    pub fn install_discover_world(&mut self, home: &Path, idx: usize) {
+        const WORLDS_CURSEFORGE_API_KEY: &str =
+            "$2a$10$bL4bIL5pUWqfcO7KQtnMReakwtfHbNKh6v1uTpKlzhwoueEJQnPnm";
+        let Some(project) = self.world_discover_results.get(idx).cloned() else {
+            return;
+        };
+        let game_home = self.config.game_home(home);
+        let (tx, rx) = mpsc::channel();
+        self.world_discover_busy = true;
+        self.world_discover_install_worker = Some(rx);
+        self.status = format!("Downloading '{}' from CurseForge...", project.title);
+        std::thread::spawn(move || {
+            let res = (|| -> Result<String, String> {
+                let cf = browser::curseforge::CurseForge::with_key(WORLDS_CURSEFORGE_API_KEY);
+                let versions = cf.versions(&project)?;
+                let ver = versions
+                    .iter()
+                    .find(|v| !v.files.is_empty())
+                    .ok_or_else(|| {
+                        versions
+                            .first()
+                            .and_then(|v| v.blocked.clone())
+                            .unwrap_or_else(|| {
+                                format!("No downloadable files for '{}'", project.title)
+                            })
+                    })?;
+                let file = ver
+                    .files
+                    .iter()
+                    .find(|f| f.primary)
+                    .or_else(|| ver.files.first())
+                    .ok_or_else(|| format!("No files in latest version of '{}'", project.title))?;
+                let staging_dir = game_home.join(".cache").join("world-discover");
+                let _ = std::fs::create_dir_all(&staging_dir);
+                let staged = cf.fetch(file, &staging_dir, &|_| {})?;
+                let saves_dir = game_home.join("saves");
+                let _ = std::fs::create_dir_all(&saves_dir);
+                let out = match crate::document_store::extract_world_zip_if_valid(
+                    &staged,
+                    &saves_dir,
+                    &project.slug,
+                )? {
+                    Some(world_folder) => {
+                        let _ = std::fs::remove_file(&staged);
+                        format!("Installed world '{world_folder}' into Inventory -> World!")
+                    }
+                    None => {
+                        let dp_dir = game_home.join("datapacks");
+                        let _ = std::fs::create_dir_all(&dp_dir);
+                        let dest = dp_dir.join(&file.name);
+                        std::fs::rename(&staged, &dest).map_err(|e| e.to_string())?;
+                        format!(
+                            "Downloaded '{}' to datapacks/ (archive had no level.dat).",
+                            file.name
+                        )
+                    }
+                };
+                Ok(out)
+            })();
+            let _ = tx.send(res);
+        });
     }
     pub fn show_installed(&mut self, kind: Option<horizon_client::content_files::Kind>) {
         self.searches.cancel_interest();
@@ -1164,14 +1658,16 @@ impl Catalog {
                     && let Ok(mut zip) = zip::ZipArchive::new(file)
                 {
                     let mut icon_bytes = None;
-                    for i in 0..zip.len().min(512) {
-                        let Ok(mut entry) = zip.by_index(i) else { continue };
-                        let Ok(entry_name) = entry.name() else { continue };
-                        let ename = entry_name.to_ascii_lowercase();
-                        if matches!(ename.as_str(), "icon.png" | "logo.png" | "pack.png")
-                            || (ename.starts_with("assets/") && ename.ends_with("/icon.png"))
-                            || (ename.starts_with("assets/") && ename.ends_with("/logo.png"))
-                        {
+                    // Fast direct probes first (works even for >512 entry archives)
+                    let direct_candidates = [
+                        "icon.png".to_owned(),
+                        "pack.png".to_owned(),
+                        "logo.png".to_owned(),
+                        format!("assets/{canon_id}/icon.png"),
+                        format!("assets/{canon_id}/logo.png"),
+                    ];
+                    for probe in &direct_candidates {
+                        if let Ok(mut entry) = zip.by_name(probe) {
                             let mut buf = Vec::new();
                             if std::io::Read::take(&mut entry, 2 * 1024 * 1024)
                                 .read_to_end(&mut buf)
@@ -1180,6 +1676,52 @@ impl Catalog {
                             {
                                 icon_bytes = Some(buf);
                                 break;
+                            }
+                        }
+                    }
+                    // Also check fabric.mod.json `"icon"` path if present
+                    if icon_bytes.is_none() {
+                        let fmj_icon: Option<String> = (|| {
+                            let mut fmj = zip.by_name("fabric.mod.json").ok()?;
+                            let mut fmj_buf = String::new();
+                            std::io::Read::take(&mut fmj, 256 * 1024)
+                                .read_to_string(&mut fmj_buf)
+                                .ok()?;
+                            let val = serde_json::from_str::<serde_json::Value>(&fmj_buf).ok()?;
+                            val.get("icon").and_then(|v| v.as_str()).map(str::to_owned)
+                        })();
+                        if let Some(icon_path) = fmj_icon {
+                            let norm = icon_path.trim_start_matches('/');
+                            if let Ok(mut entry) = zip.by_name(norm) {
+                                let mut buf = Vec::new();
+                                if std::io::Read::take(&mut entry, 2 * 1024 * 1024)
+                                    .read_to_end(&mut buf)
+                                    .is_ok()
+                                    && !buf.is_empty()
+                                {
+                                    icon_bytes = Some(buf);
+                                }
+                            }
+                        }
+                    }
+                    if icon_bytes.is_none() {
+                        for i in 0..zip.len().min(4096) {
+                            let Ok(mut entry) = zip.by_index(i) else { continue };
+                            let Ok(entry_name) = entry.name() else { continue };
+                            let ename = entry_name.to_ascii_lowercase();
+                            if matches!(ename.as_str(), "icon.png" | "logo.png" | "pack.png")
+                                || (ename.starts_with("assets/") && ename.ends_with("/icon.png"))
+                                || (ename.starts_with("assets/") && ename.ends_with("/logo.png"))
+                            {
+                                let mut buf = Vec::new();
+                                if std::io::Read::take(&mut entry, 2 * 1024 * 1024)
+                                    .read_to_end(&mut buf)
+                                    .is_ok()
+                                    && !buf.is_empty()
+                                {
+                                    icon_bytes = Some(buf);
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1195,6 +1737,7 @@ impl Catalog {
         }
         self.sort_local_items();
         self.refresh_fm(home);
+        self.fetch_icons(home);
     }
 
     pub fn sort_local_items(&mut self) {
@@ -1452,17 +1995,24 @@ impl Catalog {
             .any(|(source, id)| *source == project.source && *id == project.id)
             || (project.kind == Kind::Mod
                 && self.local.iter().any(|item| {
+                    let clean_id = horizon_client::jar_transpiler::sanitize_mod_id(&project.id);
+                    let clean_slug = horizon_client::jar_transpiler::sanitize_mod_id(&project.slug);
                     item.kind == horizon_client::content_files::Kind::Mods
                         && (item.file == format!("{}.hmod", project.id)
+                            || item.file == format!("{clean_slug}.hmod")
                             || item.file == format!("{}.jar", project.slug)
                             || item.file == format!("horizon-mods/{}", project.id)
                             || item.file == format!("horizon-mods/{}", project.slug)
-                            || item.file == format!("horizon-native-mods/{}.hnmod", project.id))
+                            || item.file == format!("horizon-native-mods/{}.hnmod", project.id)
+                            || item.file == format!("horizon-native-mods/{clean_id}.hnmod")
+                            || item.file == format!("horizon-native-mods/{clean_slug}.hnmod"))
                 }))
             || (project.kind == Kind::Shader
                 && self.local.iter().any(|item| {
+                    let clean_id = horizon_client::jar_transpiler::sanitize_mod_id(&project.id);
                     item.kind == horizon_client::content_files::Kind::Shaders
                         && (item.file == format!("{}.hshader", project.id)
+                            || item.file == format!("{clean_id}.hshader")
                             || item.file == format!("{}-1.0.0.hshader", project.id)
                             || item.file == format!("{}.zip", project.slug))
                 }))
@@ -1498,13 +2048,73 @@ impl Catalog {
         });
     }
     pub fn poll(&mut self, home: &Path) {
-        if let Some(rx) = &self.icon_worker {
-            while let Ok((key, w, h, rgba, summary)) = rx.try_recv() {
-                self.icons.insert(key.clone(), (w, h, rgba));
-                if let Some(s) = summary.filter(|s| !s.trim().is_empty()) {
-                    self.enriched_summaries.insert(key, s);
+        if let Some(rx) = &self.world_discover_worker {
+            match rx.try_recv() {
+                Ok(Ok(hits)) => {
+                    self.world_discover_results = hits;
+                    self.world_discover_busy = false;
+                    self.world_discover_worker = None;
+                    self.fetch_icons(home);
+                }
+                Ok(Err(err)) => {
+                    self.status = format!("World search failed: {err}");
+                    self.world_discover_busy = false;
+                    self.world_discover_worker = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.world_discover_busy = false;
+                    self.world_discover_worker = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &self.world_discover_install_worker {
+            match rx.try_recv() {
+                Ok(Ok(msg)) => {
+                    self.status = msg;
+                    self.world_discover_busy = false;
+                    self.world_discover_install_worker = None;
+                    self.refresh_worlds(home);
+                }
+                Ok(Err(err)) => {
+                    self.status = format!("World download failed: {err}");
+                    self.world_discover_busy = false;
+                    self.world_discover_install_worker = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.world_discover_busy = false;
+                    self.world_discover_install_worker = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        self.icon_workers.retain(|rx| {
+            let mut alive = true;
+            loop {
+                match rx.try_recv() {
+                    Ok((key, w, h, rgba, summary)) => {
+                        self.icon_inflight.remove(&key);
+                        if let Some(aliases) = self.local_icon_aliases.get(&key) {
+                            for alias in aliases {
+                                self.icons.insert(alias.clone(), (w, h, rgba.clone()));
+                            }
+                        }
+                        self.icons.insert(key.clone(), (w, h, rgba));
+                        if let Some(s) = summary.filter(|s| !s.trim().is_empty()) {
+                            self.enriched_summaries.insert(key, s);
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        alive = false;
+                        break;
+                    }
                 }
             }
+            alive
+        });
+        if self.icon_workers.is_empty() {
+            self.icon_inflight.clear();
         }
         if let Some(rx) = &self.modal_worker {
             while let Ok(update) = rx.try_recv() {
@@ -1611,7 +2221,22 @@ impl Catalog {
             if visible && self.page.is_catalog() && !self.busy() {
                 match result {
                     Ok(items) => {
+                        let offline_mods_only = self.page == Page::Mods
+                            && self.query.trim().is_empty()
+                            && items.len() <= 64
+                            && items.iter().all(|p| {
+                                p.source == browser::SourceId::Horizon
+                                    && p.loaders.iter().any(|l| l == "hnmod")
+                            });
                         self.show_results(items);
+                        if offline_mods_only {
+                            self.searches.evict(&(
+                                self.page,
+                                browser::SourceId::Horizon,
+                                String::new(),
+                                0,
+                            ));
+                        }
                         self.fetch_icons(home);
                     }
                     Err(error) => self.status = error,
@@ -1619,6 +2244,137 @@ impl Catalog {
             }
         }
         self.start_search();
+        if let Some(rx) = &self.music_search_worker {
+            match rx.try_recv() {
+                Ok((gen_id, Ok(page_res))) => {
+                    if gen_id == self.music_search_gen {
+                        self.music_searching = false;
+                        self.music_search_worker = None;
+                        self.music_has_next = page_res.has_next;
+                        self.music_status = if page_res.tracks.is_empty() {
+                            "No online songs found. Try another search or paste an https:// audio URL."
+                                .into()
+                        } else {
+                            format!(
+                                "{} songs • Page {}",
+                                page_res.tracks.len(),
+                                self.music_page + 1
+                            )
+                        };
+                        self.music_results = page_res.tracks;
+                        self.music_scroll = 0.0;
+                        self.fetch_music_icons(home);
+                    }
+                }
+                Ok((gen_id, Err(err))) => {
+                    if gen_id == self.music_search_gen {
+                        self.music_searching = false;
+                        self.music_search_worker = None;
+                        self.music_has_next = false;
+                        self.music_status = err;
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.music_searching = false;
+                    self.music_search_worker = None;
+                    self.music_status = "Music search worker stopped.".into();
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &self.music_icon_worker {
+            while let Ok((id, w, h, rgba)) = rx.try_recv() {
+                self.music_icons.insert(id, (w, h, rgba));
+            }
+        }
+    }
+
+    pub fn search_music(&mut self, home: &Path) {
+        self.music_fetched_initial = true;
+        self.music_searching = true;
+        self.music_search_gen = self.music_search_gen.wrapping_add(1);
+        let gen_id = self.music_search_gen;
+        self.music_status = if self.music_query.trim().is_empty() {
+            match self.music_genre.as_deref() {
+                Some(g) => format!("Loading {g} songs (Page {})...", self.music_page + 1),
+                None => format!("Loading trending songs (Page {})...", self.music_page + 1),
+            }
+        } else {
+            format!(
+                "Searching \"{}\" (Page {})...",
+                self.music_query.trim(),
+                self.music_page + 1
+            )
+        };
+        let query = self.music_query.clone();
+        let genre = self.music_genre.clone();
+        let sort = self.music_sort;
+        let page = self.music_page;
+        let (tx, rx) = mpsc::channel();
+        self.music_search_worker = Some(rx);
+        std::thread::spawn(move || {
+            let res = horizon_client::internet_music::search_online_tracks_paged(
+                &query,
+                genre.as_deref(),
+                sort,
+                page,
+            );
+            let _ = tx.send((gen_id, res));
+        });
+        self.fetch_music_icons(home);
+    }
+
+    pub fn fetch_music_icons(&mut self, home: &Path) {
+        let mut tasks = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let playlist_tracks: Vec<horizon_client::internet_music::MusicTrack> =
+            horizon_client::internet_music::playlists()
+                .into_iter()
+                .flat_map(|p| p.tracks.into_iter())
+                .collect();
+        for t in self.music_results.iter().chain(playlist_tracks.iter()) {
+            if self.music_icons.contains_key(&t.id) || !seen.insert(t.id.clone()) {
+                continue;
+            }
+            if let Some((w, h, rgba)) =
+                browser::images::load_cached_music_icon_rgba(home, &t.id)
+            {
+                self.music_icons.insert(t.id.clone(), (w, h, rgba));
+                continue;
+            }
+            if let Some(url) = &t.icon_url {
+                tasks.push((t.id.clone(), url.clone()));
+            }
+        }
+        if tasks.is_empty() {
+            return;
+        }
+        let home = home.to_path_buf();
+        let (tx, rx) = mpsc::channel();
+        self.music_icon_worker = Some(rx);
+        std::thread::spawn(move || {
+            let next_idx = std::sync::atomic::AtomicUsize::new(0);
+            let workers = tasks.len().min(4).max(1);
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    let tx = tx.clone();
+                    let home = &home;
+                    let tasks = &tasks;
+                    let next_idx = &next_idx;
+                    scope.spawn(move || loop {
+                        let i = next_idx.fetch_add(1, Ordering::Relaxed);
+                        let Some((id, url)) = tasks.get(i) else {
+                            break;
+                        };
+                        if let Ok((w, h, rgba)) =
+                            browser::images::fetch_music_icon_rgba(home, id, url)
+                        {
+                            let _ = tx.send((id.clone(), w, h, rgba));
+                        }
+                    });
+                }
+            });
+        });
     }
     pub fn fetch_icons(&mut self, home: &Path) {
         const ICON_WORKER_THREADS: usize = 6;
@@ -1637,13 +2393,13 @@ impl Catalog {
                 }
             }
         }
-        // Prioritize visible slice of self.results [self.offset .. self.offset + CATALOG_PAGE_SIZE] first
+        // Prioritize visible slice [self.offset .. self.offset + CATALOG_PAGE_SIZE] and pre-fetch
+        // only the next 1 page so visible icons appear quickly instead of stalling behind 250+ icons.
         let start = self.offset.min(self.results.len());
-        let end = (start + CATALOG_PAGE_SIZE).min(self.results.len());
+        let end = (start + CATALOG_PAGE_SIZE * 2).min(self.results.len());
         for p in self.results[start..end]
             .iter()
-            .chain(self.results[..start].iter())
-            .chain(self.results[end..].iter())
+            .chain(self.world_discover_results.iter())
         {
             if self.icons.contains_key(&p.id) {
                 continue;
@@ -1655,6 +2411,8 @@ impl Catalog {
                 .filter(|u| !u.is_empty());
             raw_tasks.push((p.id.clone(), p.title.clone(), direct, p.kind, p.source));
         }
+        let game_home = self.config.game_home(home);
+        let installed_entries = Installed::load(&game_home).entries;
         for item in &self.local {
             let raw_id = item
                 .file
@@ -1676,8 +2434,36 @@ impl Catalog {
                     horizon_client::content_files::Kind::Packs => Kind::ResourcePack,
                     horizon_client::content_files::Kind::Shaders => Kind::Shader,
                 };
-                let clean_q = item.title.split('(').next().unwrap_or(&item.title).trim().to_owned();
-                raw_tasks.push((canon_id, clean_q, None, b_kind, browser::SourceId::Horizon));
+                let matched_installed = installed_entries.iter().find(|e| {
+                    e.file == item.file
+                        || e.file.ends_with(&format!("/{}", item.file))
+                        || horizon_client::jar_transpiler::sanitize_mod_id(&e.project) == canon_id
+                        || horizon_client::jar_transpiler::sanitize_mod_id(&e.slug) == canon_id
+                });
+                let (task_id, task_title, task_src) = if let Some(inst) = matched_installed {
+                    let entry_aliases = self
+                        .local_icon_aliases
+                        .entry(inst.project.clone())
+                        .or_default();
+                    if !entry_aliases.contains(&canon_id) {
+                        entry_aliases.push(canon_id.clone());
+                    }
+                    if !entry_aliases.contains(&item.file) {
+                        entry_aliases.push(item.file.clone());
+                    }
+                    (inst.project.clone(), inst.title.clone(), inst.source)
+                } else {
+                    let clean_q = item.title.split('(').next().unwrap_or(&item.title).trim().to_owned();
+                    let entry_aliases = self
+                        .local_icon_aliases
+                        .entry(canon_id.clone())
+                        .or_default();
+                    if !entry_aliases.contains(&item.file) {
+                        entry_aliases.push(item.file.clone());
+                    }
+                    (canon_id, clean_q, browser::SourceId::Horizon)
+                };
+                raw_tasks.push((task_id, task_title, None, b_kind, task_src));
             }
         }
 
@@ -1685,7 +2471,7 @@ impl Catalog {
         let mut tasks = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (id, title, direct_url, kind, source) in raw_tasks {
-            if !seen.insert(id.clone()) {
+            if self.icons.contains_key(&id) || self.icon_inflight.contains(&id) || !seen.insert(id.clone()) {
                 continue;
             }
             if let Some((w, h, rgba, summary)) = browser::images::load_cached_rgba_by_id(
@@ -1694,12 +2480,31 @@ impl Catalog {
                 direct_url.as_deref(),
                 browser::images::FAST_ICON,
             ) {
+                if let Some(aliases) = self.local_icon_aliases.get(&id) {
+                    for alias in aliases {
+                        self.icons.insert(alias.clone(), (w, h, rgba.clone()));
+                    }
+                }
                 self.icons.insert(id.clone(), (w, h, rgba));
-                if let Some(s) = summary {
+                if source != browser::SourceId::Horizon
+                    && let Some(s) = summary
+                {
                     self.enriched_summaries.insert(id, s);
                 }
                 continue;
             }
+            if let Some(mirror_url) = direct_url.as_deref().and_then(horizon_icon_mirror_url)
+                && let Some((w, h, rgba, _)) = browser::images::load_cached_rgba_by_id(
+                    home,
+                    &id,
+                    Some(&mirror_url),
+                    browser::images::FAST_ICON,
+                )
+            {
+                self.icons.insert(id.clone(), (w, h, rgba));
+                continue;
+            }
+            self.icon_inflight.insert(id.clone());
             tasks.push((id, title, direct_url, kind, source));
         }
 
@@ -1708,7 +2513,7 @@ impl Catalog {
         }
         let home = home.to_path_buf();
         let (tx, rx) = mpsc::channel();
-        self.icon_worker = Some(rx);
+        self.icon_workers.push(rx);
         std::thread::spawn(move || {
             // Pass 2: Batch-resolve Modrinth icon URLs in a single API call if any Modrinth item lacks a URL
             let modrinth_missing: Vec<String> = tasks
@@ -1739,15 +2544,15 @@ impl Catalog {
                     scope.spawn(move || {
                         loop {
                             let i = next_idx.fetch_add(1, Ordering::Relaxed);
-                            let Some((id, title, direct_url, kind, _)) = tasks.get(i) else {
+                            let Some((id, title, direct_url, kind, source)) = tasks.get(i) else {
                                 break;
                             };
-                            let mut icon_url = direct_url
+                            let icon_url = direct_url
                                 .clone()
                                 .or_else(|| batch_urls.get(id).cloned());
                             let mut found_summary = None;
 
-                            // Try direct URL first (e.g.Modrinth CDN or Horizon Registry GitHub Pages)
+                            // Try direct URL first (e.g. Modrinth CDN, CurseForge CDN, or Horizon Registry)
                             if let Some(url) = &icon_url {
                                 if let Ok((w, h, rgba)) = browser::images::fetch_rgba_fast(
                                     home,
@@ -1759,25 +2564,49 @@ impl Catalog {
                                     let _ = tx.send((id.clone(), w, h, rgba, None));
                                     continue;
                                 }
+                                if let Some(mirror_url) = horizon_icon_mirror_url(url)
+                                    && let Ok((w, h, rgba)) = browser::images::fetch_rgba_fast(
+                                        home,
+                                        id,
+                                        &mirror_url,
+                                        browser::images::FAST_ICON,
+                                        None,
+                                    )
+                                {
+                                    let _ = tx.send((id.clone(), w, h, rgba, None));
+                                    continue;
+                                }
                             }
 
-                            // Fallback to Modrinth search by title for PFP & rich summary
-                            if let Some(hit) = lookup_modrinth_by_name(title, *kind) {
-                                icon_url = hit.icon;
-                                if !hit.summary.trim().is_empty() {
+                            // Fallback to Modrinth icon lookup whenever direct & mirror URLs failed
+                            // (or none was provided) so mods like Vast Ores / Vast Depths /
+                            // Sophisticated Backpacks display their real artwork instead of tiles.
+                            let mut resolved_icon_url: Option<String> = None;
+                            if *source != browser::SourceId::CurseForge
+                                && let Some(hit) = lookup_modrinth_by_name(title, *kind)
+                            {
+                                resolved_icon_url = hit.icon;
+                                if *source != browser::SourceId::Horizon
+                                    && !is_horizon_builtin_or_catalog_mod(id)
+                                    && !hit.summary.trim().is_empty()
+                                {
                                     found_summary = Some(hit.summary);
                                 }
                             }
-                            if let Some(url) = icon_url
-                                && let Ok((w, h, rgba)) = browser::images::fetch_rgba_fast(
+                            if let Some(url) = resolved_icon_url
+                                && let Ok((w, h, rgba)) = browser::images::fetch_rgba_fast_with_alias(
                                     home,
                                     id,
                                     &url,
                                     browser::images::FAST_ICON,
                                     found_summary.as_deref(),
+                                    *source != browser::SourceId::Horizon,
                                 )
                             {
                                 let _ = tx.send((id.clone(), w, h, rgba, found_summary));
+                            } else if *kind == Kind::Shader {
+                                let (w, h, rgba) = synthesize_shader_badge_rgba(id, title);
+                                let _ = tx.send((id.clone(), w, h, rgba, None));
                             }
                         }
                     });
@@ -1847,6 +2676,7 @@ impl Catalog {
             let mut gallery = Vec::new();
             let mut icon_url = project.icon.clone();
 
+            let mut horizon_has_details = false;
             if let Some(source) = browser::source(project.source) {
                 if let Ok(v) = source.versions(&project)
                     && !v.is_empty()
@@ -1856,6 +2686,7 @@ impl Catalog {
                 if let Ok(d) = source.details(&project) {
                     if !d.body.trim().is_empty() {
                         description = clean_markdown_body(&d.body);
+                        horizon_has_details = project.source == browser::SourceId::Horizon;
                     }
                     if !d.authors.is_empty() {
                         author = d.authors.join(", ");
@@ -1870,11 +2701,13 @@ impl Catalog {
                 }
             }
 
-            // For Horizon list items (or bundled mods), search Modrinth by the project's name
-            // to enrich with Modrinth's full description, PFP icon, and gallery screenshots!
-            if project.source == browser::SourceId::Horizon
-                || gallery.is_empty()
-                || icon_url.is_none()
+            // Enrich with exact-match Modrinth details when gallery/icon/details are missing,
+            // without overwriting existing Horizon bundled or Registry descriptions.
+            let is_builtin_or_catalog = is_horizon_builtin_or_catalog_mod(&project.id);
+            if !is_builtin_or_catalog
+                && (project.source == browser::SourceId::Horizon
+                    || gallery.is_empty()
+                    || icon_url.is_none())
             {
                 if let Some(m_hit) = lookup_modrinth_by_name(&project.title, project.kind) {
                     if icon_url.is_none() {
@@ -1890,7 +2723,7 @@ impl Catalog {
                         license = m_hit.license.clone();
                     }
                     if let Ok(m_details) = browser::modrinth::Modrinth.details(&m_hit) {
-                        if !m_details.body.trim().is_empty() {
+                        if !horizon_has_details && !m_details.body.trim().is_empty() {
                             let body_clean = clean_markdown_body(&m_details.body);
                             if project.source == browser::SourceId::Horizon {
                                 let caps = browser::horizon::trust_and_capabilities(&project.id);
@@ -1918,7 +2751,7 @@ impl Catalog {
                         if gallery.is_empty() {
                             gallery = m_details.gallery;
                         }
-                    } else if description.len() < m_hit.summary.len() {
+                    } else if !horizon_has_details && description.len() < m_hit.summary.len() {
                         description = m_hit.summary.clone();
                     }
                     if versions.is_empty()
@@ -1939,12 +2772,33 @@ impl Catalog {
                 versions,
             });
 
-            if need_icon
-                && let Some(url) = icon_url
-                && let Ok(path) = browser::images::fetch(&home, &url, browser::images::ROW)
-                && let Ok((w, h, rgba)) = horizon_client::hud::decode(&path)
-            {
-                let _ = tx.send(ModalUpdate::Icon(project.id.clone(), w, h, rgba));
+            if need_icon {
+                let mut fetched = icon_url.as_deref().map(|url| {
+                    browser::images::fetch(&home, url, browser::images::ROW).or_else(|err| {
+                        match horizon_icon_mirror_url(url) {
+                            Some(mirror) => {
+                                browser::images::fetch(&home, &mirror, browser::images::ROW)
+                            }
+                            None => Err(err),
+                        }
+                    })
+                });
+                if !fetched.as_ref().is_some_and(Result::is_ok)
+                    && project.source != browser::SourceId::CurseForge
+                    && let Some(m_hit) = lookup_modrinth_by_name(&project.title, project.kind)
+                    && let Some(m_icon) = m_hit.icon
+                {
+                    fetched = Some(browser::images::fetch(
+                        &home,
+                        &m_icon,
+                        browser::images::ROW,
+                    ));
+                }
+                if let Some(Ok(path)) = fetched
+                    && let Ok((w, h, rgba)) = horizon_client::hud::decode(&path)
+                {
+                    let _ = tx.send(ModalUpdate::Icon(project.id.clone(), w, h, rgba));
+                }
             }
 
             for (idx, img) in gallery.into_iter().take(3).enumerate() {
@@ -1967,7 +2821,9 @@ impl Catalog {
     }
     pub fn browse(&mut self, home: &Path) {
         self.searches.cancel_interest();
-        if self.page.is_catalog() {
+        if self.page == Page::Replays {
+            self.refresh_replays(home);
+        } else if self.page.is_catalog() {
             self.request_search(home, false);
         }
     }
@@ -2068,7 +2924,7 @@ impl Catalog {
                 browser::modrinth::Modrinth.search(&query)
             } else if page == Page::Shaders {
                 query.offset = 0;
-                query.limit = 200;
+                query.limit = 500;
                 let mut combined = browser::horizon::Registry.search(&query).unwrap_or_default();
                 for builtin in crate::shader_catalog::horizon_builtin_shader_projects(&text) {
                     if !combined.iter().any(|p| p.id == builtin.id) {
@@ -2078,8 +2934,18 @@ impl Catalog {
                 Ok(combined)
             } else {
                 query.offset = 0;
-                query.limit = 200;
-                let mut combined = browser::horizon::Registry.search(&query).unwrap_or_default();
+                query.limit = 500;
+                let mut combined = Vec::new();
+                for p in browser::horizon::Registry.search(&query).unwrap_or_default() {
+                    if !horizon_client::mod_list::ANDROID_BUNDLED
+                        .iter()
+                        .any(|(bid, _, _)| *bid == p.id)
+                        && !combined.iter().any(|existing: &Project| existing.id == p.id)
+                    {
+                        combined.push(p);
+                    }
+                }
+                let registry_empty = combined.is_empty();
                 let words: Vec<String> = text
                     .split_whitespace()
                     .map(|w| w.to_lowercase())
@@ -2111,6 +2977,65 @@ impl Catalog {
                         });
                     }
                 }
+                // When the Horizon Registry host is unreachable or returns empty on a device,
+                // populate the catalog from Modrinth (all compatible mods are auto-ported via
+                // horizon-port-pack on install) so every device gets the full ~260–290+ catalog
+                // instead of falling back to only 64 built-in/offline entries.
+                if registry_empty {
+                    let mut seen_keys: std::collections::HashSet<String> = combined
+                        .iter()
+                        .flat_map(|p| {
+                            [
+                                normalize_mod_key(&p.id),
+                                normalize_mod_key(&p.slug),
+                                normalize_mod_key(&p.title),
+                            ]
+                        })
+                        .chain(horizon_client::mod_list::ANDROID_BUNDLED.iter().flat_map(
+                            |(id, title, _)| [normalize_mod_key(id), normalize_mod_key(title)],
+                        ))
+                        .collect();
+                    let offsets: &[usize] = if text.trim().is_empty() { &[0, 100] } else { &[0] };
+                    let batches: Vec<Vec<Project>> = std::thread::scope(|s| {
+                        let handles: Vec<_> = offsets
+                            .iter()
+                            .map(|&mr_offset| {
+                                let text = &text;
+                                s.spawn(move || {
+                                    let mut mr_query = Query::new(text, Kind::Mod);
+                                    mr_query.everything = true;
+                                    mr_query.offset = mr_offset;
+                                    mr_query.limit = 100;
+                                    browser::modrinth::Modrinth
+                                        .search(&mr_query)
+                                        .unwrap_or_default()
+                                })
+                            })
+                            .collect();
+                        handles
+                            .into_iter()
+                            .filter_map(|h| h.join().ok())
+                            .collect()
+                    });
+                    for hits in batches {
+                        for hit in hits {
+                            let keys = [
+                                normalize_mod_key(&hit.id),
+                                normalize_mod_key(&hit.slug),
+                                normalize_mod_key(&hit.title),
+                            ];
+                            if keys.iter().any(|k| !k.is_empty() && seen_keys.contains(k)) {
+                                continue;
+                            }
+                            for k in keys {
+                                if !k.is_empty() {
+                                    seen_keys.insert(k);
+                                }
+                            }
+                            combined.push(hit);
+                        }
+                    }
+                }
                 Ok(combined)
             };
             let _ = tx.send(result);
@@ -2130,6 +3055,7 @@ impl Catalog {
             use std::io::Read;
             let mut bytes = Vec::new();
             ureq::AgentBuilder::new()
+                .resolver(horizon_port_pack::net::PreferIpv4Resolver)
                 .https_only(true)
                 .timeout_connect(std::time::Duration::from_secs(20))
                 .timeout_read(std::time::Duration::from_secs(90))
@@ -2138,12 +3064,8 @@ impl Catalog {
                 .call()
                 .map_err(|e| e.to_string())?
                 .into_reader()
-                .take(32 * 1024 * 1024 + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())?;
-            if bytes.len() > 32 * 1024 * 1024 {
-                return Err("Horizon mod exceeds 32 MiB".into());
-            }
             *progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.85;
             let dir = game.join("horizon-mods");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -2225,9 +3147,52 @@ impl Catalog {
                 crate::shader_catalog::install(source.as_ref(), &project, &game, &report)?
             } else if project.kind == Kind::Shader
                 && project.source == browser::SourceId::Horizon
-                && horizon_shader_api::builtin_shader_pack(&project.id).is_some()
             {
-                crate::shader_catalog::install_horizon_builtin_shader(&project, &game, &report)?
+                if horizon_shader_api::builtin_shader_pack(&project.id).is_some() {
+                    crate::shader_catalog::install_horizon_builtin_shader(&project, &game, &report)?
+                } else {
+                    match browser::installed::install(source.as_ref(), &project, true, &game, &report) {
+                        Ok(entries) => {
+                            let mut activated: Option<String> = None;
+                            let mut valid = !entries.is_empty();
+                            for e in &entries {
+                                let p = game.join(&e.file);
+                                if p.is_file() {
+                                    if horizon_shader_api::package::is_pack(&p) {
+                                        let ok = horizon_shader_api::Pack::read(&p)
+                                            .ok()
+                                            .is_some_and(|pk| horizon_shader_api::check(&pk).is_ok());
+                                        if !ok {
+                                            valid = false;
+                                        }
+                                    }
+                                    if activated.is_none()
+                                        && let Some(name) = p.file_name().and_then(|n| n.to_str())
+                                    {
+                                        activated = Some(name.to_owned());
+                                    }
+                                }
+                            }
+                            if !valid {
+                                crate::shader_catalog::install_horizon_synthesized_shader(
+                                    &project, &game, &report,
+                                )?
+                            } else {
+                                if let Some(pack_name) = activated {
+                                    let options_path = game.join("options.txt");
+                                    let mut settings =
+                                        horizon_client::settings::Settings::load(&options_path);
+                                    settings.horizon.shader_pack = pack_name;
+                                    settings.save(&options_path);
+                                }
+                                entries.len()
+                            }
+                        }
+                        Err(_) => crate::shader_catalog::install_horizon_synthesized_shader(
+                            &project, &game, &report,
+                        )?,
+                    }
+                }
             } else if project.kind == Kind::Mod
                 && project.source == browser::SourceId::Horizon
             {
@@ -2236,10 +3201,22 @@ impl Catalog {
                         let mut compiled_any = false;
                         for e in &entries {
                             let p = game.join(&e.file);
-                            if (e.file.ends_with(".hnmod") || e.file.ends_with(".hmod")) && p.is_file() {
-                                if horizon_client::jar_transpiler::compile_hnmod_bundle_realtime(&p, &game).is_ok() {
-                                    compiled_any = true;
-                                }
+                            if !p.is_file() {
+                                continue;
+                            }
+                            // Real .hmod packages (WASM and/or content) execute directly in
+                            // `horizon_mods::Mods` + `apply_content_mods`: never wrap them in a
+                            // shadowing `.hnmod` bundle.
+                            if e.file.ends_with(".hmod")
+                                && horizon_mods::Package::read(&p).is_ok()
+                            {
+                                compiled_any = true;
+                                continue;
+                            }
+                            if (e.file.ends_with(".hnmod") || e.file.ends_with(".hmod"))
+                                && horizon_client::jar_transpiler::compile_hnmod_bundle_realtime(&p, &game).is_ok()
+                            {
+                                compiled_any = true;
                             }
                         }
                         if !compiled_any {
@@ -2247,6 +3224,7 @@ impl Catalog {
                         }
                         let clean_id = horizon_client::jar_transpiler::sanitize_mod_id(&project.id);
                         horizon_client::jar_transpiler::enable_mod_in_profile(&game, &clean_id);
+                        horizon_client::jar_transpiler::enable_mod_in_profile(&game, &project.id);
                         entries.len()
                     }
                     Err(_) => {
@@ -2841,6 +3819,19 @@ impl Catalog {
         );
         if is_theme_field {
             self.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
+            if matches!(
+                self.editing,
+                Some(
+                    "theme_bg"
+                        | "theme_surface"
+                        | "theme_grad_start"
+                        | "theme_grad_mid"
+                        | "theme_grad_end"
+                )
+            ) {
+                self.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+            }
         }
         let field = match self.editing {
             Some("name") => &mut self.config.name,
@@ -2858,6 +3849,12 @@ impl Catalog {
             Some("installed_search") => &mut self.installed_query,
             Some("compiler_query") => &mut self.compiler_query,
             Some("fm_rename" | "fm_new_folder") => &mut self.fm_input_text,
+            Some("add_server_name") => &mut self.add_server_name,
+            Some("add_server_ip") => &mut self.add_server_ip,
+            Some("world_search_query") => &mut self.world_search_query,
+            Some("music_query") => &mut self.music_query,
+            Some("skin_online_search") => &mut self.skin_online_query,
+            Some("music_new_playlist") => &mut self.music_new_playlist_name,
             _ => &mut self.query,
         };
         match out {
@@ -2896,6 +3893,52 @@ impl Catalog {
                     self.editing = None;
                     self.scroll = 0.0;
                     return;
+                } else if self.editing == Some("add_server_name") {
+                    if matches!(out, Output::Enter) {
+                        self.editing = Some("add_server_ip");
+                        crate::platform::show(&self.add_server_ip);
+                    } else {
+                        self.editing = None;
+                    }
+                    return;
+                } else if self.editing == Some("add_server_ip") {
+                    self.editing = None;
+                    if matches!(out, Output::Enter) && !self.add_server_ip.trim().is_empty() {
+                        self.add_server(home);
+                    }
+                    return;
+                } else if self.editing == Some("world_search_query") {
+                    self.editing = None;
+                    if matches!(out, Output::Enter) {
+                        self.search_discover_worlds();
+                    }
+                    return;
+                } else if self.editing == Some("music_query") {
+                    self.editing = None;
+                    if matches!(out, Output::Enter) {
+                        self.music_tab_playlists = false;
+                        self.music_page = 0;
+                        self.search_music(home);
+                    }
+                    return;
+                } else if self.editing == Some("music_new_playlist") {
+                    self.editing = None;
+                    if matches!(out, Output::Enter) {
+                        let name = self.music_new_playlist_name.trim().to_owned();
+                        if let Ok(created) = horizon_client::internet_music::create_playlist(&name) {
+                            if let Some(track) = self.music_save_modal.take() {
+                                let _ = horizon_client::internet_music::add_track_to_playlist(
+                                    &created, track,
+                                );
+                                self.music_status = format!("Saved to playlist \"{created}\"");
+                            } else {
+                                self.music_selected_playlist = Some(created.clone());
+                                self.music_status = format!("Created playlist \"{created}\"");
+                            }
+                            self.music_new_playlist_name.clear();
+                        }
+                    }
+                    return;
                 } else if self.editing == Some("compiler_query") {
                     self.editing = None;
                     if matches!(out, Output::Enter) && !self.compiler_query.trim().is_empty() {
@@ -2906,7 +3949,6 @@ impl Catalog {
                     match crate::display::RenderScale::parse(&self.render_scale_text) {
                         Ok(scale) => {
                             self.config.render_scale = scale;
-                            crate::display::set_scale(scale);
                         }
                         Err(error) => {
                             self.status = error.into();
@@ -3273,23 +4315,187 @@ fn resolve_and_port_modrinth_deps_recursive(
     }
 }
 
+fn normalize_mod_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn horizon_icon_mirror_url(url: &str) -> Option<String> {
+    url.strip_prefix("https://horizon-rust.github.io/horizon-mods/")
+        .map(|rest| format!("https://ludovic111.github.io/horizon-mods/{rest}"))
+}
+
+fn is_horizon_builtin_or_catalog_mod(id: &str) -> bool {
+    horizon_client::mod_list::ANDROID_BUNDLED
+        .iter()
+        .any(|(bid, _, _)| *bid == id)
+        || horizon_client::jar_transpiler::all_horizon_catalog_mods()
+            .into_iter()
+            .any(|(cid, _, _, _)| cid == id)
+}
+
+fn clean_modrinth_search_title(title: &str) -> String {
+    let base = title
+        .strip_suffix(".jar")
+        .or_else(|| title.strip_suffix(".hmod"))
+        .or_else(|| title.strip_suffix(".hnmod"))
+        .or_else(|| title.strip_suffix(".hshader"))
+        .or_else(|| title.strip_suffix(".zip"))
+        .unwrap_or(title);
+    let base = base.split('(').next().unwrap_or(base);
+    let base = base.split('[').next().unwrap_or(base);
+    let base = base.split(" - ").next().unwrap_or(base);
+    let base = base.split(" | ").next().unwrap_or(base);
+    let base = if let Some(idx) = base.to_ascii_lowercase().find(" and ") {
+        if base.to_ascii_lowercase().contains("in one") || base.len() > 28 {
+            &base[..idx]
+        } else {
+            base
+        }
+    } else {
+        base
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for raw_tok in base.split(|c: char| c == ' ' || c == '_' || c == '+') {
+        for sub in raw_tok.split('-') {
+            let low = sub.to_ascii_lowercase();
+            let is_ver = (low.starts_with('v') && low[1..].chars().next().is_some_and(|c| c.is_ascii_digit()))
+                || low.starts_with("mc1.")
+                || low.starts_with("1.")
+                || low.chars().next().is_some_and(|c| c.is_ascii_digit()) && low.contains('.');
+            let is_loader = matches!(
+                low.as_str(),
+                "fabric" | "forge" | "neoforge" | "quilt" | "universal" | "client" | "release"
+            );
+            if is_ver || is_loader {
+                break;
+            }
+            if !sub.is_empty() {
+                parts.push(sub);
+            }
+        }
+    }
+    let cleaned = parts.join(" ");
+    if cleaned.trim().is_empty() {
+        base.trim().to_owned()
+    } else {
+        cleaned.trim().to_owned()
+    }
+}
+
+fn token_stem(raw: &str) -> String {
+    let low = raw.to_ascii_lowercase();
+    let no_poss = low.strip_suffix("'s").or_else(|| low.strip_suffix("’s")).unwrap_or(&low);
+    normalize_mod_key(no_poss)
+}
+
 fn lookup_modrinth_by_name(title: &str, kind: Kind) -> Option<Project> {
-    let clean_title = title.split('(').next().unwrap_or(title).trim();
-    let mut query = Query::new(clean_title, kind);
+    let clean_title = clean_modrinth_search_title(title);
+    let target_key = normalize_mod_key(&clean_title);
+    if target_key.is_empty() {
+        return None;
+    }
+    let mut query = Query::new(&clean_title, kind);
     query.everything = true;
-    query.limit = 5;
+    query.limit = 12;
     let hits = if kind == Kind::Shader {
         browser::modrinth::search_shader_packs(&query).ok()?
     } else {
         browser::modrinth::Modrinth.search(&query).ok()?
     };
-    let lower = clean_title.to_lowercase();
-    hits.iter()
-        .find(|p| {
-            p.title.to_lowercase() == lower || p.slug.to_lowercase() == lower.replace(' ', "-")
+    if let Some(exact) = hits.iter().find(|p| {
+        p.icon.is_some()
+            && (normalize_mod_key(&p.title) == target_key || normalize_mod_key(&p.slug) == target_key)
+    }) {
+        return Some(exact.clone());
+    }
+    if target_key.len() >= 5
+        && let Some(prefix) = hits.iter().find(|p| {
+            let pk = normalize_mod_key(&p.title);
+            let sk = normalize_mod_key(&p.slug);
+            p.icon.is_some()
+                && ((pk.len() >= 5 && (pk.starts_with(&target_key) || target_key.starts_with(&pk)))
+                    || (sk.len() >= 5 && (sk.starts_with(&target_key) || target_key.starts_with(&sk))))
         })
-        .cloned()
-        .or_else(|| hits.into_iter().next())
+    {
+        return Some(prefix.clone());
+    }
+    let stop = ["and", "the", "for", "with", "mod", "shader", "shaders", "pack", "hud", "plus"];
+    let words: Vec<String> = clean_title
+        .split_whitespace()
+        .map(token_stem)
+        .filter(|w| w.len() >= 3 && !stop.contains(&w.as_str()))
+        .collect();
+    let effective_words: Vec<String> = if words.is_empty() {
+        clean_title
+            .split_whitespace()
+            .map(token_stem)
+            .filter(|w| w.len() >= 2)
+            .collect()
+    } else {
+        words
+    };
+    if effective_words.is_empty() {
+        return hits.into_iter().find(|p| p.icon.is_some());
+    }
+    let min_hits = (effective_words.len() + 1) / 2;
+    hits.into_iter()
+        .filter(|p| p.icon.is_some())
+        .filter_map(|p| {
+            let hay = format!("{} {}", normalize_mod_key(&p.title), normalize_mod_key(&p.slug));
+            let matched = effective_words.iter().filter(|w| hay.contains(w.as_str())).count();
+            (matched >= min_hits).then_some((matched, p))
+        })
+        .max_by_key(|(matched, p)| (*matched, p.downloads))
+        .map(|(_, p)| p)
+}
+
+fn synthesize_shader_badge_rgba(id: &str, title: &str) -> (u32, u32, Vec<u8>) {
+    let lower = format!("{id} {title}").to_ascii_lowercase();
+    let (top, bot, sun) = if lower.contains("night") || lower.contains("galax") || lower.contains("nebula") || lower.contains("void") {
+        ([18.0f32, 24.0, 62.0], [64.0f32, 42.0, 128.0], [185.0f32, 210.0, 255.0])
+    } else if lower.contains("gold") || lower.contains("warm") || lower.contains("sunset") || lower.contains("sildur") {
+        ([46.0f32, 34.0, 88.0], [238.0f32, 134.0, 54.0], [255.0f32, 234.0, 152.0])
+    } else if lower.contains("vivid") || lower.contains("ultra") || lower.contains("rtx") || lower.contains("pbr") {
+        ([22.0f32, 108.0, 198.0], [72.0f32, 198.0, 232.0], [255.0f32, 246.0, 196.0])
+    } else {
+        ([42.0f32, 78.0, 168.0], [128.0f32, 186.0, 244.0], [255.0f32, 238.0, 178.0])
+    };
+    let size = 48u32;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    for y in 0..size {
+        let v = y as f32 / (size - 1) as f32;
+        for x in 0..size {
+            let u = x as f32 / (size - 1) as f32;
+            let mut r = top[0] + (bot[0] - top[0]) * v;
+            let mut g = top[1] + (bot[1] - top[1]) * v;
+            let mut b = top[2] + (bot[2] - top[2]) * v;
+            // Water reflection band on bottom third
+            if v > 0.68 {
+                let wave = ((u * 14.0 + v * 10.0).sin() * 0.5 + 0.5) * 0.25;
+                r = r * 0.65 + 24.0 + wave * 60.0;
+                g = g * 0.72 + 56.0 + wave * 80.0;
+                b = b * 0.85 + 98.0 + wave * 85.0;
+            }
+            // Sun/moon orb glow
+            let dx = u - 0.66;
+            let dy = v - 0.34;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let halo = (1.0 - (dist / 0.38)).clamp(0.0, 1.0).powf(2.2);
+            let core = if dist < 0.11 { 1.0 } else { halo * 0.62 };
+            r = (r + (sun[0] - r) * core).clamp(0.0, 255.0);
+            g = (g + (sun[1] - g) * core).clamp(0.0, 255.0);
+            b = (b + (sun[2] - b) * core).clamp(0.0, 255.0);
+            let idx = ((y * size + x) * 4) as usize;
+            rgba[idx] = r.round() as u8;
+            rgba[idx + 1] = g.round() as u8;
+            rgba[idx + 2] = b.round() as u8;
+            rgba[idx + 3] = 255;
+        }
+    }
+    (size, size, rgba)
 }
 
 fn clean_markdown_body(raw: &str) -> String {
@@ -3334,4 +4540,265 @@ fn clean_markdown_body(raw: &str) -> String {
         }
     }
     out.join("\n")
+}
+
+pub fn format_play_time(secs: u64) -> String {
+    if secs == 0 {
+        return "0m".into();
+    }
+    let hours = secs / 3600;
+    let mins = (secs % 3600) / 60;
+    if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else if mins > 0 {
+        format!("{mins}m")
+    } else {
+        format!("{secs}s")
+    }
+}
+
+pub fn game_mode_label(mode: i32, hardcore: bool) -> &'static str {
+    if hardcore {
+        return "Hardcore";
+    }
+    match mode {
+        1 => "Creative",
+        2 => "Adventure",
+        3 => "Spectator",
+        _ => "Survival",
+    }
+}
+
+pub fn format_item_name(id: &str) -> String {
+    let raw = id.strip_prefix("minecraft:").unwrap_or(id);
+    raw.split('_')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = first.to_uppercase().to_string();
+                    out.push_str(chars.as_str());
+                    out
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn dir_size_bytes(path: &Path, depth: u8) -> u64 {
+    if depth > 4 {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file() {
+            total = total.saturating_add(meta.len());
+        } else if meta.is_dir() {
+            total = total.saturating_add(dir_size_bytes(&entry.path(), depth + 1));
+        }
+    }
+    total
+}
+
+fn sum_stat_object(obj: Option<&serde_json::Value>) -> u64 {
+    obj.and_then(|v| v.as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, val)| val.as_u64())
+        .sum()
+}
+
+pub fn read_world_stats(world_dir: &Path) -> WorldStatsSummary {
+    let stats_dir = world_dir.join("stats");
+    let Ok(entries) = std::fs::read_dir(&stats_dir) else {
+        return WorldStatsSummary::default();
+    };
+    let mut best = WorldStatsSummary::default();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&p) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let stats = &json["stats"];
+        let custom = &stats["minecraft:custom"];
+        let play_ticks = custom["minecraft:play_time"]
+            .as_u64()
+            .or_else(|| custom["minecraft:play_one_minute"].as_u64())
+            .unwrap_or(0);
+        let candidate = WorldStatsSummary {
+            play_time_secs: play_ticks / 20,
+            deaths: custom["minecraft:deaths"].as_u64().unwrap_or(0),
+            mob_kills: custom["minecraft:mob_kills"].as_u64().unwrap_or(0),
+            player_kills: custom["minecraft:player_kills"].as_u64().unwrap_or(0),
+            jumps: custom["minecraft:jump"].as_u64().unwrap_or(0),
+            walked_meters: custom["minecraft:walk_one_cm"].as_u64().unwrap_or(0) / 100,
+            blocks_mined: sum_stat_object(stats.get("minecraft:mined")),
+            items_crafted: sum_stat_object(stats.get("minecraft:crafted")),
+        };
+        if candidate.play_time_secs >= best.play_time_secs {
+            best = candidate;
+        }
+    }
+    best
+}
+
+pub fn build_world_inspection(
+    world_dir: &Path,
+    summary: &WorldSummary,
+) -> Result<WorldInspection, String> {
+    let level = horizon_client::save::Level::read(world_dir)
+        .ok_or_else(|| "Could not read level.dat".to_owned())?;
+    let mut stats = read_world_stats(world_dir);
+    if stats.play_time_secs == 0 && level.time > 0 {
+        stats.play_time_secs = (level.time as u64) / 20;
+    }
+
+    let mut armor: [Option<String>; 4] = [None, None, None, None];
+    let mut offhand: Option<String> = None;
+    let mut hotbar: Vec<(u8, String, u32)> = Vec::new();
+    let mut inv_counts: HashMap<String, u32> = HashMap::new();
+    let mut occupied_slots = 0usize;
+    let mut total_items = 0u64;
+
+    for (slot, id, count, _damage) in &level.inventory {
+        let pretty = format_item_name(id);
+        match *slot {
+            100..=103 => {
+                armor[usize::from(*slot - 100)] = Some(pretty);
+            }
+            150 => {
+                offhand = Some(if *count > 1 {
+                    format!("{pretty} x{count}")
+                } else {
+                    pretty
+                });
+            }
+            0..=35 => {
+                occupied_slots += 1;
+                total_items = total_items.saturating_add(u64::from(*count));
+                if *slot < 9 {
+                    hotbar.push((*slot, pretty.clone(), *count));
+                }
+                *inv_counts.entry(pretty).or_insert(0) += *count;
+            }
+            _ => {}
+        }
+    }
+    hotbar.sort_by_key(|(s, _, _)| *s);
+    let mut inventory: Vec<(String, u32)> = inv_counts.into_iter().collect();
+    inventory.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    inventory.truncate(16);
+
+    let mut ender_counts: HashMap<String, u32> = HashMap::new();
+    let mut ender_stacks = 0usize;
+    for stack in level.ender_items.iter().flatten() {
+        ender_stacks += 1;
+        let pretty = format_item_name(&stack.item.to_string());
+        *ender_counts.entry(pretty).or_insert(0) += stack.count;
+    }
+    let mut ender_chest: Vec<(String, u32)> = ender_counts.into_iter().collect();
+    ender_chest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    ender_chest.truncate(12);
+
+    let dim = match level.dimension.as_str() {
+        "minecraft:the_nether" => "Nether".to_owned(),
+        "minecraft:the_end" => "The End".to_owned(),
+        "minecraft:overworld" | "" => "Overworld".to_owned(),
+        other => format_item_name(other),
+    };
+
+    Ok(WorldInspection {
+        folder: summary.folder.clone(),
+        name: if level.name.is_empty() {
+            summary.name.clone()
+        } else {
+            level.name
+        },
+        game_mode: level.game_mode,
+        hardcore: level.hardcore,
+        seed: level.seed,
+        dimension: dim,
+        day: (level.day_time.max(0) as u64 / 24_000) + 1,
+        health: level.health,
+        food: level.food,
+        xp_level: level.xp_level,
+        difficulty: if level.difficulty.is_empty() {
+            "Normal".into()
+        } else {
+            format_item_name(&level.difficulty)
+        },
+        allow_commands: level.allow_commands.unwrap_or(summary.commands),
+        size_bytes: summary.size_bytes,
+        stats,
+        armor,
+        offhand,
+        hotbar,
+        inventory,
+        ender_chest,
+        occupied_slots,
+        total_items,
+        ender_stacks,
+    })
+}
+
+#[cfg(test)]
+mod world_tests {
+    use super::*;
+
+    #[test]
+    fn formats_item_and_play_time_cleanly() {
+        assert_eq!(format_item_name("minecraft:diamond_sword"), "Diamond Sword");
+        assert_eq!(format_item_name("oak_planks"), "Oak Planks");
+        assert_eq!(format_play_time(0), "0m");
+        assert_eq!(format_play_time(45), "45s");
+        assert_eq!(format_play_time(3720), "1h 2m");
+        assert_eq!(game_mode_label(1, false), "Creative");
+        assert_eq!(game_mode_label(0, true), "Hardcore");
+    }
+
+    #[test]
+    fn reads_vanilla_stats_json_into_summary() {
+        let dir = std::env::temp_dir().join(format!("volt-world-stats-{}", std::process::id()));
+        let stats_dir = dir.join("stats");
+        let _ = std::fs::create_dir_all(&stats_dir);
+        std::fs::write(
+            stats_dir.join("player.json"),
+            r#"{
+                "stats": {
+                    "minecraft:custom": {
+                        "minecraft:play_time": 72000,
+                        "minecraft:deaths": 3,
+                        "minecraft:mob_kills": 19,
+                        "minecraft:jump": 420,
+                        "minecraft:walk_one_cm": 250000
+                    },
+                    "minecraft:mined": { "minecraft:stone": 80, "minecraft:iron_ore": 12 },
+                    "minecraft:crafted": { "minecraft:torch": 32 }
+                }
+            }"#,
+        )
+        .unwrap();
+        let summary = read_world_stats(&dir);
+        assert_eq!(summary.play_time_secs, 3600);
+        assert_eq!(summary.deaths, 3);
+        assert_eq!(summary.mob_kills, 19);
+        assert_eq!(summary.jumps, 420);
+        assert_eq!(summary.walked_meters, 2500);
+        assert_eq!(summary.blocks_mined, 92);
+        assert_eq!(summary.items_crafted, 32);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

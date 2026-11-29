@@ -48,8 +48,8 @@ fn component(name: &str) -> io::Result<()> {
 }
 
 pub fn folder_id(profile: u32, folder: &str) -> String {
-    if folder == "reports" {
-        "reports".into()
+    if matches!(folder, "reports" | "recordings") {
+        folder.into()
     } else {
         format!("p{profile}/{folder}")
     }
@@ -78,6 +78,8 @@ fn resolve(home: &Path, id: &str) -> io::Result<Document> {
     let first = parts.next().ok_or_else(invalid)?;
     let (base, label, reports) = if first == "reports" {
         (home.join("performance"), "Reports", true)
+    } else if first == "recordings" {
+        (home.join("recordings"), "Recordings", false)
     } else {
         let number = first.strip_prefix('p').ok_or_else(invalid)?;
         let profile: u32 = number.parse().map_err(|_| invalid())?;
@@ -94,6 +96,10 @@ fn resolve(home: &Path, id: &str) -> io::Result<Document> {
             Some("mods") => ("horizon-mods", "Mods"),
             Some("packs") => ("resourcepacks", "Resource Packs"),
             Some("shaders") => ("shaderpacks", "Shader Packs"),
+            Some("controls") => ("controls", "Controls"),
+            Some("screenshots") => ("screenshots", "Screenshots"),
+            Some("raw_replays") => ("replays/raw", "Raw Replays"),
+            Some("rendered_replays") => ("replays/rendered", "Rendered Replays"),
             Some("worlds") => ("saves", "Worlds"),
             Some("configuration") => ("", "Configuration"),
             _ => return Err(invalid()),
@@ -165,6 +171,7 @@ fn row(home: &Path, id: &str) -> io::Result<Value> {
         match doc.path.extension().and_then(|s| s.to_str()) {
             Some("jsonl") => "application/x-ndjson",
             Some("zip" | "hmod" | "hnmod" | "jar" | "hshader") => "application/zip",
+            Some("mp4") => "video/mp4",
             Some("png") => "image/png",
             Some("json") => "application/json",
             Some("txt" | "wgsl" | "glsl" | "fsh" | "vsh" | "toml") => "text/plain",
@@ -200,6 +207,11 @@ pub fn children(home: &Path, id: &str) -> io::Result<Vec<Value>> {
             "mods",
             "packs",
             "shaders",
+            "controls",
+            "screenshots",
+            "raw_replays",
+            "rendered_replays",
+            "recordings",
             "worlds",
             "configuration",
             "reports",
@@ -292,7 +304,7 @@ pub fn call(home: &Path, op: &str, id: &str, arg: &str) -> io::Result<Value> {
             if id != ROOT {
                 let mut parts = id.split('/');
                 let first = parts.next().ok_or_else(invalid)?;
-                let mut current = if first == "reports" {
+                let mut current = if matches!(first, "reports" | "recordings") {
                     first.into()
                 } else {
                     format!("{first}/{}", parts.next().ok_or_else(invalid)?)
@@ -314,18 +326,24 @@ pub fn call(home: &Path, op: &str, id: &str, arg: &str) -> io::Result<Value> {
             component(arg)?;
             let (child, target_path) = if id == ROOT {
                 let p = profile(home);
-                let folder = if op == "mkdir" {
-                    "worlds"
-                } else if arg.ends_with(".hmod") || arg.ends_with(".hnmod") || arg.ends_with(".jar") {
-                    "mods"
-                } else if arg.ends_with(".hshader") {
-                    "shaders"
-                } else if arg.ends_with(".zip") {
-                    "packs"
+                let child_id = if op != "mkdir" && arg.ends_with(".mp4") {
+                    format!("recordings/{arg}")
                 } else {
-                    "worlds"
+                    let folder = if op == "mkdir" {
+                        "worlds"
+                    } else if arg.ends_with(".hmod") || arg.ends_with(".hnmod") || arg.ends_with(".jar") {
+                        "mods"
+                    } else if arg.ends_with(".hshader") {
+                        "shaders"
+                    } else if arg.ends_with(".json") {
+                        "controls"
+                    } else if arg.ends_with(".zip") {
+                        "packs"
+                    } else {
+                        "worlds"
+                    };
+                    format!("p{p}/{folder}/{arg}")
                 };
-                let child_id = format!("p{p}/{folder}/{arg}");
                 let target = resolve(home, &child_id)?;
                 (child_id, target.path)
             } else {
@@ -464,7 +482,7 @@ mod tests {
         ));
         fs::create_dir_all(&home).unwrap();
         let roots = children(&home, ROOT).unwrap();
-        assert_eq!(roots.len(), 6);
+        assert_eq!(roots.len(), 8);
         assert_eq!(roots[0]["document_id"], "p0/mods");
         for id in [
             "../tokens",
@@ -600,7 +618,11 @@ pub const FM_ROOT_DIRS: &[(&str, &str)] = &[
     ("horizon-mods", "Mods"),
     ("resourcepacks", "Packs"),
     ("shaderpacks", "Shaders"),
+    ("musics", "Musics"),
     ("controls", "Controls"),
+    ("replays/raw", "Raw"),
+    ("replays/rendered", "Rendered"),
+    ("recordings", "Recordings"),
     ("screenshots", "Shots"),
     ("performance", "Reports"),
 ];
@@ -643,7 +665,12 @@ pub fn is_protected_root_folder(rel_path: &str) -> bool {
                 | "horizon-mods"
                 | "resourcepacks"
                 | "shaderpacks"
+                | "musics"
                 | "controls"
+                | "replays"
+                | "replays/raw"
+                | "replays/rendered"
+                | "recordings"
                 | "screenshots"
                 | "performance"
         )
@@ -715,6 +742,10 @@ pub fn resolve_fm_path(home: &Path, profile_root: &Path, rel: &str) -> Result<Pa
     validate_entry_name(first)?;
     let mut path = if first == "performance" {
         home.join("performance")
+    } else if first == "recordings" {
+        home.join("recordings")
+    } else if first == "musics" {
+        home.join("musics")
     } else {
         profile_root.join(first)
     };
@@ -830,6 +861,10 @@ pub fn ensure_fm_dirs(home: &Path, profile_root: &Path) {
         }
         let target = if *sub == "performance" {
             home.join("performance")
+        } else if *sub == "recordings" {
+            home.join("recordings")
+        } else if *sub == "musics" {
+            home.join("musics")
         } else {
             profile_root.join(sub)
         };
@@ -861,6 +896,8 @@ pub fn classify_entry_kind(path: &Path, is_dir: bool) -> String {
         Some("hshader") => "Horizon Shader (.hshader)".into(),
         Some("zip") => "Archive / Pack (.zip)".into(),
         Some("png") => "PNG Image (.png)".into(),
+        Some("mcpr") => "Raw Replay (.mcpr)".into(),
+        Some("mp4") => "MP4 Video (.mp4)".into(),
         Some("json") => "JSON Config (.json)".into(),
         Some("jsonl") => "Telemetry Log (.jsonl)".into(),
         Some("toml") => "TOML Config (.toml)".into(),
@@ -959,29 +996,34 @@ pub fn list_fm_dir(
             kind_label: classify_entry_kind(&item.path(), is_dir),
         });
     }
-    if clean_rel.is_empty() && !seen_names.contains("performance") {
-        let perf_dir = home.join("performance");
-        if let Ok(smeta) = fs::symlink_metadata(&perf_dir)
-            && smeta.is_dir()
-            && !smeta.file_type().is_symlink()
-        {
-            let count = fs::read_dir(&perf_dir)
-                .map(|r| r.count() as u64)
-                .unwrap_or(0);
-            let modified_secs = smeta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            entries.push(FmEntry {
-                name: "performance".into(),
-                rel_path: "performance".into(),
-                is_dir: true,
-                size_bytes: count,
-                modified_secs,
-                kind_label: "Folder".into(),
-            });
+    if clean_rel.is_empty() {
+        for shared_name in ["performance", "recordings"] {
+            if seen_names.contains(shared_name) {
+                continue;
+            }
+            let shared_dir = home.join(shared_name);
+            if let Ok(smeta) = fs::symlink_metadata(&shared_dir)
+                && smeta.is_dir()
+                && !smeta.file_type().is_symlink()
+            {
+                let count = fs::read_dir(&shared_dir)
+                    .map(|r| r.count() as u64)
+                    .unwrap_or(0);
+                let modified_secs = smeta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                entries.push(FmEntry {
+                    name: shared_name.into(),
+                    rel_path: shared_name.into(),
+                    is_dir: true,
+                    size_bytes: count,
+                    modified_secs,
+                    kind_label: "Folder".into(),
+                });
+            }
         }
     }
     entries.sort_by(|a, b| {

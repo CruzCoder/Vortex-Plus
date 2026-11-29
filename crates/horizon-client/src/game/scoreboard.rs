@@ -714,11 +714,16 @@ impl Game<'_> {
 
     /// `Hud.extractScoreboardSidebar` / `displayScoreboardSidebar`.
     pub(super) fn draw_scoreboard(&self, batch: &mut HudBatch) {
+        let sb_cfg = &self.settings.extras.volt.scoreboard_tweaks;
+        if sb_cfg.enabled && sb_cfg.hide_scoreboard {
+            return;
+        }
         let board = &self.score.board;
         let Some(objective) = self.sidebar_objective() else {
             return;
         };
-        let draws = hud_overlays::sidebar(
+        let hide_nums = sb_cfg.enabled && sb_cfg.hide_numbers;
+        let draws = hud_overlays::sidebar_with_options(
             batch.width as i32,
             batch.height as i32,
             board,
@@ -726,6 +731,7 @@ impl Game<'_> {
             &self.gui.atlas.font,
             self.settings.text_background(0.3),
             self.settings.text_background(0.4),
+            hide_nums,
         );
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
@@ -817,6 +823,27 @@ impl Game<'_> {
         };
         let draws = self.tab_list.layout(&inputs, &self.gui.atlas.font);
         horizon_client::hud_layout::paint(batch, &self.gui.atlas, &draws);
+        let tp = &self.settings.extras.volt.tab_ping;
+        if tp.enabled && tp.show_ping_ms {
+            let atlas = &self.gui.atlas;
+            let mut y = 14.0_f32;
+            for p in &players {
+                let ms = p.latency;
+                let txt = format!("{}: {}ms", p.name, ms);
+                let col = if ms < 70 {
+                    horizon_client::hud::rgba(105, 242, 130, 255)
+                } else if ms < 160 {
+                    horizon_client::hud::rgba(255, 212, 76, 255)
+                } else {
+                    horizon_client::hud::rgba(255, 92, 92, 255)
+                };
+                let tw = HudBatch::text_width(atlas, &txt);
+                let x = batch.width - tw - 12.0;
+                batch.fill(atlas, x - 4.0, y - 1.5, tw + 8.0, 11.0, horizon_client::hud::rgba(16, 18, 24, 185));
+                batch.text(atlas, &txt, x, y, col, true);
+                y += 12.0;
+            }
+        }
     }
 }
 

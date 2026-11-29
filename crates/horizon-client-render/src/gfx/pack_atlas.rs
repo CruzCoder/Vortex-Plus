@@ -34,6 +34,7 @@ impl PackAtlas {
         }
         // Levels past a sprite's single pixel would mix neighbours: stop there.
         let levels = arrays[0].mip_level_count().min(sprite.ilog2() + 1);
+        let checks = super::GpuChecks::push(device);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Shader pack block atlas"),
             size: wgpu::Extent3d {
@@ -59,6 +60,10 @@ impl PackAtlas {
             split,
         };
         atlas.copy(encoder, arrays, 0..layers);
+        if let Some(err) = checks.pop() {
+            log::warn!("Shader pack block atlas creation failed on GPU: {err}");
+            return None;
+        }
         Some(atlas)
     }
 

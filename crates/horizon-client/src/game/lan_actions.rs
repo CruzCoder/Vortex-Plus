@@ -2096,6 +2096,29 @@ impl Game<'_> {
             S::CustomPayload(p) if p.channel == horizon_protocol::mod_net::CHANNEL => {
                 self.guest_native_net(host, conn, &p.data)
             }
+            S::CustomPayload(p)
+                if p.channel == horizon_client::skins::appearance::APPEARANCE_CHANNEL =>
+            {
+                let uuid = host.hub.guests[gi].uuid;
+                if let Some(net) = horizon_client::skins::appearance::decode_net_payload(&p.data)
+                    && let Some(stamped) =
+                        horizon_client::skins::appearance::restamp_net_uuid(&p.data, uuid)
+                {
+                    let slot = host.hub.synced_appearances.entry(uuid).or_default();
+                    if net.has_skin {
+                        slot.0 = Some(stamped.clone());
+                    }
+                    if net.has_cape || net.hide_cape {
+                        slot.1 = Some(stamped.clone());
+                    }
+                    host.hub.broadcast(&C::CustomPayload(
+                        horizon_protocol::packets::configuration::CustomPayload {
+                            channel: horizon_client::skins::appearance::APPEARANCE_CHANNEL.into(),
+                            data: stamped,
+                        },
+                    ));
+                }
+            }
             S::ChatCommandSigned(p) => self.guest_signed_command(host, conn, p),
             S::ChangeDifficulty(p) if host.hub.guests[gi].permission >= 2 => {
                 if !self.level.difficulty_locked && (0..=3).contains(&p.difficulty) {

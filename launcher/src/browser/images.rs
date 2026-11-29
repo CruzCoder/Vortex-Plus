@@ -10,18 +10,28 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Hosts images may come from.
-const HOSTS: [&str; 7] = [
+const HOSTS: [&str; 17] = [
     "https://cdn.modrinth.com/",
     // Fabric's and Forge's own icons, for instances that play them (no published logo licence:
     // drawn from their sites, never shipped).
     "https://raw.githubusercontent.com/FabricMC/fabric-loader/",
+    "https://raw.githubusercontent.com/",
+    "https://avatars.githubusercontent.com/",
+    "https://media.githubusercontent.com/",
+    "https://objects.githubusercontent.com/",
+    "https://user-images.githubusercontent.com/",
+    "https://github.com/",
     "https://files.minecraftforge.net/static/images/",
     "https://media.forgecdn.net/",
+    "https://mediafilez.forgecdn.net/",
     "https://edge.forgecdn.net/",
+    "https://www.curseforge.com/",
+    "https://i.imgur.com/",
     // Horizon's registry's icons (its GitHub Pages), and the mirror kept at the address it had
     // before the repositories moved to the horizon-rust organization.
     "https://horizon-rust.github.io/horizon-mods/",
     "https://ludovic111.github.io/horizon-mods/",
+    "https://playhorizon.dev/",
 ];
 /// The most an image may weigh before decoding.
 pub const MAX_DOWNLOAD: u64 = 8 << 20;
@@ -52,8 +62,8 @@ pub fn meta_cache_path(home: &Path, id: &str) -> PathBuf {
     dir(home).join(format!("id-{}.meta", safe_cache_id(id)))
 }
 
-/// Synchronously loads a cached RGBA icon (and optional cached summary) from disk by `id` or `url`
-/// in <1ms without any network I/O.
+/// Synchronously loads a cached RGBA icon (and optional cached summary) from disk by `url` (if
+/// provided) or `id` in <1ms without any network I/O.
 pub fn load_cached_rgba_by_id(
     home: &Path,
     id: &str,
@@ -64,14 +74,16 @@ pub fn load_cached_rgba_by_id(
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
-    let candidate = id_cache_path(home, id, size);
-    let file_path = if candidate.is_file() {
-        Some(candidate)
-    } else if let Some(u) = url {
+    let file_path = if let Some(u) = url {
         cached(home, u, size).or_else(|| cached(home, u, ROW))
     } else {
-        let row_cand = id_cache_path(home, id, ROW);
-        row_cand.is_file().then_some(row_cand)
+        let candidate = id_cache_path(home, id, size);
+        if candidate.is_file() {
+            Some(candidate)
+        } else {
+            let row_cand = id_cache_path(home, id, ROW);
+            row_cand.is_file().then_some(row_cand)
+        }
     }?;
     let decoded = image::open(&file_path).ok()?.into_rgba8();
     let (w, h) = (decoded.width(), decoded.height());
@@ -87,6 +99,18 @@ pub fn fetch_rgba_fast(
     url: &str,
     size: u32,
     summary: Option<&str>,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    fetch_rgba_fast_with_alias(home, id, url, size, summary, true)
+}
+
+/// Same as [`fetch_rgba_fast`], controlling whether `id_cache_path` is updated.
+pub fn fetch_rgba_fast_with_alias(
+    home: &Path,
+    id: &str,
+    url: &str,
+    size: u32,
+    summary: Option<&str>,
+    write_id_alias: bool,
 ) -> Result<(u32, u32, Vec<u8>), String> {
     if let Some(s) = summary.filter(|s| !s.trim().is_empty()) {
         let folder = dir(home);
@@ -161,8 +185,77 @@ pub fn fetch_rgba_fast(
     if scaled.save_with_format(&part, image::ImageFormat::Png).is_ok() {
         let _ = fs::rename(&part, &target);
         let _ = fs::write(validators(&target), tags);
-        let id_target = id_cache_path(home, id, size);
-        let _ = fs::copy(&target, &id_target);
+        if write_id_alias {
+            let id_target = id_cache_path(home, id, size);
+            let _ = fs::copy(&target, &id_target);
+        }
+    }
+    let rgba_img = scaled.into_rgba8();
+    Ok((rgba_img.width(), rgba_img.height(), rgba_img.into_raw()))
+}
+
+fn music_icon_path(home: &Path, id: &str) -> PathBuf {
+    home.join("music")
+        .join("icons")
+        .join(format!("{}-{FAST_ICON}.png", safe_cache_id(id)))
+}
+
+/// Synchronously loads a cached `48x48` song cover icon from `<home>/music/icons/`.
+pub fn load_cached_music_icon_rgba(home: &Path, id: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let p = music_icon_path(home, id);
+    if !p.is_file() {
+        return None;
+    }
+    let decoded = image::open(&p).ok()?.into_rgba8();
+    Some((decoded.width(), decoded.height(), decoded.into_raw()))
+}
+
+/// Fetches a song's HTTPS cover artwork, scales it to `48x48`, and caches it under `<home>/music/icons/`.
+pub fn fetch_music_icon_rgba(
+    home: &Path,
+    id: &str,
+    url: &str,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    if let Some(hit) = load_cached_music_icon_rgba(home, id) {
+        return Ok(hit);
+    }
+    if !url.starts_with("https://") || url.len() > 2048 || url.contains(char::is_whitespace) {
+        return Err("Invalid music artwork URL".into());
+    }
+    let response = super::download::agent(url)
+        .get(url)
+        .call()
+        .map_err(|e| format!("{url}: {e}"))?;
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(MAX_DOWNLOAD + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{url}: {e}"))?;
+    if bytes.len() as u64 > MAX_DOWNLOAD {
+        return Err("Artwork exceeds size limit".into());
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 << 20);
+    reader.limits(limits);
+    let decoded = reader.decode().map_err(|e| format!("{url}: {e}"))?;
+    let scaled = if decoded.width() > FAST_ICON || decoded.height() > FAST_ICON {
+        decoded.resize(FAST_ICON, FAST_ICON, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let target = music_icon_path(home, id);
+    if let Some(parent) = target.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let part = target.with_extension("part");
+    if scaled.save_with_format(&part, image::ImageFormat::Png).is_ok() {
+        let _ = fs::rename(&part, &target);
     }
     let rgba_img = scaled.into_rgba8();
     Ok((rgba_img.width(), rgba_img.height(), rgba_img.into_raw()))

@@ -30,11 +30,13 @@ pub fn set_current_hud_opacity_scale(scale: f32) {
 
 pub mod custom;
 pub mod editor;
+pub mod java_import;
 pub use custom::CustomButton;
 pub use editor::{Editor, EditorDragKind, PickerStep};
 pub mod layout;
 pub use layout::{
-    Control, ControlStyle, JoystickMoveArea, JoystickStyle, Mode, Placement, PresetMeta, Settings,
+    Control, ControlStyle, CursorIcon, JoystickMoveArea, JoystickStyle, Mode, Placement, PresetMeta,
+    Settings,
 };
 /// Entity-placement items retain short-tap placement, like building blocks.
 pub fn item_places_entity_on_tap(item: &str) -> bool {
@@ -198,10 +200,12 @@ pub struct TouchControls {
     pub in_inventory: bool,
     /// True when `touch_ui::draw_goy_hud` renders GoyControl with `Ui::mobile` so `TouchControls::draw` skips duplicate boxy drawing.
     pub goy_rendered_by_ui: bool,
+    pub hide_non_always_visible: bool,
     pub inventory_shift: bool,
     pub editor: Option<editor::Editor>,
     fingers: BTreeMap<u64, (Role, [f32; 2])>,
     passthrough_fingers: BTreeSet<u64>,
+    ctrl_origin_fingers: BTreeSet<u64>,
     custom_fingers: BTreeMap<u64, Vec<String>>,
     custom_last_pos: BTreeMap<u64, [f32; 2]>,
     custom_swipe_btn: BTreeMap<u64, usize>,
@@ -248,9 +252,11 @@ impl Default for TouchControls {
             in_menu: false,
             in_inventory: false,
             goy_rendered_by_ui: false,
+            hide_non_always_visible: false,
             editor: None,
             fingers: BTreeMap::new(),
             passthrough_fingers: BTreeSet::new(),
+            ctrl_origin_fingers: BTreeSet::new(),
             custom_fingers: BTreeMap::new(),
             custom_last_pos: BTreeMap::new(),
             custom_swipe_btn: BTreeMap::new(),
@@ -450,6 +456,7 @@ impl TouchControls {
         Control::ALL
             .into_iter()
             .any(|c| self.visible_for_state(c, false))
+            || (0..self.settings.custom_buttons.len()).any(|i| self.custom_visible_for_state(i, false))
     }
 
     pub fn visible_for_state(&self, c: Control, in_menu: bool) -> bool {
@@ -461,6 +468,9 @@ impl TouchControls {
         }
         let p = self.placement(c);
         if in_menu {
+            if self.settings.overlay_show_controls_in_menus {
+                return p.visible_in_game || p.visible_in_menu;
+            }
             if self.in_inventory
                 && self.settings.control_style == ControlStyle::Mcpe
                 && matches!(c, Control::Sneak | Control::Inventory)
@@ -882,6 +892,7 @@ impl TouchControls {
         }
         if ended {
             self.passthrough_fingers.remove(&id);
+            self.ctrl_origin_fingers.remove(&id);
             self.builtin_swipe_ctrl.remove(&id);
             if let Some((
                 Role::Look {
@@ -989,25 +1000,6 @@ impl TouchControls {
                     self.perspective_requested = true;
                     Role::Ignore
                 }
-                Some(Control::Sneak)
-                    if self.settings.mode == Mode::Dpad
-                        && !self.vertical_movement
-                        && !self.swimming
-                        && !self.mounted =>
-                {
-                    // The classic D-pad toggles crouching on a double tap.
-                    let now = Instant::now();
-                    if self
-                        .last_sneak_tap
-                        .take()
-                        .is_some_and(|t| now.duration_since(t) < Duration::from_millis(300))
-                    {
-                        Role::Button(Button::RightStick)
-                    } else {
-                        self.last_sneak_tap = Some(now);
-                        Role::Ignore
-                    }
-                }
                 Some(Control::Sprint)
                     if self.settings.sprint_toggle
                         || self.placement(Control::Sprint).toggleable =>
@@ -1033,10 +1025,8 @@ impl TouchControls {
                     committed: false,
                 },
             };
-            if let Some(c) = control
-                && c != Control::Move
-                && self.placement(c).swipeable
-            {
+            if let Some(c) = control && c != Control::Move {
+                self.ctrl_origin_fingers.insert(id);
                 self.builtin_swipe_ctrl.insert(id, c);
             }
             self.fingers.insert(id, (role, point));
@@ -1049,33 +1039,45 @@ impl TouchControls {
             }
             return [0.0; 2];
         }
-        // Built-in Swipe-Through: release a swipeable control when sliding off it,
-        // and activate any swipeable built-in control when a moving finger slides over it.
+        // Built-in Swipe-Through: release a built-in control when sliding off it onto
+        // another control (or off a swipeable/non-passthrough control), and activate any
+        // control slid onto from another control (or any `swipeable` control).
+        // A finger that started on a control (`ctrl_origin_fingers`) slides only between
+        // controls and NEVER rotates the camera.
         if !self.in_menu {
+            let started_on_ctrl =
+                self.ctrl_origin_fingers.contains(&id) || self.builtin_swipe_ctrl.contains_key(&id);
             let hit_ctrl = self.control_at(point);
             if let Some(old_c) = self.builtin_swipe_ctrl.get(&id).copied()
+                && old_c != Control::Sneak
                 && hit_ctrl != Some(old_c)
             {
-                self.builtin_swipe_ctrl.remove(&id);
-                if let Some((role, _)) = self.fingers.get_mut(&id)
-                    && matches!(role, Role::Button(_) | Role::Shield)
-                {
-                    *role = if self.passthrough_fingers.contains(&id) {
-                        Role::Look {
-                            start: point,
-                            since: Instant::now(),
-                            dragged: true,
-                            held_use: false,
-                            committed: false,
-                        }
-                    } else {
-                        Role::Ignore
-                    };
+                let old_p = self.placement(old_c);
+                let switched = hit_ctrl.is_some_and(|c| c != Control::Move);
+                if switched || old_p.swipeable || (!old_p.passthrough && !old_p.toggleable) {
+                    self.builtin_swipe_ctrl.remove(&id);
+                    if let Some((role, _)) = self.fingers.get_mut(&id)
+                        && matches!(role, Role::Button(_) | Role::Shield)
+                    {
+                        *role = if !self.ctrl_origin_fingers.contains(&id)
+                            && self.passthrough_fingers.contains(&id)
+                        {
+                            Role::Look {
+                                start: point,
+                                since: Instant::now(),
+                                dragged: true,
+                                held_use: false,
+                                committed: false,
+                            }
+                        } else {
+                            Role::Ignore
+                        };
+                    }
                 }
             }
             if let Some(c) = hit_ctrl
                 && c != Control::Move
-                && self.placement(c).swipeable
+                && (started_on_ctrl || self.placement(c).swipeable)
                 && self.builtin_swipe_ctrl.get(&id) != Some(&c)
                 && !self
                     .fingers
@@ -1084,7 +1086,7 @@ impl TouchControls {
             {
                 self.builtin_swipe_ctrl.insert(id, c);
                 self.clicked = true;
-                if self.placement(c).passthrough {
+                if !self.ctrl_origin_fingers.contains(&id) && self.placement(c).passthrough {
                     self.passthrough_fingers.insert(id);
                 }
                 match c {
@@ -1119,6 +1121,12 @@ impl TouchControls {
                     }
                 }
             }
+        }
+        if self.ctrl_origin_fingers.contains(&id) {
+            if let Some((_, previous)) = self.fingers.get_mut(&id) {
+                *previous = point;
+            }
+            return [0.0; 2];
         }
         let aspect = self.aspect();
         let passthrough_at_point = self.passthrough_fingers.contains(&id)
@@ -1181,6 +1189,7 @@ impl TouchControls {
         self.clear_custom();
         self.fingers.clear();
         self.passthrough_fingers.clear();
+        self.ctrl_origin_fingers.clear();
         self.builtin_swipe_ctrl.clear();
         self.latched_controls = 0;
         self.last_sneak_tap = None;
@@ -1933,7 +1942,18 @@ pub fn draw_goy_static_button(
             }
         }
     }
-    if !label.is_empty() && a.sprites.contains_key("font/ascii") {
+    let trimmed = label.trim();
+    if matches!(trimmed, "⬛" | "⬜" | "■" | "□" | "◼" | "◻" | "▪" | "▫") {
+        let a_u8 = (opacity.clamp(0.2, 1.0) * 255.0) as u8;
+        let sz = (w.min(h) * 0.24).clamp(8.0, 24.0);
+        let sx = x + (w - sz) * 0.5;
+        let sy = y + (h - sz) * 0.5;
+        let col = match trimmed {
+            "⬛" | "◼" | "▪" => rgba(28, 30, 36, a_u8),
+            _ => rgba(245, 243, 255, a_u8),
+        };
+        b.fill(a, sx, sy, sz, sz, col);
+    } else if !label.is_empty() && a.sprites.contains_key("font/ascii") {
         let width = HudBatch::text_width(a, label);
         let start = b.vertices.len();
         b.text(
@@ -2900,10 +2920,11 @@ mod tests {
         assert_eq!(t.state().left, [1.0, 0.0]);
         t.clear();
         t.update(10, [0.13, 0.76], true, false);
-        assert!(!t.poll_state().held(Button::RightStick));
-        t.update(10, [0.13, 0.76], false, true);
-        t.update(12, [0.13, 0.76], true, false);
         assert!(t.poll_state().held(Button::RightStick));
+        t.update(10, [0.22, 0.76], false, false);
+        assert!(t.poll_state().held(Button::RightStick));
+        t.update(10, [0.22, 0.76], false, true);
+        assert!(!t.poll_state().held(Button::RightStick));
         t.clear();
         t.settings.swap_jump_sneak = true;
         t.update(11, [0.13, 0.76], true, false);

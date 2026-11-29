@@ -210,6 +210,23 @@ pub fn refresh(watching: bool) {
     if !status.capability.checked {
         status.capability = capabilities();
     }
+    if status.phase == Phase::Recording
+        && recorder::capture_target().is_none()
+        && status.width > 0
+        && status.height > 0
+        && let Some(window) = engine_window()
+        && window != 0
+    {
+        recorder::set_capture_target(Some(recorder::CaptureTarget {
+            window,
+            width: status.width,
+            height: status.height,
+            fps: status.fps,
+            serial: recorder::next_capture_serial(),
+        }));
+    } else if !status.phase.active() && recorder::capture_target().is_some() {
+        release_capture();
+    }
     let listing_due = {
         let guard = listed().lock().unwrap_or_else(|e| e.into_inner());
         guard.is_none_or(|at| now.duration_since(at) > LIST_EVERY)
@@ -219,6 +236,21 @@ pub fn refresh(watching: bool) {
         status.recordings = list_recordings();
     }
     recorder::publish(status);
+}
+
+fn engine_window() -> Option<usize> {
+    crate::platform::with_context(|env, activity| {
+        let class = recorder_class(env, activity)?;
+        let surface = env
+            .call_static_method(class, "engineSurface", "()Landroid/view/Surface;", &[])?
+            .l()?;
+        if surface.is_null() {
+            Ok(0)
+        } else {
+            let raw = surface.as_raw();
+            Ok(unsafe { ANativeWindow_fromSurface(env.get_native_interface(), raw) as usize })
+        }
+    })
 }
 
 /// Asks the system for the screen-capture prompt with the overlay's current choices.
@@ -251,12 +283,12 @@ pub fn start() {
     };
     let frames = settings.frames() as i32;
     let audio = settings.audio as i32;
-    // A raw recording with no audio needs no screen capture at all: the game copies each
-    // frame, before its HUD, into the encoder's own surface. The controls stay on screen and
-    // the video has the game alone. Anything else (audio, or the controls wanted in the
-    // video) records the display, as before.
-    if !settings.record_controls && audio == 0 {
-        start_engine(width, height, frames);
+    // When `record_controls` is OFF, the engine copies each raw 3D gameplay frame before the
+    // HUD/controls into `EngineRecorder`, so the player keeps seeing controls on screen while the
+    // saved MP4 contains only raw gameplay without controls (supporting No audio, Microphone,
+    // and In-game audio).
+    if !settings.record_controls {
+        start_engine(width, height, frames, audio);
         return;
     }
     let result = crate::platform::with_context(|env, activity| {
@@ -292,7 +324,7 @@ pub fn start() {
 /// Starts a recording of the game's own frames: `EngineRecorder.java` opens a MediaCodec
 /// encoder, the game renders into its surface (HUD-free, see `render_target`), and the
 /// codec's output goes to the same `Recordings` folder as a screen recording.
-fn start_engine(width: u32, height: u32, frames: i32) {
+fn start_engine(width: u32, height: u32, frames: i32, audio: i32) {
     release_capture();
     let result = crate::platform::with_context(|env, activity| {
         let class = recorder_class(env, activity)?;
@@ -300,12 +332,13 @@ fn start_engine(width: u32, height: u32, frames: i32) {
             .call_static_method(
                 class,
                 "startEngine",
-                "(Landroid/app/Activity;III)Ljava/lang/String;",
+                "(Landroid/app/Activity;IIII)Ljava/lang/String;",
                 &[
                     JValue::Object(activity),
                     JValue::Int(width.max(160) as i32),
                     JValue::Int(height as i32),
                     JValue::Int(frames),
+                    JValue::Int(audio),
                 ],
             )?
             .l()?;
@@ -321,7 +354,7 @@ fn start_engine(width: u32, height: u32, frames: i32) {
         let window = if surface.is_null() {
             0
         } else {
-            let raw = surface.into_raw();
+            let raw = surface.as_raw();
             unsafe { ANativeWindow_fromSurface(env.get_native_interface(), raw) as usize }
         };
         Ok((note, window))
@@ -333,6 +366,10 @@ fn start_engine(width: u32, height: u32, frames: i32) {
         recorder::publish(status);
         return;
     };
+    if note.starts_with("asking;") {
+        publish_state(&note);
+        return;
+    }
     let Some((width, height)) = engine_size(&note) else {
         // The encoder refused (or told us nothing): show why, and start nothing.
         publish_state(&note);
@@ -357,8 +394,17 @@ fn start_engine(width: u32, height: u32, frames: i32) {
         window,
         width,
         height,
+        fps: frames.max(15) as u32,
         serial: recorder::next_capture_serial(),
     }));
+}
+
+fn note_engine_frame() {
+    let _ = crate::platform::with_context(|env, activity| {
+        let class = recorder_class(env, activity)?;
+        env.call_static_method(class, "noteEngineFrame", "()V", &[])?;
+        Ok(())
+    });
 }
 
 /// `recording;1280x720`: the size the encoder settled on, from `startEngine`'s answer.
@@ -382,12 +428,16 @@ fn release_capture() {
 /// while a recording can be running; a surface that cannot be made ends the recording with a
 /// sentence instead of leaving an empty video behind.
 pub fn sync_capture(renderer: &mut horizon_client_render::gfx::Renderer) {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        horizon_client::android_runtime::install_record_frame_hook(note_engine_frame);
+    });
     static ATTEMPTED: Mutex<u64> = Mutex::new(0);
     let mut attempted = ATTEMPTED.lock().unwrap_or_else(|e| e.into_inner());
     let want = recorder::capture_target();
     let Some(target) = want else {
         if renderer.record_serial() != 0 || renderer.record_window() != 0 {
-            renderer.set_record_surface(None, [0, 0], 0, 0);
+            renderer.set_record_surface(None, [0, 0], 0, 0, 0);
         }
         *attempted = 0;
         return;
@@ -407,6 +457,7 @@ pub fn sync_capture(renderer: &mut horizon_client_render::gfx::Renderer) {
         Some(surface) => renderer.set_record_surface(
             Some(surface),
             [target.width, target.height],
+            target.fps,
             target.serial,
             target.window,
         ),
@@ -514,4 +565,170 @@ pub fn play(uri: &str) -> String {
         return "the player could not be opened".to_owned();
     };
     raw.split_once(';').map(|(_, note)| note.to_owned()).unwrap_or(raw)
+}
+
+fn replay_encoder_class<'a>(
+    env: &mut JNIEnv<'a>,
+    activity: &JObject<'_>,
+) -> jni::errors::Result<JClass<'a>> {
+    let name = JObject::from(env.new_string("dev.horizon.android.ReplayVideoEncoder")?);
+    let loader = env
+        .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
+    let class = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    if class.is_null() {
+        return Err(jni::errors::Error::NullPtr(
+            "dev.horizon.android.ReplayVideoEncoder",
+        ));
+    }
+    Ok(JClass::from(class))
+}
+
+fn replay_export_start(
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate_mbps: u32,
+    name: &str,
+) -> horizon_client::Result<String> {
+    let name_owned = name.to_owned();
+    let rendered_dir = horizon_client::replay::rendered_output_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let res = crate::platform::with_context(|env, activity| {
+        let class = replay_encoder_class(env, activity)?;
+        let jname = JObject::from(env.new_string(&name_owned)?);
+        let jdir = JObject::from(env.new_string(&rendered_dir)?);
+        let value = env
+            .call_static_method(
+                class,
+                "start",
+                "(Landroid/content/Context;IIIILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    JValue::Object(activity),
+                    JValue::Int(width as i32),
+                    JValue::Int(height as i32),
+                    JValue::Int(fps as i32),
+                    JValue::Int(bitrate_mbps as i32),
+                    JValue::Object(&jname),
+                    JValue::Object(&jdir),
+                ],
+            )?
+            .l()?;
+        text(env, value)
+    });
+    let raw = res.ok_or("Could not reach Android ReplayVideoEncoder")?;
+    if let Some(note) = raw.strip_prefix("ok;") {
+        Ok(note.to_owned())
+    } else if let Some(err) = raw.strip_prefix("error;") {
+        Err(err.into())
+    } else {
+        Ok(raw)
+    }
+}
+
+/// Opens a rendered `.mp4` replay stored inside `<game_dir>/replays/rendered`
+/// via its `HorizonDocumentsProvider` URI.
+pub fn play_rendered_replay(profile: u32, file_name: &str) -> String {
+    if file_name.is_empty() {
+        return "nothing to play".to_owned();
+    }
+    let folder = crate::document_store::folder_id(profile, "rendered_replays");
+    let doc_id = format!("{folder}/{file_name}");
+    let result = crate::platform::with_context(|env, activity| {
+        let class = replay_encoder_class(env, activity)?;
+        let jdoc = JObject::from(env.new_string(&doc_id)?);
+        let value = env
+            .call_static_method(
+                class,
+                "playDocument",
+                "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(activity), JValue::Object(&jdoc)],
+            )?
+            .l()?;
+        text(env, value)
+    });
+    let Some(raw) = result else {
+        return "the player could not be opened".to_owned();
+    };
+    raw.split_once(';')
+        .map(|(_, note)| note.to_owned())
+        .unwrap_or(raw)
+}
+
+fn replay_export_push_frame(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    pts_us: u64,
+) -> horizon_client::Result<()> {
+    let res = crate::platform::with_context(|env, activity| {
+        let class = replay_encoder_class(env, activity)?;
+        let jbytes = env.byte_array_from_slice(rgba)?;
+        let jobj = JObject::from(jbytes);
+        let value = env
+            .call_static_method(
+                class,
+                "pushFrame",
+                "([BIIJ)Ljava/lang/String;",
+                &[
+                    JValue::Object(&jobj),
+                    JValue::Int(width as i32),
+                    JValue::Int(height as i32),
+                    JValue::Long(pts_us as i64),
+                ],
+            )?
+            .l()?;
+        text(env, value)
+    });
+    let raw = res.ok_or("Could not reach Android ReplayVideoEncoder")?;
+    if raw == "ok" || raw.starts_with("retry;") {
+        Ok(())
+    } else if let Some(err) = raw.strip_prefix("error;") {
+        Err(err.into())
+    } else {
+        Err(raw.into())
+    }
+}
+
+fn replay_export_finish() -> horizon_client::Result<String> {
+    let res = crate::platform::with_context(|env, activity| {
+        let class = replay_encoder_class(env, activity)?;
+        let value = env
+            .call_static_method(class, "finish", "()Ljava/lang/String;", &[])?
+            .l()?;
+        text(env, value)
+    });
+    let raw = res.ok_or("Could not reach Android ReplayVideoEncoder")?;
+    if let Some(where_saved) = raw.strip_prefix("saved;") {
+        Ok(where_saved.to_owned())
+    } else if let Some(err) = raw.strip_prefix("error;") {
+        Err(err.into())
+    } else {
+        Ok(raw)
+    }
+}
+
+fn replay_export_cancel() {
+    let _ = crate::platform::with_context(|env, activity| {
+        let class = replay_encoder_class(env, activity)?;
+        let _ = env.call_static_method(class, "cancel", "()V", &[])?;
+        Ok(())
+    });
+}
+
+pub fn register_replay_video_exporter() {
+    horizon_client::replay::register_video_exporter(horizon_client::replay::VideoExportCallbacks {
+        start: replay_export_start,
+        push_frame: replay_export_push_frame,
+        finish: replay_export_finish,
+        cancel: replay_export_cancel,
+    });
 }

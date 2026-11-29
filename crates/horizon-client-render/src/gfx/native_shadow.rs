@@ -10,13 +10,13 @@ use horizon_shader_api::{Frame as FrameInputs, manifest::Shadow as Settings, sta
 use horizon_shaders::Shadow;
 
 use super::native_material::TerrainShape;
-use super::wgsl_prefix::{TERRAIN, prefixed, section};
+use super::wgsl_prefix::prefixed;
 
 const PREFIX: &str = "horizon_terrain_";
 
 /// The shadow pass's entries: terrain's vertices through the shadow camera, distorted, and the
 /// cutout test (leaves' and plants' holes let the light through).
-const ENTRIES: &str = "
+const ENTRIES_HEAD: &str = "
 struct HorizonShadowOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -45,6 +45,8 @@ fn horizon_shadow_vertex(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<
     @location(5) origin: vec4<f32>) -> HorizonShadowOut {
     return horizon_shadow_vertex(position + origin.xyz, horizon_terrain_terrain_uv(uv, origin.w), layer, color);
 }
+";
+const ENTRIES_FLAT: &str = "
 @vertex fn horizon_shadow_vs_flat(
     @builtin(vertex_index) index: u32,
     @location(0) position: vec3<f32>, @location(1) uv: vec2<u32>, @location(2) layer: u32,
@@ -53,6 +55,8 @@ fn horizon_shadow_vertex(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<
     let origin = horizon_terrain_slot_origins[horizon_terrain_block_slots[index >> 8u]];
     return horizon_shadow_vertex(position + origin.xyz, horizon_terrain_terrain_uv(uv, origin.w), layer, color);
 }
+";
+const ENTRIES_TAIL: &str = "
 @fragment fn horizon_shadow_fs(in: HorizonShadowOut) {
     // Bit 15 of the layer marks opaque leaves (forceOpaque): no alpha cutout.
     let alpha = horizon_terrain_sprite(in.uv, in.layer & 0x7fffu).a;
@@ -164,17 +168,32 @@ pub struct ShadowMap {
     pub sampler: wgpu::Sampler,
     /// The 1×1 map still holds the zeroes it was made with.
     blank_uncleared: bool,
+    /// The 1×1 translucent/color map still holds zeroes when unused.
+    translucent_blank_uncleared: bool,
 }
 
 impl ShadowMap {
     pub fn new(device: &wgpu::Device, settings: Option<&Settings>) -> Self {
+        Self::new_with_translucent(device, settings, true)
+    }
+
+    pub fn new_with_translucent(
+        device: &wgpu::Device,
+        settings: Option<&Settings>,
+        translucent_needed: bool,
+    ) -> Self {
         let size = settings.map_or(1, |s| s.resolution);
-        let texture = |label, format, usage| {
+        let translucent_size = if settings.is_some() && translucent_needed {
+            size
+        } else {
+            1
+        };
+        let texture = |label, dim, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
+                    width: dim,
+                    height: dim,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -189,16 +208,19 @@ impl ShadowMap {
         };
         let depth = texture(
             "Native shader pack shadow map",
+            size,
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::COPY_SRC,
         );
         let translucent = texture(
             "Native shader pack translucent shadow map",
+            translucent_size,
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::COPY_DST,
         );
         let color = texture(
             "Native shader pack shadow colour",
+            translucent_size,
             SHADOW_COLOR,
             wgpu::TextureUsages::empty(),
         );
@@ -217,6 +239,7 @@ impl ShadowMap {
             color_view: color.create_view(&Default::default()),
             sampler,
             blank_uncleared: settings.is_none(),
+            translucent_blank_uncleared: settings.is_none() || !translucent_needed,
         }
     }
 
@@ -295,11 +318,33 @@ impl ShadowMap {
         })
     }
 
-    /// Clears the 1×1 map of a pack without `[shadow]` once.
+    /// Clears the 1×1 map of a pack without `[shadow]` (or unused translucent shadow) once.
     pub fn clear_blank(&mut self, encoder: &mut wgpu::CommandEncoder) {
         if std::mem::take(&mut self.blank_uncleared) {
             drop(self.begin(encoder, "Native shader pack shadow map clear"));
-            drop(self.begin_translucent(encoder, "Native shader pack shadow colour clear"));
+        }
+        if std::mem::take(&mut self.translucent_blank_uncleared) {
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Native shader pack shadow colour clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.color_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.translucent_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            }));
         }
     }
 }
@@ -410,14 +455,15 @@ fn shadow_solid(materials: &[(u32, u32)], solid: &[u32]) -> String {
 
 /// The shadow pass's shader: the frame, Horizon's terrain, and the entries, with the layers
 /// `solid` of `shadow_solid`.
-fn shader_source(solid: &str) -> String {
+fn shader_source(solid: &str, gl: bool, has_flat: bool) -> String {
+    let entries_flat = if has_flat { ENTRIES_FLAT } else { "" };
     format!(
         "{}@group({GROUP}) @binding(0) var<uniform> frame: Frame;\n{}\
-         // Horizon's terrain (terrain.wgsl)\n{}{solid}{ENTRIES}",
+         // Horizon's terrain (terrain.wgsl)\n{}{solid}{ENTRIES_HEAD}{entries_flat}{ENTRIES_TAIL}",
         FrameInputs::WGSL.wgsl(),
         horizon_shader_api::stages::SHADOW_HELPERS,
         prefixed(
-            section(TERRAIN, "struct Globals {", "// Sky (SkyRenderer)"),
+            &super::terrain_source::terrain_for_native(gl, has_flat),
             PREFIX
         )
     )
@@ -430,14 +476,18 @@ impl NativeShadow {
         frame: &super::native_post::NativeFrame,
         solid_materials: &[u32],
     ) -> Result<Self, String> {
-        let text = shader_source(&shadow_solid(shape.sprite_materials, solid_materials));
+        let text = shader_source(
+            &shadow_solid(shape.sprite_materials, solid_materials),
+            shape.gl,
+            shape.flat.is_some(),
+        );
         let module = naga::front::wgsl::parse_str(&text)
             .map_err(|e| format!("shadow pass: {}", e.emit_to_string(&text)))?;
         let constants = [
             ("horizon_terrain_SPRITE_ARRAYS", shape.sprites[0]),
             ("horizon_terrain_SPRITE_SPLIT", shape.sprites[1]),
         ];
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let checks = super::GpuChecks::push(device);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Native shader pack shadow"),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
@@ -567,7 +617,7 @@ impl NativeShadow {
         let flat = flat_pipeline(false);
         let flat_translucent = flat_pipeline(true);
         let entity = entity_pipeline(device, shape.entities, &frame_layout);
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(e) = checks.pop() {
             return Err(format!("shadow pass: {e}"));
         }
         Ok(Self {
@@ -588,7 +638,7 @@ mod tests {
     #[test]
     fn the_shadow_shader_validates() {
         for materials in [&[][..], &[(3, 7), (4, 8), (9, 7)][..]] {
-            let text = shader_source(&shadow_solid(materials, &[7]));
+            let text = shader_source(&shadow_solid(materials, &[7]), false, true);
             let module = naga::front::wgsl::parse_str(&text).unwrap();
             naga::valid::Validator::new(
                 naga::valid::ValidationFlags::all(),

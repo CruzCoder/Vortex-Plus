@@ -131,6 +131,8 @@ impl Game<'_> {
         let need_packs = self.ui.options.pack_infos.is_empty() || page == Page::Packs;
         let ui = &mut self.ui.options;
         ui.open_at(!from_title && self.title.is_none(), page);
+        self.settings.shader_packs =
+            horizon_client::shader_pack_list::scan(&Self::shader_packs_dir());
         if need_languages {
             let root = self.options.resources.clone();
             ui.languages = lang::available(&[&root]);
@@ -385,7 +387,18 @@ impl Game<'_> {
                 Event::ButtonClick => self.audio.play_button_click(),
                 Event::Changed => {
                     #[cfg(target_os = "android")]
-                    crate::save_input_mode();
+                    {
+                        crate::save_input_mode();
+                        if self.ui.options.page() == Page::Video {
+                            let pct = self.settings.horizon.resolution_scale.clamp(25, 100);
+                            if self.settings.touch.resolution_scale_percent != pct {
+                                self.settings.touch.resolution_scale_percent = pct;
+                                self.pad.touch.settings.resolution_scale_percent = pct;
+                                let _ = self.pad.touch.settings.save();
+                                super::android_input::sync_launcher_render_scale(pct);
+                            }
+                        }
+                    }
                     self.settings.save(&Self::options_path());
                     self.apply_settings();
                     self.sync_mods();
@@ -530,8 +543,15 @@ impl Game<'_> {
         self.apply_fullscreen();
         let s = &self.settings;
         if let Some(r) = self.renderer.as_mut() {
-            r.gamma = s.gamma;
-            r.fullbright = s.extras.fullbright;
+            r.gamma = if s.extras.volt.fullbright.enabled {
+                s.gamma
+                    .max((s.extras.volt.fullbright.gamma_pct as f32 / 100.0).clamp(1.0, 15.0))
+            } else if s.extras.volt.clear_caves.enabled && s.extras.volt.clear_caves.smooth_night_vision {
+                s.gamma.max(3.5)
+            } else {
+                s.gamma
+            };
+            r.fullbright = s.extras.fullbright || s.extras.volt.fullbright.enabled;
             r.improved_transparency = s.improved_transparency;
             let effective_present = if !s.vsync
                 && s.horizon.present_mode == horizon_client::graphics::PresentMode::Fifo

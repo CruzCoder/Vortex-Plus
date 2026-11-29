@@ -11,6 +11,10 @@ use std::{
 };
 use winit::{event::TouchPhase, keyboard::KeyCode};
 
+#[path = "replay_hud.rs"]
+mod replay_hud;
+pub use replay_hud::draw_recording_badge;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresetDialogState {
     pub is_copy: bool,
@@ -52,6 +56,48 @@ pub struct TouchUi {
     pub gyro_sensitivity_dragging: bool,
     /// The global button scale slider of the Buttons tab is being dragged.
     pub button_scale_dragging: bool,
+    /// The overlay-button size slider of the Overlay tab is being dragged.
+    pub overlay_scale_dragging: bool,
+    /// The overlay-button opacity slider of the Overlay tab is being dragged.
+    pub overlay_opacity_dragging: bool,
+    /// The music volume slider in the Music tab is being dragged.
+    pub music_volume_dragging: bool,
+    /// Selected playlist index inspected in the Music tab.
+    pub music_selected_playlist: usize,
+    /// Whether the in-game Music tab is showing Search Online (`true`) vs Playlists (`false`).
+    pub music_search_tab: bool,
+    /// Whether the in-game Music search field is currently focused for Android OSK input.
+    pub music_editing_search: bool,
+    /// Built-in Volt+ Extras mods state (all 84 built-in client mods).
+    pub volt_extras: crate::extras::VoltExtras,
+    /// Which Volt+ Extras mod (`0..84`) is currently opened for per-mod configuration (`None` = list).
+    pub volt_extras_config_mod: Option<u8>,
+    /// Active Volt+ Extras category filter tab (`0=All, 1=PvP, 2=HUD, 3=Camera, 4=World, 5=Utility`).
+    pub volt_extras_cat: u8,
+    /// Search query inside Volt+ Extras Control Hub tab.
+    pub volt_extras_search: String,
+    /// Whether the Volt+ Extras search bar is focused for typing / Android OSK.
+    pub volt_extras_search_focused: bool,
+    /// Volt+ Extras enabled filter (`0=All, 1=Enabled, 2=Disabled`).
+    pub volt_extras_filter: u8,
+    /// When true, sort enabled mods to the top of the list.
+    pub volt_extras_sort_enabled: bool,
+    /// Live status/countdown string for Cinematic Time Lapse Configure screen (`None` when idle).
+    pub volt_timelapse_status: Option<String>,
+    /// Step state for per-mod Toggle/Use Keybind picker `(mod_id, is_use, step)`.
+    pub volt_key_picker: Option<(u8, bool, crate::touch::PickerStep)>,
+    /// Whether the Waypoint Manager modal is open inside Control Hub.
+    pub volt_waypoint_manager: bool,
+    /// Page index for Waypoint Manager list.
+    pub volt_waypoints_page: usize,
+    /// Live waypoint rows synced from `Game` for Waypoint Manager UI.
+    pub volt_waypoints_snapshot: Vec<VoltWaypointUiRow>,
+    /// Whether the Block Outline Color customization window is open.
+    pub volt_block_outline_color_modal: bool,
+    /// When true, the Block Outline Color window edits Fill Overlay color instead of Outline color.
+    pub volt_block_outline_edit_fill: bool,
+    /// Active slider drag `(touch_id, channel 0=R,1=G,2=B,3=Alpha)` inside Block Outline Color window.
+    pub volt_block_outline_slider_drag: Option<(u64, u8)>,
     /// Step state for the Floating Menu "Send Custom Input" picker modal.
     pub custom_input_picker: crate::touch::PickerStep,
     /// Horizontal scroll offset for the Floating Menu custom keyboard picker.
@@ -80,6 +126,15 @@ pub struct TouchUi {
     pointer_drag: Option<u64>,
     held_keys: BTreeMap<u64, KeyCode>,
     pub f3_latched: bool,
+    pub replay_timeline_drag: Option<u64>,
+    pub replay_scrub_preview_ms: Option<u64>,
+    pub replay_last_seek_at: Option<std::time::Instant>,
+    pub replay_fly_pad: Option<(u64, [f32; 2])>,
+    pub replay_fly_vert: Option<(u64, f32)>,
+    pub replay_look_finger: Option<(u64, [f32; 2])>,
+    pub replay_export_res_idx: usize,
+    pub replay_export_fps_idx: usize,
+    pub replay_export_bitrate_idx: usize,
 }
 
 impl Default for TouchUi {
@@ -105,6 +160,27 @@ impl Default for TouchUi {
             resolution_scale_dragging: false,
             gyro_sensitivity_dragging: false,
             button_scale_dragging: false,
+            overlay_scale_dragging: false,
+            overlay_opacity_dragging: false,
+            music_volume_dragging: false,
+            music_selected_playlist: 0,
+            music_search_tab: false,
+            music_editing_search: false,
+            volt_extras: crate::extras::VoltExtras::default(),
+            volt_extras_config_mod: None,
+            volt_extras_cat: 0,
+            volt_extras_search: String::new(),
+            volt_extras_search_focused: false,
+            volt_extras_filter: 0,
+            volt_extras_sort_enabled: false,
+            volt_timelapse_status: None,
+            volt_key_picker: None,
+            volt_waypoint_manager: false,
+            volt_waypoints_page: 0,
+            volt_waypoints_snapshot: Vec::new(),
+            volt_block_outline_color_modal: false,
+            volt_block_outline_edit_fill: false,
+            volt_block_outline_slider_drag: None,
             custom_input_picker: crate::touch::PickerStep::None,
             custom_kb_scroll_x: 0.0,
             custom_kb_drag: None,
@@ -126,6 +202,15 @@ impl Default for TouchUi {
             pointer_drag: None,
             held_keys: BTreeMap::new(),
             f3_latched: false,
+            replay_timeline_drag: None,
+            replay_scrub_preview_ms: None,
+            replay_last_seek_at: None,
+            replay_fly_pad: None,
+            replay_fly_vert: None,
+            replay_look_finger: None,
+            replay_export_res_idx: 1,
+            replay_export_fps_idx: 1,
+            replay_export_bitrate_idx: 1,
         }
     }
 }
@@ -169,6 +254,10 @@ pub enum InGameMenuAction {
     StepGyroSensitivity(i32),
     SetButtonScale(f32),
     StepButtonScale(i32),
+    SetOverlayScale(f32),
+    SetOverlayOpacity(f32),
+    ToggleOverlayHidden,
+    ToggleOverlayShowControlsInMenus,
     TriggerKey(KeyCode),
     OpenKeyboard,
     /// Kill the game process now (no save, no shutdown sequence).
@@ -193,9 +282,65 @@ pub enum InGameMenuAction {
     RecorderPlay(String),
     /// Send a custom keyboard key, mouse button/scroll, or gameplay action token immediately.
     SendCustomInput(String),
+    /// Replay Mod recording / settings action from Control Hub.
+    Replay(crate::replay::ReplayAction),
+    /// Internet Music System controls from the in-game Music tab.
+    MusicTogglePause,
+    MusicNext,
+    MusicPrev,
+    MusicSeekBy(i64),
+    MusicSeekFrac(f32),
+    MusicSetVolume(f32),
+    MusicToggleMute,
+    MusicToggleVanilla,
+    MusicSelectPlaylist(usize),
+    MusicPlayPlaylist(usize),
+    MusicPlayPlaylistTrack(usize, usize),
+    MusicSetSearchTab(bool),
+    MusicOpenSearchKeyboard,
+    MusicTriggerSearch,
+    MusicSelectGenre(Option<&'static str>),
+    MusicCycleSort,
+    MusicPrevPage,
+    MusicNextPage,
+    MusicPlaySearchResult(usize),
+    MusicDownloadSearchResult(usize),
+    UpdateVoltExtras(crate::extras::VoltExtras),
+    VoltQuickAction(crate::extras::VoltQuickAction),
+    FocusVoltExtrasSearch,
 }
 
-fn key_code_to_char(code: KeyCode) -> Option<char> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoltWaypointUiRow {
+    pub name: String,
+    pub coords: [i32; 3],
+    pub dim_label: &'static str,
+    pub is_death: bool,
+    pub color: u32,
+}
+
+fn volt_extras_modrinth_icon_url(key: &'static str) -> Option<String> {
+    crate::volt_extras_ui::modrinth_icon_url(key)
+}
+
+impl TouchUi {
+    pub fn sync_volt_extras(&mut self, volt: &crate::extras::VoltExtras) {
+        if self.volt_extras != *volt {
+            self.volt_extras = volt.clone();
+        }
+    }
+    pub fn set_volt_mod_key(&mut self, mod_id: u8, is_use: bool, token: String) {
+        if let Some(b) = self.volt_extras.binds.0.get_mut(usize::from(mod_id)) {
+            if is_use {
+                b.use_key = token;
+            } else {
+                b.toggle_key = token;
+            }
+        }
+    }
+}
+
+pub fn key_code_to_char(code: KeyCode) -> Option<char> {
     match code {
         KeyCode::KeyA => Some('a'),
         KeyCode::KeyB => Some('b'),
@@ -435,24 +580,68 @@ fn mouse_button_rects(w: f32, h: f32) -> [([f32; 4], bool); 2] {
 /// vector geometry, crisp dark outline, pure white body, subtle contact shadow,
 /// and exact tip hotspot at `(cursor.0, cursor.1)` clamped cleanly to the screen bounds.
 pub fn draw_pointer(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32), scale: f32) {
+    draw_pointer_styled(
+        batch,
+        atlas,
+        cursor,
+        scale,
+        1.0,
+        crate::touch::CursorIcon::Default,
+    );
+}
+
+/// Renders either the default Windows 11-style vector arrow or one of the bundled
+/// custom cursor icons with the configured scale and opacity, anchored at the tip `(cursor.0, cursor.1)`.
+pub fn draw_pointer_styled(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    cursor: (f32, f32),
+    scale: f32,
+    opacity: f32,
+    icon: crate::touch::CursorIcon,
+) {
     let scale = if scale.is_finite() {
         scale.clamp(0.5, 2.0)
     } else {
         1.0
     };
+    let opacity = if opacity.is_finite() {
+        opacity.clamp(0.15, 1.0)
+    } else {
+        1.0
+    };
     let sw = batch.width.max(1.0);
     let sh = batch.height.max(1.0);
-    let h = (sh * 0.052).clamp(12.0, 15.5) * scale;
-    let s = h / 16.0;
     let x = cursor.0.clamp(0.0, (sw - 3.0 * scale).max(0.0));
     let y = cursor.1.clamp(0.0, (sh - 3.0 * scale).max(0.0));
+
+    if let Some(sprite_name) = icon.sprite_name()
+        && let Some(rect) = atlas.sprites.get(sprite_name).copied()
+    {
+        let size = (sh * 0.068).clamp(16.0, 22.0) * scale;
+        let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+        // Offset by 2/64 of sprite size so the visual tip aligns tightly with (x, y).
+        let pad = size * (2.0 / 64.0);
+        batch.rect_uv(
+            (x - pad).clamp(0.0, (sw - 4.0).max(0.0)),
+            (y - pad).clamp(0.0, (sh - 4.0).max(0.0)),
+            size,
+            size,
+            rect,
+            rgba(255, 255, 255, alpha),
+        );
+        return;
+    }
+
+    let h = (sh * 0.052).clamp(12.0, 15.5) * scale;
+    let s = h / 16.0;
     let pt = |dx: f32, dy: f32| -> [f32; 2] {
         [(x + dx * s).clamp(0.0, sw), (y + dy * s).clamp(0.0, sh)]
     };
 
-    let shadow: u32 = rgba(0, 0, 0, 64);
-    let outline: u32 = rgba(18, 18, 22, 248);
-    let fill: u32 = rgba(255, 255, 255, 255);
+    let shadow: u32 = rgba(0, 0, 0, (64.0 * opacity).round() as u8);
+    let outline: u32 = rgba(18, 18, 22, (248.0 * opacity).round() as u8);
+    let fill: u32 = rgba(255, 255, 255, (255.0 * opacity).round() as u8);
 
     // 1. Subtle contact drop shadow (+0.65, +0.90) for contrast over bright surfaces
     let sx = 0.65;
@@ -595,16 +784,32 @@ impl TouchUi {
         if controls.editor.is_some() {
             return false;
         }
-        // When a physical OTG mouse or keyboard is active (!touch_active), never show the
-        // virtual mouse cursor or virtual LMB/RMB buttons — let the Native Android OTG mouse work directly.
+        // When a physical mouse is active (!touch_active): keep Horizon's unified
+        // smooth virtual pointer visible in menus so there is a single lag-free cursor,
+        // while keeping it hidden during un-toggled gameplay crosshair look.
         if !touch_active {
-            self.goy_in_game_mouse = false;
-            return false;
+            if !in_menu && !self.goy_in_game_mouse {
+                return false;
+            }
+            if self.floating_menu
+                || self.preset_dialog.is_some()
+                || self.presets_modal_open
+                || self.custom_input_picker != crate::touch::PickerStep::None
+                || self.volt_key_picker.is_some()
+                || self.volt_waypoint_manager
+                || self.volt_block_outline_color_modal
+            {
+                return false;
+            }
+            return true;
         }
         if self.floating_menu
             || self.preset_dialog.is_some()
             || self.presets_modal_open
             || self.custom_input_picker != crate::touch::PickerStep::None
+            || self.volt_key_picker.is_some()
+            || self.volt_waypoint_manager
+            || self.volt_block_outline_color_modal
         {
             return false;
         }
@@ -613,14 +818,10 @@ impl TouchUi {
             return false;
         }
         match controls.settings.control_style {
-            crate::touch::ControlStyle::Mcpe => {
-                if in_menu {
-                    return true;
-                }
-                let mcpe_visible = controls.mcpe_controls_visible(false, hide_gui, touch_active);
-                !mcpe_visible || !captured || self.goy_in_game_mouse
+            crate::touch::ControlStyle::Mcpe | crate::touch::ControlStyle::GoyControl => {
+                let _ = (hide_gui, touch_active, captured);
+                in_menu || self.goy_in_game_mouse
             }
-            crate::touch::ControlStyle::GoyControl => in_menu || self.goy_in_game_mouse,
         }
     }
 
@@ -649,6 +850,29 @@ impl TouchUi {
         self.custom_input_picker = crate::touch::PickerStep::None;
         self.floating_menu = false;
         Some(tok.to_owned())
+    }
+
+    /// Captures a physical or soft-keyboard `KeyCode` when a Volt+ Extras mod keybind picker is open.
+    pub fn capture_volt_key_picker_key(&mut self, code: KeyCode) -> Option<crate::extras::VoltExtras> {
+        let (mod_id, is_use, _) = self.volt_key_picker?;
+        if code == KeyCode::Escape {
+            self.volt_key_picker = None;
+            return None;
+        }
+        let token = crate::keybinds::key_name(code)?.to_owned();
+        self.set_volt_mod_key(mod_id, is_use, token);
+        self.volt_key_picker = None;
+        Some(self.volt_extras.clone())
+    }
+
+    /// Captures a typed character from the Android soft keyboard when a Volt+ Extras mod keybind picker is open.
+    pub fn capture_volt_key_picker_text(&mut self, text: &str) -> Option<crate::extras::VoltExtras> {
+        let (mod_id, is_use, _) = self.volt_key_picker?;
+        let ch = text.chars().find(|c| !c.is_control())?;
+        let tok = crate::touch::TouchControls::char_to_key_token(ch)?;
+        self.set_volt_mod_key(mod_id, is_use, tok.to_owned());
+        self.volt_key_picker = None;
+        Some(self.volt_extras.clone())
     }
 
     pub fn refresh_presets_cache(&mut self, style: crate::touch::ControlStyle) {
@@ -831,13 +1055,24 @@ impl TouchUi {
     }
     /// Sliders retain mouse dragging; list rows use scroll-or-tap gestures.
     pub fn direct_pointer(&mut self, id: u64, p: [f32; 2], phase: TouchPhase) -> bool {
+        let on_target_slider = |t: &crate::widgets::Target| {
+            let [x, y, w, h] = t.rect;
+            matches!(t.kind, crate::widgets::Kind::Slider { .. })
+                && p[0] >= x - 4.0
+                && p[0] <= x + w + 4.0
+                && p[1] >= y - 4.0
+                && p[1] <= y + h + 4.0
+        };
+        let on_widget_slider = |t: &crate::widgets::Widget| {
+            matches!(t.kind, crate::widgets::Kind::Slider { .. })
+                && p[0] >= t.x - 4.0
+                && p[0] <= t.x + t.w + 4.0
+                && p[1] >= t.y - 4.0
+                && p[1] <= t.y + t.h + 4.0
+        };
         if phase == TouchPhase::Started
-            && crate::widgets::last_targets().iter().any(|t| {
-                let [x, y, w, h] = t.rect;
-                matches!(t.kind, crate::widgets::Kind::Slider { .. })
-                    && (x..x + w).contains(&p[0])
-                    && (y..y + h).contains(&p[1])
-            })
+            && (crate::widgets::last_targets().iter().any(on_target_slider)
+                || crate::widgets::last_labelled().iter().any(on_widget_slider))
         {
             self.pointer_drag = Some(id);
         }
@@ -882,12 +1117,18 @@ impl TouchUi {
         }
     }
     pub fn action(&self, w: f32, h: f32, p: [f32; 2], menu: bool) -> Option<Action> {
+        if menu && self.virtual_mouse && !self.pointer_off {
+            let [px, py, pw, ph] = pri_button_rect(w, h);
+            if (px..px + pw).contains(&p[0]) && (py..py + ph).contains(&p[1]) {
+                return Some(Action::MouseButton(false));
+            }
+        }
         if !self.goy_mode {
-            if menu && self.virtual_mouse {
-                for ([x, y, width, height], right) in mouse_button_rects(w, h) {
-                    if (x..x + width).contains(&p[0]) && (y..y + height).contains(&p[1]) {
-                        return Some(Action::MouseButton(right));
-                    }
+            if menu && self.virtual_mouse && !self.pointer_off {
+                let [_, rmb] = mouse_button_rects(w, h);
+                let [x, y, width, height] = rmb.0;
+                if (x..x + width).contains(&p[0]) && (y..y + height).contains(&p[1]) {
+                    return Some(Action::MouseButton(true));
                 }
             }
             if menu && (3.0..23.0).contains(&p[1]) && (w - 53.0..w - 3.0).contains(&p[0]) {
@@ -925,11 +1166,17 @@ impl TouchUi {
         None
     }
     pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas, menu: bool) {
-        if menu && !self.goy_mode && crate::touch::current_hud_opacity_scale() > 0.01 {
-            button(b, a, "Back", b.width - 53.0, 3.0, 50.0);
-            if self.virtual_mouse {
-                let [lmb, rmb] = mouse_button_rects(b.width, b.height);
-                button(b, a, "LMB", lmb.0[0], lmb.0[1], lmb.0[2]);
+        let touch_active = crate::android_runtime::active_input() == crate::android_gamepad::InputMode::Touch;
+        let hud_vis = crate::touch::current_hud_opacity_scale() > 0.01;
+        if menu && self.virtual_mouse && !self.pointer_off {
+            draw_pri_button(b, a, pri_button_rect(b.width, b.height));
+        }
+        if menu && !self.goy_mode && touch_active {
+            if hud_vis {
+                button(b, a, "Back", b.width - 53.0, 3.0, 50.0);
+            }
+            if self.virtual_mouse && !self.pointer_off {
+                let [_, rmb] = mouse_button_rects(b.width, b.height);
                 button(b, a, "RMB", rmb.0[0], rmb.0[1], rmb.0[2]);
             }
         }
@@ -1000,6 +1247,22 @@ impl TouchUi {
         }
     }
 }
+pub fn pri_button_rect(w: f32, _h: f32) -> [f32; 4] {
+    let bw = 48.0;
+    let bh = 28.0;
+    let bx = (w - 196.0).max(w * 0.64).min((w - bw - 8.0).max(4.0));
+    [bx, 4.0, bw, bh]
+}
+fn draw_pri_button(b: &mut HudBatch, a: &HudAtlas, rect: [f32; 4]) {
+    let [x, y, w, h] = rect;
+    if !crate::touch::theme_button(b, a, "button", rect, false, u32::MAX, true) {
+        b.fill(a, x, y, w, h, rgba(20, 22, 30, 215));
+    }
+    let tw = HudBatch::text_width(a, "pri");
+    let tx = x + ((w - tw) * 0.5).max(4.0);
+    let ty = y + ((h - 8.0) * 0.5).max(4.0);
+    b.text(a, "pri", tx, ty, rgba(248, 248, 252, 255), true);
+}
 fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
     if !crate::touch::theme_button(b, a, "button", [x, y, w, 20.0], false, u32::MAX, true) {
         b.fill(a, x, y, w, 20.0, rgba(16, 18, 24, 180));
@@ -1021,8 +1284,23 @@ pub fn aux_mouse_phase(pressed: bool, owned: bool, touched: bool) -> Option<Touc
     })
 }
 
+const BLOCK_OUTLINE_SWATCHES: [(u32, &str); 12] = [
+    (0x00E5FF, "Cyan"),
+    (0xFFFFFF, "White"),
+    (0x000000, "Black"),
+    (0xFF3B30, "Red"),
+    (0xFF9500, "Orange"),
+    (0xFFD60A, "Gold"),
+    (0x32D74B, "Lime"),
+    (0x38BDF8, "Sky"),
+    (0x0A84FF, "Blue"),
+    (0xBF5AF2, "Purple"),
+    (0xFF375F, "Pink"),
+    (0xDC2626, "Crimson"),
+];
+
 const COLOR_SWATCHES: [(u32, &str); 8] = [
-    (crate::ui_theme::color::hex(0x1E1B2E, 184), "Obsidian"),
+    (crate::ui_theme::color::hex(0x000000, 215), "Black"),
     (crate::ui_theme::color::hex(0x9A7BFF, 235), "Violet"),
     (crate::ui_theme::color::hex(0xD0BCFF, 235), "Lavender"),
     (crate::ui_theme::color::hex(0x38BDF8, 235), "Cyan"),
@@ -1188,20 +1466,36 @@ fn draw_input_picker_modal(
     kb_scroll_x: f32,
     for_custom_send: bool,
     mcpe_exclusive: bool,
+    bw_theme: bool,
 ) {
     use crate::touch::PickerStep;
     use crate::ui_theme::Face;
     let theme = crate::ui_theme::active_theme();
-    let bg_card = theme.bg_solid;
-    let bg_hi = theme.surface;
-    let border_c = theme.border;
-    let accent = theme.accent;
-    let accent_soft = theme.surface_selected;
-    let text_c = theme.text_primary;
-    let muted_c = theme.text_muted;
-    let danger_c = theme.danger;
+    let (bg_card, bg_hi, border_c, accent, accent_soft, text_c, muted_c, danger_c) = if bw_theme {
+        (
+            rgba(0, 0, 0, 248),
+            rgba(22, 22, 26, 244),
+            rgba(255, 255, 255, 78),
+            rgba(255, 255, 255, 255),
+            rgba(46, 46, 52, 248),
+            rgba(255, 255, 255, 255),
+            rgba(194, 194, 200, 255),
+            rgba(240, 240, 244, 255),
+        )
+    } else {
+        (
+            theme.bg_solid,
+            theme.surface,
+            theme.border,
+            theme.accent,
+            theme.surface_selected,
+            theme.text_primary,
+            theme.text_muted,
+            theme.danger,
+        )
+    };
 
-    ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, 195));
+    ui.fill(0.0, 0.0, w, h, if bw_theme { rgba(0, 0, 0, 205) } else { rgba(4, 5, 10, 195) });
     match step {
         PickerStep::AskInputType { event_slot } => {
             let dw = (w - 36.0).clamp(270.0, 440.0);
@@ -1223,7 +1517,7 @@ fn draw_input_picker_modal(
             } else if mcpe_exclusive {
                 "Exclusive binding: Keyboard OR Mouse (selecting one clears the other)."
             } else {
-                "Each GoyControl button can trigger up to 3 Keyboard or Mouse events simultaneously."
+                "Each button can trigger up to 4 Keyboard, Mouse, or Action events simultaneously."
             };
             ui.text(
                 Face::SemiBold,
@@ -1744,41 +2038,92 @@ fn record_cells(cx: f32, cw: f32, body_y: f32) -> RecordCells {
 }
 
 fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
-    let dw = (w - 16.0).clamp(352.0, 610.0);
-    let dh = (h - 12.0).clamp(264.0, 420.0);
+    let dw = (w - 16.0).clamp(368.0, 628.0);
+    let dh = (h - 12.0).clamp(276.0, 424.0);
     let dx = (w - dw) * 0.5;
     let dy = (h - dh) * 0.5;
-    let side_w = (dw * 0.25).clamp(114.0, 148.0);
+    let side_w = (dw * 0.275).clamp(128.0, 162.0);
     let cx = dx + side_w + 16.0;
     let cw = dw - side_w - 32.0;
     let body_top = dy + 54.0;
-    let body_h = (dh - 64.0).max(160.0);
+    let body_h = (dh - 64.0).max(168.0);
     (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h)
 }
 
-/// The home page's wheel: bigger than the sidebar one, centred in the left of the panel,
-/// with the readouts living to its right the way the mockup places them.
-fn hub_home_wheel(dx: f32, dy: f32, dw: f32, dh: f32) -> (f32, f32, f32) {
-    let height = (dh - 70.0).max(120.0);
-    let cx = dx + dw * 0.30;
-    let cy = dy + 48.0 + height * 0.5;
-    let r = (height * 0.34).clamp(56.0, 132.0);
-    (cx, cy, r)
+struct HubSidebarRects {
+    quick_studio: [f32; 4],
+    tabs: [[f32; 4]; 10],
+    done_btn: [f32; 4],
+    close_x: [f32; 4],
+    mode_badge: [f32; 4],
 }
 
-/// Where the category wheel sits: the centre of the sidebar and the radius of its ring.
-///
-/// The six categories ride this circle instead of a vertical list, so a thumb reaches any of
-/// them with the same short travel — the sidebar never asks for a careful vertical aim.
-fn hub_wheel(dx: f32, dy: f32, side_w: f32, dh: f32) -> (f32, f32, f32) {
-    let cx = dx + side_w * 0.5;
-    let cy = dy + 48.0 + (dh - 50.0) * 0.5;
-    let tallest = (((dh - 50.0) * 0.5) - 22.0).max(40.0);
-    let r = (((side_w * 0.5) - 18.0).max(40.0)).min(tallest);
-    (cx, cy, r)
+fn hub_sidebar_rects(dx: f32, dy: f32, dw: f32, dh: f32, side_w: f32) -> HubSidebarRects {
+    let pad = 10.0;
+    let inner_w = (side_w - pad * 2.0).max(88.0);
+    let quick_studio = [dx + pad, dy + 44.0, inner_w, 25.0];
+    let done_h = 30.0;
+    let done_y = dy + dh - pad - done_h;
+    let tabs_top = quick_studio[1] + quick_studio[3] + 7.0;
+    let tabs_avail = (done_y - 7.0 - tabs_top).max(120.0);
+    let gap = 4.0;
+    let tab_h = ((tabs_avail - gap * 9.0) / 10.0).clamp(14.0, 30.0);
+    let mut tabs = [[0.0f32; 4]; 10];
+    for (i, slot) in tabs.iter_mut().enumerate() {
+        *slot = [
+            dx + pad,
+            tabs_top + i as f32 * (tab_h + gap),
+            inner_w,
+            tab_h,
+        ];
+    }
+    let done_btn = [dx + pad, done_y, inner_w, done_h];
+    let close_x = [dx + dw - 38.0, dy + 10.0, 26.0, 26.0];
+    let mode_badge = [dx + dw - 146.0, dy + 11.0, 100.0, 24.0];
+    HubSidebarRects {
+        quick_studio,
+        tabs,
+        done_btn,
+        close_x,
+        mode_badge,
+    }
+}
+
+pub fn floating_button_rect(w: f32, h: f32, settings: &crate::touch::Settings) -> [f32; 4] {
+    let scale = if settings.overlay_scale.is_finite() {
+        settings.overlay_scale.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    let (base_w, base_h) = if settings.control_style == crate::touch::ControlStyle::Mcpe {
+        (44.0, 36.0)
+    } else {
+        (48.0, 42.0)
+    };
+    let btn_w = (base_w * scale).clamp(22.0, (w - 8.0).max(22.0));
+    let btn_h = (base_h * scale).clamp(18.0, (h - 8.0).max(18.0));
+    let max_x = (w - btn_w - 4.0).max(4.0);
+    let max_y = (h - btn_h - 4.0).max(4.0);
+    let btn_x = (settings.floating_menu_pos[0] * w).clamp(4.0, max_x);
+    let btn_y = (settings.floating_menu_pos[1] * h).clamp(4.0, max_y);
+    [btn_x, btn_y, btn_w, btn_h]
 }
 
 impl TouchUi {
+    pub fn overlay_button_visible(
+        &self,
+        settings: &crate::touch::Settings,
+        in_menu: bool,
+        hiding_controls: bool,
+    ) -> bool {
+        if self.floating_menu {
+            return true;
+        }
+        if settings.overlay_hidden {
+            return false;
+        }
+        in_menu || hiding_controls
+    }
     fn step_animations(&self) -> (f32, f32) {
         let open_target = if self.floating_menu { 1.0 } else { 0.0 };
         if crate::ui_theme::motion::game_animations_disabled()
@@ -1837,16 +2182,10 @@ impl TouchUi {
             p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
         };
 
-        let (btn_w, btn_h) = if settings.control_style == ControlStyle::Mcpe {
-            (44.0, 36.0)
-        } else {
-            (48.0, 42.0)
-        };
+        let btn_rect = floating_button_rect(w, h, settings);
+        let [btn_x, btn_y, btn_w, btn_h] = btn_rect;
         let max_btn_x = (w - btn_w - 4.0).max(4.0);
         let max_btn_y = (h - btn_h - 4.0).max(4.0);
-        let btn_x = (settings.floating_menu_pos[0] * w).clamp(4.0, max_btn_x);
-        let btn_y = (settings.floating_menu_pos[1] * h).clamp(4.0, max_btn_y);
-        let btn_rect = [btn_x, btn_y, btn_w, btn_h];
 
         if let Some((drag_id, offset, mut moved)) = self.floating_drag {
             if drag_id == id {
@@ -1883,11 +2222,15 @@ impl TouchUi {
                                 self.preset_dialog = None;
                                 self.custom_input_picker = crate::touch::PickerStep::None;
                                 self.custom_kb_drag = None;
+                                self.resolution_scale_dragging = false;
                                 self.sensitivity_dragging = false;
                                 self.pointer_size_dragging = false;
                                 self.mouse_speed_dragging = false;
                                 self.gyro_sensitivity_dragging = false;
                                 self.button_scale_dragging = false;
+                                self.overlay_scale_dragging = false;
+                                self.overlay_opacity_dragging = false;
+                                self.music_volume_dragging = false;
                                 self.hub_scroll_drag = None;
                             }
                         }
@@ -2012,6 +2355,415 @@ impl TouchUi {
                 }
                 _ => {}
             }
+        }
+
+        // Handle ongoing overlay size/opacity slider drags on Tab 6 (Overlay Menu)
+        if self.overlay_scale_dragging {
+            match phase {
+                TouchPhase::Moved => {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::SetOverlayScale(0.50 + t * 1.50));
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.overlay_scale_dragging = false;
+                    return Some(InGameMenuAction::Close);
+                }
+                _ => {}
+            }
+        }
+        if self.overlay_opacity_dragging {
+            match phase {
+                TouchPhase::Moved => {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::SetOverlayOpacity(0.20 + t * 0.80));
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.overlay_opacity_dragging = false;
+                    return Some(InGameMenuAction::Close);
+                }
+                _ => {}
+            }
+        }
+        if self.music_volume_dragging {
+            match phase {
+                TouchPhase::Moved => {
+                    let sl_x = cx + 92.0;
+                    let sl_w = (cw - 106.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::MusicSetVolume(t));
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.music_volume_dragging = false;
+                    return Some(InGameMenuAction::Close);
+                }
+                _ => {}
+            }
+        }
+
+        // 0a. If Volt+ Extras Mod Keybind Picker Modal is open:
+        if let Some((mod_id, is_use, step)) = self.volt_key_picker {
+            use crate::touch::PickerStep;
+            if let Some((drag_id, last_x, mut moved)) = self.custom_kb_drag
+                && drag_id == id
+            {
+                match phase {
+                    TouchPhase::Moved => {
+                        let dx_k = p[0] - last_x;
+                        if dx_k.abs() > 3.5 {
+                            moved = true;
+                        }
+                        let mdw = (w - 20.0).clamp(300.0, 620.0);
+                        let max_kb_scroll = (880.0 - (mdw - 28.0)).max(0.0);
+                        self.custom_kb_scroll_x =
+                            (self.custom_kb_scroll_x - dx_k).clamp(0.0, max_kb_scroll);
+                        self.custom_kb_drag = Some((drag_id, p[0], moved));
+                        return Some(InGameMenuAction::Close);
+                    }
+                    TouchPhase::Ended => {
+                        self.custom_kb_drag = None;
+                        if !moved && matches!(step, PickerStep::Keyboard { .. }) {
+                            let mdw = (w - 20.0).clamp(300.0, 620.0);
+                            let mdh = (h - 20.0).clamp(235.0, 340.0);
+                            let mdx = (w - mdw) * 0.5;
+                            let mdy = (h - mdh) * 0.5;
+                            let kb_top = mdy + 40.0;
+                            let kb_h = mdh - 56.0;
+                            let row_h = ((kb_h - 25.0) / 6.0).clamp(24.0, 38.0);
+                            let key_unit = 38.0;
+                            let gap = 4.0;
+                            for (r_idx, row) in KB_ROWS.iter().enumerate() {
+                                let ry = kb_top + r_idx as f32 * (row_h + 4.0);
+                                let mut kx = mdx + 14.0 - self.custom_kb_scroll_x;
+                                for (_lbl, tok, width_mult) in *row {
+                                    let kw = key_unit * (*width_mult)
+                                        + (*width_mult - 1.0).max(0.0) * gap;
+                                    if inside([kx, ry, kw, row_h])
+                                        && p[0] >= mdx + 10.0
+                                        && p[0] <= mdx + mdw - 10.0
+                                    {
+                                        self.set_volt_mod_key(mod_id, is_use, (*tok).to_owned());
+                                        self.volt_key_picker = None;
+                                        return Some(InGameMenuAction::UpdateVoltExtras(
+                                            self.volt_extras.clone(),
+                                        ));
+                                    }
+                                    kx += kw + gap;
+                                }
+                            }
+                        }
+                        return Some(InGameMenuAction::Close);
+                    }
+                    TouchPhase::Cancelled => {
+                        self.custom_kb_drag = None;
+                        return Some(InGameMenuAction::Close);
+                    }
+                    _ => {}
+                }
+            }
+            if phase != TouchPhase::Started {
+                return Some(InGameMenuAction::Close);
+            }
+            match step {
+                PickerStep::AskInputType { event_slot } => {
+                    let mdw = (w - 36.0).clamp(270.0, 440.0);
+                    let mdh = 236.0;
+                    let mdx = (w - mdw) * 0.5;
+                    let mdy = (h - mdh) * 0.5;
+                    let mcw = (mdw - 40.0) * 0.5;
+                    if inside([mdx + 16.0, mdy + 54.0, mcw, 76.0]) {
+                        self.volt_key_picker = Some((mod_id, is_use, PickerStep::Keyboard { event_slot }));
+                        return Some(InGameMenuAction::Close);
+                    }
+                    if inside([mdx + 24.0 + mcw, mdy + 54.0, mcw, 76.0]) {
+                        self.volt_key_picker = Some((mod_id, is_use, PickerStep::MouseAndActions { event_slot }));
+                        return Some(InGameMenuAction::Close);
+                    }
+                    if inside([mdx + 16.0, mdy + 138.0, mdw - 32.0, 34.0]) {
+                        return Some(InGameMenuAction::OpenKeyboard);
+                    }
+                    if inside([mdx + 16.0, mdy + 180.0, mcw, 36.0]) {
+                        self.set_volt_mod_key(mod_id, is_use, String::new());
+                        self.volt_key_picker = None;
+                        return Some(InGameMenuAction::UpdateVoltExtras(
+                            self.volt_extras.clone(),
+                        ));
+                    }
+                    if inside([mdx + 24.0 + mcw, mdy + 180.0, mcw, 36.0])
+                        || !inside([mdx, mdy, mdw, mdh])
+                    {
+                        self.volt_key_picker = None;
+                        return Some(InGameMenuAction::Close);
+                    }
+                    return Some(InGameMenuAction::Close);
+                }
+                PickerStep::Keyboard { event_slot } => {
+                    let mdw = (w - 20.0).clamp(300.0, 620.0);
+                    let mdh = (h - 20.0).clamp(235.0, 340.0);
+                    let mdx = (w - mdw) * 0.5;
+                    let mdy = (h - mdh) * 0.5;
+                    let max_kb_scroll = (880.0 - (mdw - 28.0)).max(0.0);
+                    if inside([mdx + mdw - 266.0, mdy + 8.0, 64.0, 26.0]) {
+                        return Some(InGameMenuAction::OpenKeyboard);
+                    }
+                    if inside([mdx + mdw - 196.0, mdy + 8.0, 56.0, 26.0]) {
+                        self.custom_kb_scroll_x =
+                            (self.custom_kb_scroll_x - 140.0).clamp(0.0, max_kb_scroll);
+                        return Some(InGameMenuAction::Close);
+                    }
+                    if inside([mdx + mdw - 134.0, mdy + 8.0, 56.0, 26.0]) {
+                        self.custom_kb_scroll_x =
+                            (self.custom_kb_scroll_x + 140.0).clamp(0.0, max_kb_scroll);
+                        return Some(InGameMenuAction::Close);
+                    }
+                    if inside([mdx + mdw - 72.0, mdy + 8.0, 58.0, 26.0])
+                        || !inside([mdx, mdy, mdw, mdh])
+                    {
+                        self.volt_key_picker = Some((mod_id, is_use, PickerStep::AskInputType { event_slot }));
+                        return Some(InGameMenuAction::Close);
+                    }
+                    self.custom_kb_drag = Some((id, p[0], false));
+                    return Some(InGameMenuAction::Close);
+                }
+                PickerStep::MouseAndActions { event_slot } => {
+                    let mdw = (w - 24.0).clamp(290.0, 560.0);
+                    let mdh = (h - 20.0).clamp(235.0, 355.0);
+                    let mdx = (w - mdw) * 0.5;
+                    let mdy = (h - mdh) * 0.5;
+                    if inside([mdx + mdw - 72.0, mdy + 8.0, 58.0, 26.0])
+                        || !inside([mdx, mdy, mdw, mdh])
+                    {
+                        self.volt_key_picker = Some((mod_id, is_use, PickerStep::AskInputType { event_slot }));
+                        return Some(InGameMenuAction::Close);
+                    }
+                    let cols = 3usize;
+                    let rows = MOUSE_AND_ACTION_ITEMS.len().div_ceil(cols).max(1);
+                    let gx = mdx + 12.0;
+                    let gy = mdy + 40.0;
+                    let gw = mdw - 24.0;
+                    let gh = mdh - 50.0;
+                    let mcw = (gw - (cols as f32 - 1.0) * 6.0) / cols as f32;
+                    let mch = ((gh - (rows as f32 - 1.0) * 4.0) / rows as f32).clamp(21.0, 32.0);
+                    for (i, (_lbl, tok)) in MOUSE_AND_ACTION_ITEMS.iter().enumerate() {
+                        let col = i % cols;
+                        let row = i / cols;
+                        let icx = gx + col as f32 * (mcw + 6.0);
+                        let icy = gy + row as f32 * (mch + 4.0);
+                        if inside([icx, icy, mcw, mch]) {
+                            self.set_volt_mod_key(mod_id, is_use, (*tok).to_owned());
+                            self.volt_key_picker = None;
+                            return Some(InGameMenuAction::UpdateVoltExtras(
+                                self.volt_extras.clone(),
+                            ));
+                        }
+                    }
+                    return Some(InGameMenuAction::Close);
+                }
+                PickerStep::None => {}
+            }
+        }
+
+        // 0b. If Waypoint Manager Modal is open:
+        if self.volt_waypoint_manager {
+            if phase != TouchPhase::Started {
+                return Some(InGameMenuAction::Close);
+            }
+            let mdw = (w - 24.0).clamp(310.0, 540.0);
+            let mdh = (h - 24.0).clamp(235.0, 350.0);
+            let mdx = (w - mdw) * 0.5;
+            let mdy = (h - mdh) * 0.5;
+            let close_r = [mdx + mdw - 72.0, mdy + 10.0, 58.0, 26.0];
+            if inside(close_r) || !inside([mdx, mdy, mdw, mdh]) {
+                self.volt_waypoint_manager = false;
+                return Some(InGameMenuAction::Close);
+            }
+            let top_y = mdy + 42.0;
+            let btn_w = (mdw - 40.0) / 3.0;
+            if inside([mdx + 14.0, top_y, btn_w, 26.0]) {
+                return Some(InGameMenuAction::VoltQuickAction(
+                    crate::extras::VoltQuickAction::AddWaypointHere,
+                ));
+            }
+            if inside([mdx + 20.0 + btn_w, top_y, btn_w, 26.0]) {
+                return Some(InGameMenuAction::VoltQuickAction(
+                    crate::extras::VoltQuickAction::ClearDeathWaypoints,
+                ));
+            }
+            if inside([mdx + 26.0 + btn_w * 2.0, top_y, btn_w, 26.0]) {
+                self.volt_waypoints_page = 0;
+                return Some(InGameMenuAction::VoltQuickAction(
+                    crate::extras::VoltQuickAction::ClearAllWaypoints,
+                ));
+            }
+            let per_page = 4usize;
+            let total = self.volt_waypoints_snapshot.len();
+            let pages = total.div_ceil(per_page).max(1);
+            let page = self.volt_waypoints_page.min(pages - 1);
+            let list_y = top_y + 34.0;
+            let start = page * per_page;
+            let end = (start + per_page).min(total);
+            for (slot_i, wp_idx) in (start..end).enumerate() {
+                let ry = list_y + slot_i as f32 * 46.0;
+                let del_r = [mdx + mdw - 68.0, ry + 7.0, 54.0, 26.0];
+                let share_r = [del_r[0] - 54.0, ry + 7.0, 48.0, 26.0];
+                let col_r = [share_r[0] - 32.0, ry + 7.0, 26.0, 26.0];
+                if inside(del_r) {
+                    return Some(InGameMenuAction::VoltQuickAction(
+                        crate::extras::VoltQuickAction::DeleteWaypoint(wp_idx),
+                    ));
+                }
+                if inside(share_r) {
+                    return Some(InGameMenuAction::VoltQuickAction(
+                        crate::extras::VoltQuickAction::ShareWaypoint(wp_idx),
+                    ));
+                }
+                if inside(col_r) {
+                    return Some(InGameMenuAction::VoltQuickAction(
+                        crate::extras::VoltQuickAction::CycleWaypointColor(wp_idx),
+                    ));
+                }
+            }
+            let pager_y = mdy + mdh - 34.0;
+            if inside([mdx + 14.0, pager_y, 74.0, 24.0]) && page > 0 {
+                self.volt_waypoints_page = page - 1;
+            } else if inside([mdx + mdw - 88.0, pager_y, 74.0, 24.0]) && page + 1 < pages {
+                self.volt_waypoints_page = page + 1;
+            }
+            return Some(InGameMenuAction::Close);
+        }
+
+        // 0c. If Block Outline Color Window is open:
+        if self.volt_block_outline_color_modal {
+            let mdw = (w - 20.0).clamp(310.0, 560.0);
+            let mdh = (h - 20.0).clamp(250.0, 360.0);
+            let mdx = (w - mdw) * 0.5;
+            let mdy = (h - mdh) * 0.5;
+            let lx = mdx + 14.0;
+            let lw = (mdw * 0.34).clamp(112.0, 174.0);
+            let ly = mdy + 44.0;
+            let rx = lx + lw + 12.0;
+            let rw = (mdx + mdw - 14.0 - rx).max(150.0);
+            let ry = mdy + 44.0;
+            let sl_y0 = ry + 68.0;
+
+            let apply_slider = |this: &mut Self, ch: u8, px: f32| {
+                let t = ((px - rx) / rw).clamp(0.0, 1.0);
+                let bo = &mut this.volt_extras.blocks_outline;
+                if ch < 3 {
+                    let cur_rgb = if this.volt_block_outline_edit_fill {
+                        bo.fill_color_rgb
+                    } else {
+                        bo.color_rgb
+                    };
+                    let [mut r, mut g, mut b] = crate::extras::BlocksOutlineConfig::rgb_bytes(cur_rgb);
+                    let v = (t * 255.0).round().clamp(0.0, 255.0) as u8;
+                    match ch {
+                        0 => r = v,
+                        1 => g = v,
+                        _ => b = v,
+                    }
+                    let new_rgb = crate::extras::BlocksOutlineConfig::from_rgb(r, g, b);
+                    if this.volt_block_outline_edit_fill {
+                        bo.fill_match_outline = false;
+                        bo.fill_color_rgb = new_rgb;
+                    } else {
+                        bo.rainbow = false;
+                        bo.color_rgb = new_rgb;
+                    }
+                } else if this.volt_block_outline_edit_fill {
+                    bo.fill_alpha_pct = (5.0 + t * 75.0).round().clamp(5.0, 80.0) as u8;
+                } else {
+                    bo.alpha_pct = (10.0 + t * 90.0).round().clamp(10.0, 100.0) as u8;
+                }
+            };
+
+            if let Some((drag_id, ch)) = self.volt_block_outline_slider_drag
+                && drag_id == id
+            {
+                match phase {
+                    TouchPhase::Moved => {
+                        apply_slider(self, ch, p[0]);
+                        return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        apply_slider(self, ch, p[0]);
+                        self.volt_block_outline_slider_drag = None;
+                        return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+                    }
+                    TouchPhase::Started => {}
+                }
+            }
+            if phase != TouchPhase::Started {
+                return Some(InGameMenuAction::Close);
+            }
+            let done_r = [mdx + mdw - 72.0, mdy + 10.0, 58.0, 26.0];
+            let reset_r = [mdx + mdw - 134.0, mdy + 10.0, 56.0, 26.0];
+            if inside(done_r) || !inside([mdx, mdy, mdw, mdh]) {
+                self.volt_block_outline_color_modal = false;
+                self.volt_block_outline_slider_drag = None;
+                return Some(InGameMenuAction::Close);
+            }
+            if inside(reset_r) {
+                let was_enabled = self.volt_extras.blocks_outline.enabled;
+                self.volt_extras.blocks_outline = crate::extras::BlocksOutlineConfig::default();
+                self.volt_extras.blocks_outline.enabled = was_enabled;
+                return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+            }
+            let tab_w = (lw - 6.0) * 0.5;
+            if inside([lx, ly + 116.0, tab_w, 26.0]) {
+                self.volt_block_outline_edit_fill = false;
+                return Some(InGameMenuAction::Close);
+            }
+            if inside([lx + tab_w + 6.0, ly + 116.0, tab_w, 26.0]) {
+                self.volt_block_outline_edit_fill = true;
+                return Some(InGameMenuAction::Close);
+            }
+            if inside([lx, ly + 148.0, lw, 26.0]) {
+                if self.volt_block_outline_edit_fill {
+                    self.volt_extras.blocks_outline.fill_match_outline =
+                        !self.volt_extras.blocks_outline.fill_match_outline;
+                } else {
+                    self.volt_extras.blocks_outline.rainbow =
+                        !self.volt_extras.blocks_outline.rainbow;
+                }
+                return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+            }
+            if inside([lx, ly + 178.0, lw, 26.0]) {
+                self.volt_extras.blocks_outline.fill_overlay =
+                    !self.volt_extras.blocks_outline.fill_overlay;
+                return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+            }
+            let sw_gap = 5.0;
+            let sw_w = (rw - sw_gap * 5.0) / 6.0;
+            let sw_h = 26.0;
+            for (i, &(rgb, _name)) in BLOCK_OUTLINE_SWATCHES.iter().enumerate() {
+                let col = (i % 6) as f32;
+                let row = (i / 6) as f32;
+                let sx = rx + col * (sw_w + sw_gap);
+                let sy = ry + row * (sw_h + 5.0);
+                if inside([sx, sy, sw_w, sw_h]) {
+                    if self.volt_block_outline_edit_fill {
+                        self.volt_extras.blocks_outline.fill_match_outline = false;
+                        self.volt_extras.blocks_outline.fill_color_rgb = rgb;
+                    } else {
+                        self.volt_extras.blocks_outline.rainbow = false;
+                        self.volt_extras.blocks_outline.color_rgb = rgb;
+                    }
+                    return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+                }
+            }
+            for ch in 0..4u8 {
+                let sy = sl_y0 + f32::from(ch) * 34.0;
+                if inside([rx - 4.0, sy + 4.0, rw + 8.0, 28.0]) {
+                    self.volt_block_outline_slider_drag = Some((id, ch));
+                    apply_slider(self, ch, p[0]);
+                    return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+                }
+            }
+            return Some(InGameMenuAction::Close);
         }
 
         // 0. If "Send Custom Input" Picker Modal is open:
@@ -2365,9 +3117,13 @@ impl TouchUi {
             return Some(InGameMenuAction::Close);
         }
 
-        // 3. Main Horizon Control Hub Dialog
+        // 3. Main Horizon Control Hub Dialog (Option 2 Volt Graphics Sidebar + Panel)
+        let sb_rects = hub_sidebar_rects(dx, dy, dw, dh, side_w);
         if phase == TouchPhase::Started {
-            if !inside([dx, dy, dw, dh]) || inside([dx + dw - 76.0, dy + 10.0, 64.0, 30.0]) {
+            if !inside([dx, dy, dw, dh])
+                || inside(sb_rects.done_btn)
+                || inside(sb_rects.close_x)
+            {
                 self.floating_menu = false;
                 self.resolution_scale_dragging = false;
                 self.sensitivity_dragging = false;
@@ -2375,69 +3131,46 @@ impl TouchUi {
                 self.mouse_speed_dragging = false;
                 self.gyro_sensitivity_dragging = false;
                 self.button_scale_dragging = false;
+                self.overlay_scale_dragging = false;
+                self.overlay_opacity_dragging = false;
+                self.music_volume_dragging = false;
                 self.custom_input_picker = crate::touch::PickerStep::None;
                 self.custom_kb_drag = None;
                 self.hub_scroll_drag = None;
                 return Some(InGameMenuAction::Close);
             }
 
-            // The header tile is the way back out of a category page.
-            if self.hub_page == 1 && inside([dx + 14.0, dy + 9.0, 32.0, 30.0]) {
-                self.hub_page = 0;
-                self.page_anim.set(0.0);
-                return Some(InGameMenuAction::Close);
+            if inside(sb_rects.quick_studio) {
+                self.floating_menu = false;
+                return Some(InGameMenuAction::OpenControlEditor);
             }
 
-            // Home page: the ring is the navigation, and a tap on a segment opens that
-            // category's own page.
-            if self.hub_page == 0 {
-                let (hcx, hcy, hr) = hub_home_wheel(dx, dy, dw, dh);
-                let off_x = p[0] - hcx;
-                let off_y = p[1] - hcy;
-                let reach = (off_x * off_x + off_y * off_y).sqrt();
-                if (hr - 30.0..=hr + 26.0).contains(&reach) {
-                    let step = std::f32::consts::TAU / 6.0;
-                    let mut angle = off_x.atan2(-off_y);
-                    if angle < 0.0 {
-                        angle += std::f32::consts::TAU;
+            if inside(sb_rects.mode_badge) && sb_rects.mode_badge[0] > dx + side_w + 130.0 {
+                let next_style = if settings.control_style == ControlStyle::Mcpe {
+                    ControlStyle::GoyControl
+                } else {
+                    ControlStyle::Mcpe
+                };
+                return Some(InGameMenuAction::SetControlStyle(next_style));
+            }
+
+            for (ti, tab_r) in sb_rects.tabs.iter().enumerate() {
+                if inside(*tab_r) {
+                    let next_tab = ti as u8;
+                    if self.hub_tab != next_tab {
+                        self.hub_tab = next_tab;
+                        self.hub_scroll = 0.0;
+                        self.tab_anim.set(0.0);
+                        self.last_anim_tick.set(None);
+                        if next_tab == 1 {
+                            self.refresh_presets_cache(settings.control_style);
+                        }
+                        if next_tab == 9 {
+                            self.volt_extras_config_mod = None;
+                        }
                     }
-                    let rot = -(self.hub_tab as f32) * step;
-                    let ti =
-                        (((((angle - rot) + step * 0.5) / step).floor() as i64).rem_euclid(6)) as u8;
-                    self.hub_tab = ti;
-                    self.hub_scroll = 0.0;
-                    self.hub_page = 1;
-                    self.tab_anim.set(0.0);
-                    self.last_anim_tick.set(None);
-                    self.refresh_presets_cache(settings.control_style);
+                    return Some(InGameMenuAction::Close);
                 }
-                return Some(InGameMenuAction::Close);
-            }
-
-            // Left navigation wheel: Recommended, Controls, Aiming, Buttons, Advanced and
-            // Record ride a ring. Segment 0 is centred at the top and the rest follow
-            // clockwise, so the order reads the same as the old column did.
-            let (wcx, wcy, wr) = hub_wheel(dx, dy, side_w, dh);
-            let off_x = p[0] - wcx;
-            let off_y = p[1] - wcy;
-            let reach = (off_x * off_x + off_y * off_y).sqrt();
-            if (wr - 26.0..=wr + 20.0).contains(&reach) {
-                let step = std::f32::consts::TAU / 6.0;
-                let mut angle = off_x.atan2(-off_y);
-                if angle < 0.0 {
-                    angle += std::f32::consts::TAU;
-                }
-                // The ring rotates to bring the selection to the top, so undo that
-                // rotation before reading which segment the finger is on.
-                let local = angle - self.wheel_angle.get();
-                let ti = ((((local + step * 0.5) / step).floor() as i64).rem_euclid(6)) as u8;
-                if self.hub_tab != ti {
-                    self.hub_tab = ti;
-                    self.hub_scroll = 0.0;
-                    self.tab_anim.set(0.0);
-                    self.last_anim_tick.set(None);
-                }
-                return Some(InGameMenuAction::Close);
             }
 
             // Check if touch started on sliders or quick chips in Tab 0 (Recommended)
@@ -2537,6 +3270,37 @@ impl TouchUi {
                 }
             }
 
+            // Check if touch started on the Overlay Size or Opacity slider tracks in Tab 7 (Overlay)
+            if self.hub_tab == 7 && inside(content_pane) {
+                let body_y = body_top - self.hub_scroll;
+                if inside([cx, body_y + 18.0, cw, 50.0]) {
+                    self.overlay_scale_dragging = true;
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::SetOverlayScale(0.50 + t * 1.50));
+                }
+                if inside([cx, body_y + 76.0, cw, 50.0]) {
+                    self.overlay_opacity_dragging = true;
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::SetOverlayOpacity(0.20 + t * 0.80));
+                }
+            }
+
+            if self.hub_tab == 8 && inside(content_pane) {
+                let body_y = body_top - self.hub_scroll;
+                let vol_y = body_y + 132.0;
+                if inside([cx + 78.0, vol_y, cw - 78.0, 48.0]) {
+                    self.music_volume_dragging = true;
+                    let sl_x = cx + 92.0;
+                    let sl_w = (cw - 106.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::MusicSetVolume(t));
+                }
+            }
+
             // Start scroll-or-tap tracking inside the right content pane
             if inside(content_pane) && self.hub_max_scroll.get() > 2.0 {
                 self.hub_scroll_drag = Some((id, p[1], self.hub_scroll, false));
@@ -2569,8 +3333,8 @@ impl TouchUi {
                     let sl_x = cx + 14.0;
                     let sl_w = (cw - 28.0).max(40.0);
                     let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
-                    let pct = (25.0 + t * 75.0).round() as u32;
-                    return Some(InGameMenuAction::SetResolutionScale(pct.clamp(25, 100)));
+                    let pct = (((25.0 + t * 75.0) / 5.0).round() as u32 * 5).clamp(25, 100);
+                    return Some(InGameMenuAction::SetResolutionScale(pct));
                 }
                 let sens_y = body_y + 118.0;
                 if inside([cx, sens_y, cw, 50.0]) {
@@ -2780,7 +3544,7 @@ impl TouchUi {
                     return Some(InGameMenuAction::OpenLogs);
                 }
             }
-            _ => {
+            5 => {
                 // Tab 5: Record — resolution, frame rate, audio, controls and the list.
                 let cells = record_cells(cx, cw, body_y);
                 if inside(cells.start) {
@@ -2818,6 +3582,312 @@ impl TouchUi {
                     }
                 }
             }
+            6 => {
+                if let Some(act) = replay_hud::control_hub_replay_tab_touch(cx, cw, body_y, p) {
+                    return Some(act);
+                }
+            }
+            7 => {
+                // Tab 7: Overlay Menu — size, opacity & visibility rules for the V+ button.
+                if inside([cx, body_y + 18.0, cw, 50.0]) {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::SetOverlayScale(0.50 + t * 1.50));
+                }
+                if inside([cx, body_y + 76.0, cw, 50.0]) {
+                    let sl_x = cx + 14.0;
+                    let sl_w = (cw - 28.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::SetOverlayOpacity(0.20 + t * 0.80));
+                }
+                let row_h = 46.0;
+                let step = 54.0;
+                if inside([cx, body_y + 134.0, cw, row_h]) {
+                    return Some(InGameMenuAction::ToggleOverlayHidden);
+                }
+                if inside([cx, body_y + 134.0 + step, cw, row_h]) {
+                    return Some(InGameMenuAction::ToggleOverlayShowControlsInMenus);
+                }
+            }
+            8 => {
+                // Tab 8: Internet Music Player, Fast-Forward, Volume, Playlists & Vanilla Toggle
+                let seek_r = [cx + 12.0, body_y + 58.0, (cw - 24.0).max(40.0), 18.0];
+                if inside(seek_r) {
+                    let t = ((p[0] - seek_r[0]) / seek_r[2]).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::MusicSeekFrac(t));
+                }
+                let gap = 6.0;
+                let bw = ((cw - 24.0 - gap * 3.0) / 4.0).max(40.0);
+                let btn_y = body_y + 84.0;
+                for (bi, act) in [
+                    InGameMenuAction::MusicPrev,
+                    InGameMenuAction::MusicTogglePause,
+                    InGameMenuAction::MusicSeekBy(10_000),
+                    InGameMenuAction::MusicNext,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = cx + 12.0 + bi as f32 * (bw + gap);
+                    if inside([bx, btn_y, bw, 30.0]) {
+                        return Some(act);
+                    }
+                }
+
+                let vol_y = body_y + 132.0;
+                if inside([cx, vol_y, 72.0, 48.0]) {
+                    return Some(InGameMenuAction::MusicToggleMute);
+                }
+                if inside([cx + 78.0, vol_y, cw - 78.0, 48.0]) {
+                    let sl_x = cx + 92.0;
+                    let sl_w = (cw - 106.0).max(40.0);
+                    let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
+                    return Some(InGameMenuAction::MusicSetVolume(t));
+                }
+                if inside([cx, body_y + 188.0, cw, 46.0]) {
+                    return Some(InGameMenuAction::MusicToggleVanilla);
+                }
+
+                // Mode Switcher: Playlists | Search Online
+                let mode_y = body_y + 242.0;
+                let half_w = ((cw - 8.0) * 0.5).max(60.0);
+                if inside([cx, mode_y, half_w, 32.0]) {
+                    self.music_search_tab = false;
+                    self.music_editing_search = false;
+                    return Some(InGameMenuAction::MusicSetSearchTab(false));
+                }
+                if inside([cx + half_w + 8.0, mode_y, half_w, 32.0]) {
+                    self.music_search_tab = true;
+                    return Some(InGameMenuAction::MusicSetSearchTab(true));
+                }
+
+                let sub_y = body_y + 284.0;
+                if !self.music_search_tab {
+                    let playlists = crate::internet_music::playlists();
+                    let pl_start_y = sub_y + 18.0;
+                    for (pi, _) in playlists.iter().enumerate() {
+                        let ry = pl_start_y + pi as f32 * 42.0;
+                        let play_r = [cx + cw - 78.0, ry + 5.0, 68.0, 28.0];
+                        if inside(play_r) {
+                            self.music_selected_playlist = pi;
+                            return Some(InGameMenuAction::MusicPlayPlaylist(pi));
+                        }
+                        if inside([cx, ry, cw, 38.0]) {
+                            self.music_selected_playlist = pi;
+                            return Some(InGameMenuAction::MusicSelectPlaylist(pi));
+                        }
+                    }
+
+                    let sel_idx = if playlists.is_empty() {
+                        0
+                    } else {
+                        self.music_selected_playlist.min(playlists.len() - 1)
+                    };
+                    let tracks_header_y = pl_start_y + playlists.len().max(1) as f32 * 42.0 + 10.0;
+                    let tracks_start_y = tracks_header_y + 20.0;
+                    if let Some(pl) = playlists.get(sel_idx) {
+                        for (ti, _) in pl.tracks.iter().enumerate() {
+                            let ty = tracks_start_y + ti as f32 * 42.0;
+                            if inside([cx, ty, cw, 38.0]) {
+                                return Some(InGameMenuAction::MusicPlayPlaylistTrack(sel_idx, ti));
+                            }
+                        }
+                    }
+                } else {
+                    // Search Online Sub-Tab
+                    let search_btn_w = 72.0;
+                    let field_w = (cw - search_btn_w - 8.0).max(80.0);
+                    if inside([cx, sub_y, field_w, 34.0]) {
+                        self.music_editing_search = true;
+                        return Some(InGameMenuAction::MusicOpenSearchKeyboard);
+                    }
+                    if inside([cx + field_w + 8.0, sub_y, search_btn_w, 34.0]) {
+                        self.music_editing_search = false;
+                        return Some(InGameMenuAction::MusicTriggerSearch);
+                    }
+
+                    let chip_y = sub_y + 40.0;
+                    let sort_w = 88.0;
+                    let genres: [(&str, Option<&'static str>); 4] = [
+                        ("Trending", None),
+                        ("Lo-Fi", Some("Lo-Fi")),
+                        ("Chill", Some("Chill")),
+                        ("Synth", Some("Synthwave")),
+                    ];
+                    let chips_w = (cw - sort_w - 8.0).max(120.0);
+                    let chip_gap = 4.0;
+                    let chip_w = ((chips_w - chip_gap * 3.0) / 4.0).max(36.0);
+                    for (gi, (_, gval)) in genres.iter().enumerate() {
+                        let gx = cx + gi as f32 * (chip_w + chip_gap);
+                        if inside([gx, chip_y, chip_w, 28.0]) {
+                            return Some(InGameMenuAction::MusicSelectGenre(*gval));
+                        }
+                    }
+                    if inside([cx + cw - sort_w, chip_y, sort_w, 28.0]) {
+                        return Some(InGameMenuAction::MusicCycleSort);
+                    }
+
+                    let search_snap = crate::internet_music::in_game_search_snapshot();
+                    let list_y = sub_y + 76.0;
+                    for (idx, _) in search_snap.results.iter().enumerate() {
+                        let ry = list_y + idx as f32 * 50.0;
+                        let play_r = [cx + cw - 58.0, ry + 7.0, 52.0, 30.0];
+                        let dl_r = [play_r[0] - 36.0, ry + 7.0, 30.0, 30.0];
+                        if inside(dl_r) {
+                            return Some(InGameMenuAction::MusicDownloadSearchResult(idx));
+                        }
+                        if inside(play_r) || inside([cx, ry, cw, 44.0]) {
+                            return Some(InGameMenuAction::MusicPlaySearchResult(idx));
+                        }
+                    }
+
+                    let pager_y = list_y + search_snap.results.len().max(1) as f32 * 50.0 + 6.0;
+                    let btn_w = 84.0;
+                    let page_w = 68.0;
+                    let pager_total = btn_w * 2.0 + page_w + 12.0;
+                    let px = cx + (cw - pager_total).max(0.0) * 0.5;
+                    if search_snap.page > 0 && inside([px, pager_y, btn_w, 30.0]) {
+                        return Some(InGameMenuAction::MusicPrevPage);
+                    }
+                    if search_snap.has_next
+                        && inside([px + btn_w + page_w + 12.0, pager_y, btn_w, 30.0])
+                    {
+                        return Some(InGameMenuAction::MusicNextPage);
+                    }
+                }
+            }
+            9 => {
+                let body_y = body_top - self.hub_scroll;
+                if let Some(mod_idx) = self.volt_extras_config_mod {
+                    self.volt_extras_search_focused = false;
+                    let back_btn = [cx, body_y, (cw - 60.0).max(120.0), 32.0];
+                    let master_sw = [cx + cw - 52.0, body_y + 5.0, 40.0, 22.0];
+                    if inside(master_sw) {
+                        let cur = crate::extras::volt_mod_enabled(&self.volt_extras, mod_idx);
+                        crate::extras::set_volt_mod_enabled(&mut self.volt_extras, mod_idx, !cur);
+                        return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+                    }
+                    if inside(back_btn) {
+                        self.volt_extras_config_mod = None;
+                        self.hub_scroll = 0.0;
+                        return Some(InGameMenuAction::Close);
+                    }
+                    let rows = crate::volt_extras_ui::mod_setting_rows(&self.volt_extras, mod_idx);
+                    for r in 0..rows.len() {
+                        let ry = body_y + 42.0 + r as f32 * 54.0;
+                        if inside([cx, ry, cw, 46.0]) {
+                            if let Some(act) = crate::volt_extras_ui::click_mod_setting_row(
+                                &mut self.volt_extras,
+                                mod_idx,
+                                r,
+                            ) {
+                                match act {
+                                    crate::extras::VoltQuickAction::OpenModKeyPicker {
+                                        mod_id,
+                                        is_use,
+                                    } => {
+                                        self.volt_key_picker = Some((
+                                            mod_id,
+                                            is_use,
+                                            crate::touch::PickerStep::AskInputType { event_slot: 0 },
+                                        ));
+                                        return Some(InGameMenuAction::Close);
+                                    }
+                                    crate::extras::VoltQuickAction::OpenWaypointManager => {
+                                        self.volt_waypoint_manager = true;
+                                        self.volt_waypoints_page = 0;
+                                        return Some(InGameMenuAction::Close);
+                                    }
+                                    crate::extras::VoltQuickAction::OpenBlockOutlineColor => {
+                                        self.volt_block_outline_color_modal = true;
+                                        self.volt_block_outline_edit_fill = false;
+                                        self.volt_block_outline_slider_drag = None;
+                                        return Some(InGameMenuAction::Close);
+                                    }
+                                    other => return Some(InGameMenuAction::VoltQuickAction(other)),
+                                }
+                            }
+                            return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+                        }
+                    }
+                } else {
+                    // Search bar + Enabled/Disabled filter & sort pills
+                    let bar_y = body_y + 30.0;
+                    let pill_gap = 3.0;
+                    let pill_w = [34.0_f32, 52.0, 54.0, 42.0];
+                    let right_total: f32 = pill_w.iter().sum::<f32>() + pill_gap * 3.0;
+                    let search_w = (cw - right_total - 6.0).max(96.0);
+                    let search_r = [cx, bar_y, search_w, 26.0];
+                    if inside(search_r) {
+                        if !self.volt_extras_search.is_empty()
+                            && p[0] >= cx + search_w - 22.0
+                        {
+                            self.volt_extras_search.clear();
+                            self.hub_scroll = 0.0;
+                            self.volt_extras_search_focused = false;
+                            return Some(InGameMenuAction::Close);
+                        }
+                        self.volt_extras_search_focused = true;
+                        return Some(InGameMenuAction::FocusVoltExtrasSearch);
+                    }
+                    self.volt_extras_search_focused = false;
+                    let mut px_cur = cx + search_w + 6.0;
+                    for (fi, &pw_i) in pill_w.iter().enumerate() {
+                        if inside([px_cur, bar_y, pw_i, 26.0]) {
+                            if fi < 3 {
+                                self.volt_extras_filter = fi as u8;
+                            } else {
+                                self.volt_extras_sort_enabled = !self.volt_extras_sort_enabled;
+                            }
+                            self.hub_scroll = 0.0;
+                            return Some(InGameMenuAction::Close);
+                        }
+                        px_cur += pw_i + pill_gap;
+                    }
+
+                    // Category filter pills (6 tabs: All, PvP, HUD, Camera, World, Utility)
+                    let cat_y = body_y + 62.0;
+                    let cat_gap = 4.0;
+                    let cat_w = ((cw - cat_gap * 5.0) / 6.0).max(36.0);
+                    for ci in 0..6u8 {
+                        let bx = cx + ci as f32 * (cat_w + cat_gap);
+                        if inside([bx, cat_y, cat_w, 22.0]) {
+                            self.volt_extras_cat = ci;
+                            self.hub_scroll = 0.0;
+                            return Some(InGameMenuAction::Close);
+                        }
+                    }
+                    let filtered = crate::volt_extras_ui::filtered_mod_indices_with(
+                        &self.volt_extras,
+                        self.volt_extras_cat,
+                        &self.volt_extras_search,
+                        self.volt_extras_filter,
+                        self.volt_extras_sort_enabled,
+                    );
+                    let list_y = body_y + 92.0;
+                    for (pos_i, &mod_idx) in filtered.iter().enumerate() {
+                        let ry = list_y + pos_i as f32 * 68.0;
+                        let cfg_r = [cx + cw - 124.0, ry + 16.0, 64.0, 28.0];
+                        let sw_r = [cx + cw - 54.0, ry + 11.0, 48.0, 40.0];
+                        if inside(cfg_r) {
+                            self.volt_extras_config_mod = Some(mod_idx);
+                            self.hub_scroll = 0.0;
+                            return Some(InGameMenuAction::Close);
+                        }
+                        if inside(sw_r) || inside([cx, ry, cw, 62.0]) {
+                            let cur = crate::extras::volt_mod_enabled(&self.volt_extras, mod_idx);
+                            crate::extras::set_volt_mod_enabled(
+                                &mut self.volt_extras,
+                                mod_idx,
+                                !cur,
+                            );
+                            return Some(InGameMenuAction::UpdateVoltExtras(self.volt_extras.clone()));
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
 
         Some(InGameMenuAction::Close)
@@ -2834,8 +3904,7 @@ impl TouchUi {
     ) {
         use crate::touch::ControlStyle;
         use crate::ui_theme::{Face, Icon, Ui, color};
-        let hud_scale = crate::touch::current_hud_opacity_scale();
-        if hud_scale <= 0.001 && !self.floating_menu {
+        if !self.floating_menu && settings.overlay_hidden {
             return;
         }
         let mut ui = Ui::mobile(a, b, (0.0, 0.0));
@@ -2844,57 +3913,55 @@ impl TouchUi {
         let open_ease = crate::ui_theme::motion::spring_expressive_default(open_t);
         let tab_ease = crate::ui_theme::motion::spring_expressive_default(tab_t);
 
-        // The hub is near-black glass with one violet accent, the palette of the chosen
-        // control-hub mockup: the overlay has to read over any world, so the surfaces are
-        // translucent rather than painted, and nothing but the accent is allowed to be
-        // bright. Values are ARGB so the alpha of every surface is explicit here.
-        let surface_bg = 0xF20C0B11; // the modal shell: 95% black, a whisper of violet
-        let sidebar_bg = 0x14FFFFFF; // sidebar and rail wells: white at 8%
-        let card_bg = 0x1AFFFFFF; // rows: white at 10%
-        let card_sel = 0x2C7C5CFF; // selected row: the accent at 17%
-        let border_c = 0x33FFFFFF; // hairlines: white at 20%
-        let accent = 0xFF7C5CFF; // #7C5CFF
-        let accent_hi = 0xFFA98BFF; // the accent, lightened for text on dark
-        let accent_fg = 0xFFFFFFFF;
-        let text_c = 0xFFF4F2F8;
-        let muted_c = 0xFFA6A3B4;
-        let danger_c = 0xFFFF6B7A;
-        let hex = color::hex;
+        // Full monochrome Black & White theme for the V+ overlay & Control Hub:
+        // pure black surfaces, crisp white foreground letters/icons/borders, and inverted black-on-white active controls.
+        let surface_bg = rgba(0, 0, 0, 246);
+        let sidebar_bg = rgba(8, 8, 10, 248);
+        let card_bg = rgba(18, 18, 22, 238);
+        let card_sel = rgba(38, 38, 44, 246);
+        let well_bg = rgba(10, 10, 12, 244);
+        let border_c = rgba(255, 255, 255, 68);
+        let border_strong = rgba(255, 255, 255, 238);
+        let accent = rgba(255, 255, 255, 255);
+        let accent_hi = rgba(255, 255, 255, 255);
+        let accent_edge = rgba(255, 255, 255, 215);
+        let accent_fg = rgba(0, 0, 0, 255);
+        let text_c = rgba(255, 255, 255, 255);
+        let muted_c = rgba(190, 190, 196, 255);
+        let danger_c = rgba(242, 242, 246, 245);
+        let _ = color::hex;
 
-        // A raw recording hides the HUD, but the floating button stays: it is the way
-        // back to the overlay that stops the capture.
-        let bubble_alpha = if self.floating_menu || recorder::hiding_controls() {
-            1.0
+        // Keep the V+ overlay button visible regardless of touch/HUD fade state whenever
+        // `overlay_button_visible` allowed it to be drawn.
+        let overlay_alpha = settings.overlay_opacity.clamp(0.20, 1.0);
+        let bubble_alpha = if settings.overlay_hidden && !self.floating_menu {
+            0.0
         } else {
-            hud_scale.clamp(0.0, 1.0)
+            overlay_alpha
         };
 
-        // Draw moveable Floating Menu Button (MCPE 42x42dp stone-bevel H button OR GoyControl 48x42dp '=' pill)
+        // Draw moveable Floating Menu Button (MCPE black/white bevel V+ button OR GoyControl V+ pill)
         if !self.expanded && bubble_alpha > 0.001 {
+            let [btn_x, btn_y, btn_w, btn_h] = floating_button_rect(w, h, settings);
+            let ov_scale = settings.overlay_scale.clamp(0.5, 2.0);
             if settings.control_style == ControlStyle::Mcpe {
-                let btn_w = 44.0;
-                let btn_h = 36.0;
-                let btn_x =
-                    (settings.floating_menu_pos[0] * w).clamp(4.0, (w - btn_w - 4.0).max(4.0));
-                let btn_y =
-                    (settings.floating_menu_pos[1] * h).clamp(4.0, (h - btn_h - 4.0).max(4.0));
                 let scale_rgba = |r: u8, g: u8, bl: u8, al: u8| -> u32 {
                     rgba(r, g, bl, (f32::from(al) * bubble_alpha).round() as u8)
                 };
-                // Authentic MCPE top-bar '...' button plate (stone-slate 3D bevel, draggable & screen-clamped)
+                // Monochrome B&W MCPE top-bar V+ button plate (predominantly black with crisp white letters)
                 ui.rounded(
                     btn_x + 1.5,
                     btn_y + 2.0,
                     btn_w,
                     btn_h,
                     3.0,
-                    scale_rgba(0, 0, 0, 120),
+                    scale_rgba(0, 0, 0, 145),
                 );
-                ui.rounded(btn_x, btn_y, btn_w, btn_h, 3.0, scale_rgba(18, 20, 24, 230));
+                ui.rounded(btn_x, btn_y, btn_w, btn_h, 3.0, scale_rgba(255, 255, 255, 225));
                 let body_col = if self.floating_menu {
-                    scale_rgba(88, 130, 72, 230)
+                    scale_rgba(255, 255, 255, 245)
                 } else {
-                    scale_rgba(116, 118, 124, 210)
+                    scale_rgba(8, 8, 10, 236)
                 };
                 ui.rounded(
                     btn_x + 2.0,
@@ -2904,48 +3971,57 @@ impl TouchUi {
                     2.0,
                     body_col,
                 );
-                let hi_bevel = scale_rgba(198, 202, 210, 215);
-                let lo_bevel = scale_rgba(48, 50, 56, 225);
+                let hi_bevel = scale_rgba(255, 255, 255, 225);
+                let lo_bevel = scale_rgba(95, 95, 102, 225);
                 ui.fill(btn_x + 2.0, btn_y + 2.0, btn_w - 4.0, 2.0, hi_bevel);
                 ui.fill(btn_x + 2.0, btn_y + 4.0, 2.0, btn_h - 6.0, hi_bevel);
                 ui.fill(btn_x + 2.0, btn_y + btn_h - 4.0, btn_w - 4.0, 2.0, lo_bevel);
                 ui.fill(btn_x + btn_w - 4.0, btn_y + 4.0, 2.0, btn_h - 6.0, lo_bevel);
-                // Three crisp MCPE '...' pixel squares with classic 1px drop shadow
-                let dot_sz = 4.5;
-                let dot_gap = 4.5;
-                let total_dots_w = dot_sz * 3.0 + dot_gap * 2.0;
-                let start_dx = btn_x + (btn_w - total_dots_w) * 0.5;
-                let dot_y = btn_y + (btn_h - dot_sz) * 0.5;
-                let dot_fg = scale_rgba(248, 249, 252, 250);
-                let dot_sh = scale_rgba(24, 26, 32, 220);
-                for di in 0..3 {
-                    let dx_i = start_dx + di as f32 * (dot_sz + dot_gap);
-                    ui.fill(dx_i + 1.0, dot_y + 1.0, dot_sz, dot_sz, dot_sh);
-                    ui.fill(dx_i, dot_y, dot_sz, dot_sz, dot_fg);
-                }
+                // Crisp white "V+" letters on black (inverted black on white when menu is open)
+                let v_fg = if self.floating_menu {
+                    scale_rgba(0, 0, 0, 255)
+                } else {
+                    scale_rgba(255, 255, 255, 255)
+                };
+                let v_sh = if self.floating_menu {
+                    scale_rgba(210, 210, 215, 180)
+                } else {
+                    scale_rgba(0, 0, 0, 230)
+                };
+                let font_sz = (15.0 * ov_scale).clamp(9.0, 26.0);
+                ui.centered_fit(
+                    Face::SemiBold,
+                    font_sz,
+                    [btn_x + 1.0, btn_y + 1.0, btn_w, btn_h],
+                    v_sh,
+                    "V+",
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    font_sz,
+                    [btn_x, btn_y, btn_w, btn_h],
+                    v_fg,
+                    "V+",
+                );
             } else {
-                let btn_w = 48.0;
-                let btn_h = 42.0;
-                let btn_x =
-                    (settings.floating_menu_pos[0] * w).clamp(6.0, (w - btn_w - 6.0).max(6.0));
-                let btn_y =
-                    (settings.floating_menu_pos[1] * h).clamp(4.0, (h - btn_h - 4.0).max(4.0));
+                let rad = (14.0 * ov_scale).clamp(8.0, 24.0);
+                let font_sz = (16.0 * ov_scale).clamp(9.0, 28.0);
                 ui.rounded(
                     btn_x + 1.5,
                     btn_y + 3.0,
                     btn_w,
                     btn_h,
-                    14.0,
-                    rgba(0, 0, 0, (135.0 * bubble_alpha).round() as u8),
+                    rad,
+                    rgba(0, 0, 0, (145.0 * bubble_alpha).round() as u8),
                 );
                 ui.rounded(
                     btn_x,
                     btn_y,
                     btn_w,
                     btn_h,
-                    14.0,
+                    rad,
                     color::with_alpha(
-                        if self.floating_menu { accent } else { card_bg },
+                        if self.floating_menu { accent } else { surface_bg },
                         bubble_alpha,
                     ),
                 );
@@ -2954,28 +4030,24 @@ impl TouchUi {
                     btn_y,
                     btn_w,
                     btn_h,
-                    14.0,
+                    rad,
                     1.6,
-                    color::with_alpha(
-                        if self.floating_menu { text_c } else { accent },
-                        bubble_alpha,
-                    ),
+                    color::with_alpha(accent, bubble_alpha),
                 );
-                // The button is Volt+'s own: the mark, not a glyph, so it is recognisable
-                // at a glance in a menu.
-                ui.icon(
-                    Icon::HorizonLogo,
-                    btn_x + (btn_w - 22.0) * 0.5,
-                    btn_y + (btn_h - 22.0) * 0.5,
-                    22.0,
+                // Branded Volt+ "V+" floating trigger (white letters on black)
+                ui.centered_fit(
+                    Face::SemiBold,
+                    font_sz,
+                    [btn_x, btn_y, btn_w, btn_h],
                     color::with_alpha(
                         if self.floating_menu {
                             accent_fg
                         } else {
-                            accent_hi
+                            text_c
                         },
                         bubble_alpha,
                     ),
+                    "V+",
                 );
             }
         }
@@ -2986,284 +4058,183 @@ impl TouchUi {
         }
 
         // Backdrop scrim & Modal Shell with expressive entrance slide
-        let scrim_a = (196.0 * open_ease.clamp(0.35, 1.0)).round() as u8;
-        ui.fill(0.0, 0.0, w, h, rgba(4, 3, 8, scrim_a));
+        let scrim_a = (165.0 * open_ease.clamp(0.35, 1.0)).round() as u8;
+        ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, scrim_a));
         let (dw, dh, dx, dy_base, side_w, cx, cw, body_top_base, body_h) = hub_metrics(w, h);
         let slide_y = (1.0 - open_ease) * 18.0;
         let dy = dy_base + slide_y;
         let body_top = body_top_base + slide_y;
+        let sb_rects = hub_sidebar_rects(dx, dy, dw, dh, side_w);
 
-        ui.rounded(dx + 2.0, dy + 6.0, dw, dh, 20.0, rgba(0, 0, 0, 170));
-        ui.rounded(dx, dy, dw, dh, 20.0, surface_bg);
+        ui.rounded(dx + 2.0, dy + 6.0, dw, dh, 18.0, rgba(0, 0, 0, 175));
+        ui.rounded(dx, dy, dw, dh, 18.0, surface_bg);
 
-        // Left Sidebar Background & Vertical Divider
-        ui.rounded(dx + 2.0, dy + 48.0, side_w, dh - 50.0, 16.0, sidebar_bg);
-        ui.fill(dx + side_w, dy + 48.0, 1.0, dh - 48.0, border_c);
-        ui.fill(dx, dy + 47.0, dw, 1.0, border_c);
-        ui.stroke_rounded(dx, dy, dw, dh, 20.0, 1.4, border_c);
+        // Left Sidebar Shell & Vertical Divider (always visible per Option 2 layout)
+        ui.rounded(dx + 1.0, dy + 1.0, side_w - 1.0, dh - 2.0, 17.0, sidebar_bg);
+        ui.fill(dx + side_w - 12.0, dy + 1.0, 12.0, dh - 2.0, sidebar_bg);
+        ui.fill(dx + side_w, dy + 1.0, 1.0, dh - 2.0, border_c);
+        ui.fill(dx + side_w, dy + 47.0, dw - side_w, 1.0, border_c);
+        ui.stroke_rounded(dx, dy, dw, dh, 18.0, 1.4, border_c);
 
-        // Top Header Bar with Active Control System Mode Badge
-        ui.rounded(dx + 14.0, dy + 9.0, 30.0, 30.0, 9.0, card_sel);
-        ui.border(dx + 14.0, dy + 9.0, 30.0, 30.0, 9.0, accent);
-        if self.hub_page == 1 {
-            ui.centered_fit(
-                Face::SemiBold,
-                15.0,
-                [dx + 14.0, dy + 9.0, 30.0, 30.0],
-                accent_hi,
-                "\u{2039}",
-            );
-        } else {
-            ui.icon(Icon::HorizonLogo, dx + 20.0, dy + 15.0, 18.0, accent_hi);
-        }
+        // Sidebar Brand Header: Volt+ Icon + "Volt+" + "Control Hub"
+        let brand_x = dx + 12.0;
+        let brand_y = dy + 10.0;
+        ui.rounded(brand_x, brand_y + 2.0, 22.0, 22.0, 6.0, accent);
+        ui.fill(brand_x + 2.0, brand_y + 2.0, 18.0, 1.0, accent_edge);
+        ui.icon(Icon::HorizonLogo, brand_x + 4.0, brand_y + 6.0, 14.0, accent_fg);
+        ui.text(Face::SemiBold, 12.2, brand_x + 28.0, brand_y, text_c, "Volt+");
+        ui.text(Face::Regular, 9.2, brand_x + 28.0, brand_y + 15.0, muted_c, "Control Hub");
+
+        // Quick Controls Studio Launch Pill in Sidebar
+        let qs = sb_rects.quick_studio;
+        ui.rounded(qs[0], qs[1], qs[2], qs[3], 8.0, well_bg);
+        ui.border(qs[0], qs[1], qs[2], qs[3], 8.0, border_c);
+        ui.icon(Icon::MicrosoftGrid, qs[0] + 7.0, qs[1] + 5.0, 13.0, accent_hi);
         ui.text(
-            Face::SemiBold,
-            13.5,
-            dx + 52.0,
-            dy + 8.0,
-            text_c,
-            "Volt+ Control Hub",
-        );
-        ui.text(
-            Face::Regular,
-            9.6,
-            dx + 52.0,
-            dy + 25.0,
+            Face::Medium,
+            9.2,
+            qs[0] + 24.0,
+            qs[1] + 6.0,
             muted_c,
-            "Configure touch controls, virtual mouse & feedback",
+            "Customize HUD",
         );
 
-        // Active Control System Pill Badge in Header
-        let mode_badge_txt = if settings.control_style == ControlStyle::Mcpe {
-            "MCPE Controls"
-        } else {
-            "GoyControl HUD"
-        };
-        let badge_w = 104.0;
-        let badge_r = [dx + dw - 188.0, dy + 11.0, badge_w, 26.0];
-        if badge_r[0] > dx + 220.0 {
-            ui.rounded(
-                badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, card_sel,
-            );
-            ui.border(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, accent);
-            ui.centered_fit(Face::SemiBold, 9.5, badge_r, accent_hi, mode_badge_txt);
-        }
-
-        // "Done" Button in top-right
-        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
-        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
-        ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
-        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
-
-        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced, Record)
-        let tabs: [(Icon, &str); 6] = [
+        // 10 Category Tabs in Sidebar (Volt Graphics rounded plates + crisp active outline)
+        let tabs: [(Icon, &str); 10] = [
             (Icon::HorizonLogo, "Recommended"),
             (Icon::Gamepad, "Controls"),
             (Icon::Crosshair, "Aiming"),
             (Icon::MicrosoftGrid, "Buttons"),
             (Icon::Flask, "Advanced"),
             (Icon::Monitor, "Record"),
+            (Icon::Play, "Replay"),
+            (Icon::Settings, "Overlay"),
+            (Icon::Music, "Music"),
+            (Icon::Mods, "Volt+ Extras"),
         ];
-        if self.hub_page == 0 {
-            let (hcx, hcy, hr) = hub_home_wheel(dx, dy, dw, dh);
-            let anim = {
-                let a = self.page_anim.get();
-                let next = a + (1.0 - a) * 0.30;
-                let next = if (1.0 - next) < 0.01 { 1.0 } else { next };
-                self.page_anim.set(next);
-                next
-            };
-            let cy = hcy + (1.0 - anim) * 10.0;
-            let home_span = std::f32::consts::TAU / 6.0;
-            let home_top = -std::f32::consts::FRAC_PI_2;
-            let home_rot = -(self.hub_tab as f32) * home_span;
-            let ring = hr + 16.0;
-            ui.rounded(
-                hcx - ring,
-                cy - ring,
-                ring * 2.0,
-                ring * 2.0,
-                ring,
-                rgba(0, 0, 0, 70),
-            );
-            ui.stroke_rounded(
-                hcx - ring,
-                cy - ring,
-                ring * 2.0,
-                ring * 2.0,
-                ring,
-                1.2,
-                border_c,
-            );
-            for (ti, (ic, lbl)) in tabs.iter().enumerate() {
-                let active = self.hub_tab == ti as u8;
-                let centre = home_top + home_span * ti as f32 + home_rot;
-                let dots = 13;
-                for k in 0..dots {
-                    let t = k as f32 / (dots - 1) as f32;
-                    let angle = centre + (t - 0.5) * (home_span - 0.14);
-                    let dot = if active { 12.0 } else { 6.0 };
-                    let x = hcx + angle.cos() * hr;
-                    let y = cy + angle.sin() * hr;
-                    ui.rounded(
-                        x - dot * 0.5,
-                        y - dot * 0.5,
-                        dot,
-                        dot,
-                        dot * 0.5,
-                        if active {
-                            accent
-                        } else {
-                            color::with_alpha(muted_c, 0.62)
-                        },
-                    );
-                }
-                let ix = hcx + centre.cos() * hr;
-                let iy = cy + centre.sin() * hr;
-                ui.icon(
-                    *ic,
-                    ix - 9.0,
-                    iy - 9.0,
-                    18.0,
-                    if active { accent_fg } else { muted_c },
-                );
-                if active {
-                    let lx = hcx + centre.cos() * (hr + 30.0) - 44.0;
-                    let ly = cy + centre.sin() * (hr + 30.0) - 6.0;
-                    ui.centered_fit(Face::SemiBold, 8.8, [lx, ly, 88.0, 12.0], text_c, *lbl);
-                }
-            }
-            // The centre disc carries the headline value, as the mockup's does.
-            ui.rounded(hcx - 54.0, cy - 54.0, 108.0, 108.0, 54.0, card_sel);
-            ui.border(hcx - 54.0, cy - 54.0, 108.0, 108.0, 54.0, accent);
-            let headline = format!("{}%", settings.resolution_scale_percent);
-            ui.centered_fit(
-                Face::SemiBold,
-                27.0,
-                [hcx - 52.0, cy - 24.0, 104.0, 32.0],
-                text_c,
-                &headline,
-            );
-            ui.centered_fit(
-                Face::Regular,
-                8.4,
-                [hcx - 52.0, cy + 10.0, 104.0, 12.0],
-                muted_c,
-                "resolution",
-            );
-            // Live readouts sit to the right of the ring.
-            let rx = dx + dw * 0.56;
-            let rw = (dw - (rx - dx) - 18.0).max(120.0);
-            let look = format!("{:.0}%", settings.sensitivity * 100.0 / 3.0);
-            let system = if settings.control_style == ControlStyle::Mcpe {
-                "MCPE"
-            } else {
-                "GoyControl"
-            };
-            let mut ry = dy + 62.0;
-            for (label, value) in [("Touch look", look.as_str()), ("Control system", system)] {
-                ui.rounded(rx, ry, rw, 46.0, 12.0, card_bg);
-                ui.border(rx, ry, rw, 46.0, 12.0, border_c);
-                ui.text(Face::Regular, 8.8, rx + 14.0, ry + 9.0, muted_c, label);
-                ui.text(Face::SemiBold, 15.0, rx + 14.0, ry + 21.0, text_c, value);
-                ry += 56.0;
-            }
-            ui.text(
-                Face::Regular,
-                9.0,
-                rx,
-                ry + 6.0,
-                muted_c,
-                "Tap a category to open it",
-            );
-            ui.finish();
-            return;
-        }
-
-        let (wcx, wcy, wr) = hub_wheel(dx, dy, side_w, dh);
-        let wheel_span = std::f32::consts::TAU / 6.0;
-        let wheel_top = -std::f32::consts::FRAC_PI_2;
-        // Bring the chosen category to the top: the ring turns, the content pane does not
-        // move under it. Ease-out only, and a straight cut when motion is reduced.
-        let wheel_target = -(self.hub_tab as f32) * wheel_span;
-        let mut wheel_rot = self.wheel_angle.get();
-        if crate::ui_theme::motion::game_animations_disabled()
-            || crate::ui_theme::motion::reduced_motion()
-        {
-            wheel_rot = wheel_target;
-        } else {
-            let delta = wheel_target - wheel_rot;
-            wheel_rot += delta * 0.34;
-            if delta.abs() < 0.002 {
-                wheel_rot = wheel_target;
-            }
-        }
-        self.wheel_angle.set(wheel_rot);
-        ui.rounded(
-            wcx - wr - 12.0,
-            wcy - wr - 12.0,
-            (wr + 12.0) * 2.0,
-            (wr + 12.0) * 2.0,
-            wr + 12.0,
-            rgba(0, 0, 0, 60),
-        );
-        for (ti, (ic, _lbl)) in tabs.iter().enumerate() {
+        for (ti, (ic, lbl)) in tabs.iter().enumerate() {
             let active = self.hub_tab == ti as u8;
-            let centre = wheel_top + wheel_span * ti as f32 + wheel_rot;
-            // The arc is drawn as overlapping dots: a dot is rotation-invariant, so the ring
-            // stays round at every radius without needing a stroked-arc primitive.
-            let dots = 11;
-            for k in 0..dots {
-                let t = k as f32 / (dots - 1) as f32;
-                let angle = centre + (t - 0.5) * (wheel_span - 0.16);
-                let dot = if active { 9.0 } else { 5.0 };
-                let x = wcx + angle.cos() * wr;
-                let y = wcy + angle.sin() * wr;
-                ui.rounded(
-                    x - dot * 0.5,
-                    y - dot * 0.5,
-                    dot,
-                    dot,
-                    dot * 0.5,
-                    if active {
-                        accent
-                    } else {
-                        color::with_alpha(muted_c, 0.62)
-                    },
-                );
+            let tr = sb_rects.tabs[ti];
+            if active {
+                ui.rounded(tr[0], tr[1], tr[2], tr[3], 8.0, card_sel);
+                ui.stroke_rounded(tr[0], tr[1], tr[2], tr[3], 8.0, 1.3, border_strong);
+                ui.rounded(tr[0] + 2.0, tr[1] + 4.0, 2.5, (tr[3] - 8.0).max(6.0), 1.25, accent_hi);
+            } else {
+                ui.rounded(tr[0], tr[1], tr[2], tr[3], 8.0, rgba(255, 255, 255, 10));
             }
-            let ix = wcx + centre.cos() * wr;
-            let iy = wcy + centre.sin() * wr;
             ui.icon(
                 *ic,
-                ix - 8.0,
-                iy - 8.0,
-                16.0,
-                if active { accent_fg } else { muted_c },
+                tr[0] + 9.0,
+                tr[1] + (tr[3] - 13.0) * 0.5,
+                13.0,
+                if active { accent_hi } else { muted_c },
+            );
+            ui.text(
+                if active { Face::SemiBold } else { Face::Medium },
+                9.8,
+                tr[0] + 27.0,
+                tr[1] + (tr[3] - 12.0) * 0.5,
+                if active { text_c } else { muted_c },
+                lbl,
             );
         }
-        // The centre names the selected category, so the ring itself stays icon-only.
-        ui.rounded(wcx - 34.0, wcy - 34.0, 68.0, 68.0, 34.0, card_sel);
-        ui.border(wcx - 34.0, wcy - 34.0, 68.0, 68.0, 34.0, accent);
-        let selected = tabs[(self.hub_tab as usize).min(tabs.len() - 1)];
-        ui.icon(selected.0, wcx - 9.0, wcy - 19.0, 18.0, accent_hi);
-        ui.centered_fit(
-            Face::SemiBold,
-            8.4,
-            [wcx - 33.0, wcy + 3.0, 66.0, 12.0],
-            text_c,
-            selected.1,
+
+        // Bottom-left Purple "Done" Button (matching Option 2 & Volt Graphics)
+        let db = sb_rects.done_btn;
+        ui.rounded(db[0], db[1], db[2], db[3], 9.0, accent);
+        ui.fill(db[0] + 4.0, db[1], (db[2] - 8.0).max(8.0), 1.2, accent_edge);
+        ui.centered_fit(Face::SemiBold, 11.2, db, accent_fg, "✓ Done");
+
+        // Top Header Bar (Right Panel): Active Category Title + Mode Badge + Quick Close '×'
+        let active_tab = tabs[(self.hub_tab as usize).min(tabs.len() - 1)];
+        let hdr_x = dx + side_w + 14.0;
+        ui.rounded(hdr_x, dy + 11.0, 24.0, 24.0, 7.0, card_sel);
+        ui.border(hdr_x, dy + 11.0, 24.0, 24.0, 7.0, accent);
+        ui.icon(active_tab.0, hdr_x + 5.0, dy + 16.0, 14.0, accent_hi);
+        ui.text(Face::SemiBold, 13.2, hdr_x + 32.0, dy + 11.0, text_c, active_tab.1);
+        ui.text(
+            Face::Regular,
+            8.8,
+            hdr_x + 32.0,
+            dy + 27.0,
+            muted_c,
+            "Touch controls, virtual mouse & feedback",
         );
+
+        let mode_badge_txt = if settings.control_style == ControlStyle::Mcpe {
+            "MCPE Controls"
+        } else {
+            "GoyControl HUD"
+        };
+        let badge_r = sb_rects.mode_badge;
+        if badge_r[0] > hdr_x + 150.0 {
+            ui.rounded(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 12.0, card_sel);
+            ui.border(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 12.0, accent);
+            ui.centered_fit(Face::SemiBold, 9.2, badge_r, accent_hi, mode_badge_txt);
+        }
+
+        let xr = sb_rects.close_x;
+        ui.rounded(xr[0], xr[1], xr[2], xr[3], 13.0, card_bg);
+        ui.border(xr[0], xr[1], xr[2], xr[3], 13.0, border_c);
+        ui.centered_fit(Face::SemiBold, 12.5, xr, text_c, "×");
 
         // Scrollable Right Content Panel with scissor clip and tab transition slide
         let tab_slide = (1.0 - tab_ease) * 14.0;
+        let music_playlists = if self.hub_tab == 8 {
+            crate::internet_music::playlists()
+        } else {
+            Vec::new()
+        };
+        let music_sel_idx = if music_playlists.is_empty() {
+            0
+        } else {
+            self.music_selected_playlist.min(music_playlists.len() - 1)
+        };
+        let music_search_snap = if self.hub_tab == 8 && self.music_search_tab {
+            crate::internet_music::in_game_search_snapshot()
+        } else {
+            Default::default()
+        };
+        let music_sel_tracks = music_playlists
+            .get(music_sel_idx)
+            .map_or(0, |p| p.tracks.len());
         let content_height = match self.hub_tab {
             0 => 446.0,
             1 => 368.0,
             2 => 410.0,
             3 => 242.0,
             4 => 340.0,
-            _ => 488.0,
+            5 => 488.0,
+            6 => 340.0,
+            7 => 364.0,
+            9 => match self.volt_extras_config_mod {
+                None => {
+                    let n = crate::volt_extras_ui::filtered_mod_indices_with(
+                        &self.volt_extras,
+                        self.volt_extras_cat,
+                        &self.volt_extras_search,
+                        self.volt_extras_filter,
+                        self.volt_extras_sort_enabled,
+                    )
+                    .len()
+                    .max(1);
+                    102.0 + (n as f32) * 68.0
+                }
+                Some(idx) => {
+                    let rows = crate::volt_extras_ui::mod_setting_rows(&self.volt_extras, idx).len();
+                    50.0 + (rows as f32) * 54.0
+                }
+            },
+            _ if self.music_search_tab => {
+                284.0 + 76.0 + (music_search_snap.results.len().max(1) as f32) * 50.0 + 48.0
+            }
+            _ => {
+                302.0
+                    + (music_playlists.len().max(1) as f32) * 42.0
+                    + 32.0
+                    + (music_sel_tracks.max(1) as f32) * 42.0
+                    + 16.0
+            }
         };
         let max_scroll = (content_height - body_h).max(0.0);
         self.hub_max_scroll.set(max_scroll);
@@ -3284,7 +4255,26 @@ impl TouchUi {
             ui.text(Face::SemiBold, 11.0, cx + 14.0, ry + 6.0, text_c, title);
             ui.text(Face::Regular, 9.2, cx + 14.0, ry + 24.0, muted_c, sub);
             if let Some(state) = on {
-                ui.m3_switch(cx + cw - 62.0, ry + 9.0, state);
+                let sw_x = cx + cw - 54.0;
+                let sw_y = ry + 12.0;
+                ui.rounded(
+                    sw_x,
+                    sw_y,
+                    40.0,
+                    22.0,
+                    11.0,
+                    if state { accent } else { well_bg },
+                );
+                ui.border(
+                    sw_x,
+                    sw_y,
+                    40.0,
+                    22.0,
+                    11.0,
+                    if state { accent_hi } else { border_c },
+                );
+                let knob_x = if state { sw_x + 21.0 } else { sw_x + 3.0 };
+                ui.rounded(knob_x, sw_y + 3.0, 16.0, 16.0, 8.0, accent_fg);
             } else if let Some(badge) = right_badge {
                 let bw = 64.0;
                 let bx = cx + cw - bw - 10.0;
@@ -3516,12 +4506,54 @@ impl TouchUi {
                 .enumerate()
                 {
                     let rx = cx + i as f32 * (half_w + 10.0);
-                    ui.rounded(rx, act_y, half_w, 44.0, 11.0, card_bg);
-                    ui.border(rx, act_y, half_w, 44.0, 11.0, border_c);
-                    ui.rounded(rx + 10.0, act_y + 9.0, 26.0, 26.0, 8.0, card_sel);
-                    ui.icon(ic, rx + 15.0, act_y + 14.0, 16.0, accent_hi);
-                    ui.text(Face::SemiBold, 10.4, rx + 42.0, act_y + 6.0, text_c, title);
-                    ui.text(Face::Regular, 8.6, rx + 42.0, act_y + 23.0, muted_c, sub);
+                    let is_primary = i == 1;
+                    ui.rounded(
+                        rx,
+                        act_y,
+                        half_w,
+                        44.0,
+                        11.0,
+                        if is_primary { accent } else { card_bg },
+                    );
+                    ui.border(
+                        rx,
+                        act_y,
+                        half_w,
+                        44.0,
+                        11.0,
+                        if is_primary { accent_edge } else { border_c },
+                    );
+                    ui.rounded(
+                        rx + 10.0,
+                        act_y + 9.0,
+                        26.0,
+                        26.0,
+                        8.0,
+                        if is_primary { accent_hi } else { card_sel },
+                    );
+                    ui.icon(
+                        ic,
+                        rx + 15.0,
+                        act_y + 14.0,
+                        16.0,
+                        if is_primary { accent_fg } else { accent_hi },
+                    );
+                    ui.text(
+                        Face::SemiBold,
+                        10.4,
+                        rx + 42.0,
+                        act_y + 6.0,
+                        if is_primary { accent_fg } else { text_c },
+                        title,
+                    );
+                    ui.text(
+                        Face::Regular,
+                        8.6,
+                        rx + 42.0,
+                        act_y + 23.0,
+                        if is_primary { accent_edge } else { muted_c },
+                        sub,
+                    );
                 }
 
                 let send_y = body_y + 340.0;
@@ -4190,7 +5222,7 @@ impl TouchUi {
                     "Open Logs",
                 );
             }
-            _ => {
+            5 => {
                 // Tab 5: Record — the screen recorder, its options and the last recordings.
                 let status = recorder::status();
                 let settings_rec = recorder::settings();
@@ -4287,7 +5319,7 @@ impl TouchUi {
                     Face::SemiBold,
                     10.6,
                     cells.start,
-                    if busy { text_c } else { accent_fg },
+                    accent_fg,
                     if busy { "Stop" } else { "Start" },
                 );
 
@@ -4377,7 +5409,7 @@ impl TouchUi {
                     &mut ui,
                     cells.overlay[1],
                     "Record With Controls",
-                    "Off records raw gameplay: controls stay on screen, the video has none",
+                    "On records gameplay + controls; off records raw gameplay only",
                     Some(settings_rec.record_controls),
                     None,
                 );
@@ -4435,6 +5467,1069 @@ impl TouchUi {
                     );
                 }
             }
+            6 => {
+                replay_hud::draw_control_hub_replay_tab(&mut ui, cx, cw, body_y);
+            }
+            7 => {
+                // Tab 7: Overlay Menu — size, opacity & visibility rules for the V+ button.
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y,
+                    muted_c,
+                    "OVERLAY MENU (V+ BUTTON)",
+                );
+                let sz_y = body_y + 18.0;
+                ui.rounded(cx, sz_y, cw, 50.0, 11.0, card_bg);
+                ui.border(cx, sz_y, cw, 50.0, 11.0, border_c);
+                ui.text(
+                    Face::SemiBold,
+                    10.8,
+                    cx + 14.0,
+                    sz_y + 6.0,
+                    text_c,
+                    "Overlay Button Size",
+                );
+                let ov_sz_pct = format!("{:.0}%", settings.overlay_scale.clamp(0.5, 2.0) * 100.0);
+                let pill_w = 48.0;
+                ui.rounded(
+                    cx + cw - pill_w - 12.0,
+                    sz_y + 6.0,
+                    pill_w,
+                    18.0,
+                    6.0,
+                    card_sel,
+                );
+                ui.border(
+                    cx + cw - pill_w - 12.0,
+                    sz_y + 6.0,
+                    pill_w,
+                    18.0,
+                    6.0,
+                    accent,
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.4,
+                    [cx + cw - pill_w - 12.0, sz_y + 6.0, pill_w, 18.0],
+                    accent_hi,
+                    &ov_sz_pct,
+                );
+                let sl_x = cx + 14.0;
+                let sl_w = (cw - 28.0).max(40.0);
+                let sz_sl_y = sz_y + 33.0;
+                let sz_frac = ((settings.overlay_scale - 0.50) / 1.50).clamp(0.0, 1.0);
+                ui.rounded(sl_x, sz_sl_y, sl_w, 6.0, 3.0, sidebar_bg);
+                ui.rounded(sl_x, sz_sl_y, (sl_w * sz_frac).max(6.0), 6.0, 3.0, accent);
+                let sz_thumb = sl_x + sl_w * sz_frac;
+                ui.rounded(sz_thumb - 7.0, sz_sl_y - 4.0, 14.0, 14.0, 7.0, accent_hi);
+                ui.border(sz_thumb - 7.0, sz_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
+
+                let op_y = body_y + 76.0;
+                ui.rounded(cx, op_y, cw, 50.0, 11.0, card_bg);
+                ui.border(cx, op_y, cw, 50.0, 11.0, border_c);
+                ui.text(
+                    Face::SemiBold,
+                    10.8,
+                    cx + 14.0,
+                    op_y + 6.0,
+                    text_c,
+                    "Overlay Button Opacity",
+                );
+                let ov_op_pct = format!("{:.0}%", settings.overlay_opacity.clamp(0.20, 1.0) * 100.0);
+                ui.rounded(
+                    cx + cw - pill_w - 12.0,
+                    op_y + 6.0,
+                    pill_w,
+                    18.0,
+                    6.0,
+                    card_sel,
+                );
+                ui.border(
+                    cx + cw - pill_w - 12.0,
+                    op_y + 6.0,
+                    pill_w,
+                    18.0,
+                    6.0,
+                    accent,
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.4,
+                    [cx + cw - pill_w - 12.0, op_y + 6.0, pill_w, 18.0],
+                    accent_hi,
+                    &ov_op_pct,
+                );
+                let op_sl_y = op_y + 33.0;
+                let op_frac = ((settings.overlay_opacity - 0.20) / 0.80).clamp(0.0, 1.0);
+                ui.rounded(sl_x, op_sl_y, sl_w, 6.0, 3.0, sidebar_bg);
+                ui.rounded(sl_x, op_sl_y, (sl_w * op_frac).max(6.0), 6.0, 3.0, accent);
+                let op_thumb = sl_x + sl_w * op_frac;
+                ui.rounded(op_thumb - 7.0, op_sl_y - 4.0, 14.0, 14.0, 7.0, accent_hi);
+                ui.border(op_thumb - 7.0, op_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
+
+                let step = 54.0;
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 134.0,
+                    "Hide V+ Button Completely",
+                    "Hide the V+ trigger for this session (restores automatically on relaunch)",
+                    Some(settings.overlay_hidden),
+                    None,
+                );
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 134.0 + step,
+                    "Show Controls on Menu Screen",
+                    "Show your touch & JVM controls on all screens (Inventory, Pause, Options, Title)",
+                    Some(settings.overlay_show_controls_in_menus),
+                    None,
+                );
+            }
+            8 => {
+                // Tab 8: Internet Music Player (Now Playing, Fast-Forward, Volume, Playlists & Vanilla Toggle)
+                use crate::internet_music::{self, format_duration, format_ms};
+                let snap = internet_music::snapshot();
+                let vanilla_off = internet_music::is_vanilla_music_disabled();
+
+                ui.text(Face::SemiBold, 10.2, cx, body_y, muted_c, "NOW PLAYING");
+                let np_y = body_y + 18.0;
+                ui.rounded(cx, np_y, cw, 106.0, 12.0, card_bg);
+                ui.border(cx, np_y, cw, 106.0, 12.0, accent);
+
+                let np_title = if snap.has_track() {
+                    snap.current_title.as_str()
+                } else {
+                    "No song playing"
+                };
+                let np_sub = if snap.has_track() {
+                    if !snap.status.is_empty() {
+                        snap.status.clone()
+                    } else if snap.buffering {
+                        "Buffering audio stream...".to_owned()
+                    } else if !snap.active_playlist.is_empty() {
+                        format!("{}  •  Playlist: {}", snap.current_artist, snap.active_playlist)
+                    } else {
+                        snap.current_artist.clone()
+                    }
+                } else {
+                    "Pick a playlist below or browse in Launcher -> Musics".to_owned()
+                };
+                let time_txt = if snap.duration_ms > 0 {
+                    format!("{} / {}", format_ms(snap.position_ms), format_ms(snap.duration_ms))
+                } else {
+                    format_ms(snap.position_ms)
+                };
+                let np_t_fit = ellipsis(np_title, ((cw - 135.0) / 5.6).max(10.0) as usize);
+                let np_s_fit = ellipsis(&np_sub, ((cw - 56.0) / 4.8).max(12.0) as usize);
+                let np_art_drawn = if snap.has_track()
+                    && let Some((art_id, aw, ah, rgba)) =
+                        internet_music::find_track_icon_by_url(&snap.current_url)
+                {
+                    ui.image(&art_id, aw, ah, &rgba, cx + 10.0, np_y + 8.0, 32.0, 32.0)
+                } else {
+                    false
+                };
+                if !np_art_drawn {
+                    ui.rounded(cx + 10.0, np_y + 8.0, 32.0, 32.0, 8.0, sidebar_bg);
+                    ui.icon(Icon::Music, cx + 18.0, np_y + 16.0, 16.0, accent_hi);
+                }
+                ui.text(Face::SemiBold, 11.2, cx + 48.0, np_y + 8.0, text_c, &np_t_fit);
+                ui.text(Face::Medium, 9.2, cx + cw - 86.0, np_y + 10.0, muted_c, &time_txt);
+                ui.text(Face::Regular, 9.0, cx + 48.0, np_y + 25.0, muted_c, &np_s_fit);
+
+                // Seek Bar
+                let seek_x = cx + 12.0;
+                let seek_w = (cw - 24.0).max(40.0);
+                let seek_y = np_y + 46.0;
+                let seek_frac = if snap.duration_ms > 0 {
+                    (snap.position_ms as f32 / snap.duration_ms as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                ui.rounded(seek_x, seek_y, seek_w, 6.0, 3.0, sidebar_bg);
+                if seek_frac > 0.0 {
+                    ui.rounded(seek_x, seek_y, (seek_w * seek_frac).max(6.0), 6.0, 3.0, accent);
+                }
+
+                // Prev | Play/Pause | Fast Fwd +10s | Next
+                let gap = 6.0;
+                let bw = ((cw - 24.0 - gap * 3.0) / 4.0).max(40.0);
+                let btn_y = np_y + 66.0;
+                let play_lbl = if snap.playing { "Pause" } else { "Play" };
+                for (bi, (lbl, hi)) in [
+                    ("Prev", false),
+                    (play_lbl, true),
+                    ("Fwd +10s", false),
+                    ("Next", false),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let bx = cx + 12.0 + bi as f32 * (bw + gap);
+                    ui.rounded(
+                        bx,
+                        btn_y,
+                        bw,
+                        30.0,
+                        8.0,
+                        if hi { accent } else { card_sel },
+                    );
+                    ui.border(bx, btn_y, bw, 30.0, 8.0, accent);
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        9.8,
+                        [bx, btn_y, bw, 30.0],
+                        if hi { accent_fg } else { text_c },
+                        lbl,
+                    );
+                }
+
+                // Volume Button + Slider
+                let vol_y = body_y + 132.0;
+                ui.rounded(
+                    cx,
+                    vol_y,
+                    72.0,
+                    48.0,
+                    11.0,
+                    if snap.muted { card_sel } else { card_bg },
+                );
+                ui.border(
+                    cx,
+                    vol_y,
+                    72.0,
+                    48.0,
+                    11.0,
+                    if snap.muted { accent } else { border_c },
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.8,
+                    [cx, vol_y, 72.0, 48.0],
+                    if snap.muted { accent_hi } else { text_c },
+                    if snap.muted { "Unmute" } else { "Mute" },
+                );
+
+                let vol_card_x = cx + 78.0;
+                let vol_card_w = (cw - 78.0).max(80.0);
+                ui.rounded(vol_card_x, vol_y, vol_card_w, 48.0, 11.0, card_bg);
+                ui.border(vol_card_x, vol_y, vol_card_w, 48.0, 11.0, border_c);
+                ui.text(
+                    Face::SemiBold,
+                    10.4,
+                    vol_card_x + 14.0,
+                    vol_y + 6.0,
+                    text_c,
+                    "Music Volume",
+                );
+                let vol_pct = if snap.muted {
+                    "Muted".to_owned()
+                } else {
+                    format!("{:.0}%", snap.volume.clamp(0.0, 1.0) * 100.0)
+                };
+                ui.rounded(
+                    vol_card_x + vol_card_w - 56.0,
+                    vol_y + 6.0,
+                    46.0,
+                    18.0,
+                    6.0,
+                    card_sel,
+                );
+                ui.border(
+                    vol_card_x + vol_card_w - 56.0,
+                    vol_y + 6.0,
+                    46.0,
+                    18.0,
+                    6.0,
+                    accent,
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.0,
+                    [vol_card_x + vol_card_w - 56.0, vol_y + 6.0, 46.0, 18.0],
+                    accent_hi,
+                    &vol_pct,
+                );
+                let sl_x = cx + 92.0;
+                let sl_w = (cw - 106.0).max(40.0);
+                let v_sl_y = vol_y + 32.0;
+                let vf = snap.volume.clamp(0.0, 1.0);
+                ui.rounded(sl_x, v_sl_y, sl_w, 6.0, 3.0, sidebar_bg);
+                ui.rounded(sl_x, v_sl_y, (sl_w * vf).max(6.0), 6.0, 3.0, accent);
+                let v_thumb = sl_x + sl_w * vf;
+                ui.rounded(v_thumb - 7.0, v_sl_y - 4.0, 14.0, 14.0, 7.0, accent_hi);
+                ui.border(v_thumb - 7.0, v_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
+
+                // Toggle Off Vanilla Minecraft Background Music
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 188.0,
+                    "Turn Off Vanilla Background Music",
+                    "Mute Minecraft's built-in music while listening to your songs",
+                    Some(vanilla_off),
+                    None,
+                );
+
+                // Mode Switcher: Playlists | Search Online
+                let mode_y = body_y + 242.0;
+                let half_w = ((cw - 8.0) * 0.5).max(60.0);
+                for (mi, (mlbl, active)) in [
+                    ("Playlists", !self.music_search_tab),
+                    ("Search Online", self.music_search_tab),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let mx = cx + mi as f32 * (half_w + 8.0);
+                    ui.rounded(
+                        mx,
+                        mode_y,
+                        half_w,
+                        32.0,
+                        10.0,
+                        if active { accent } else { card_bg },
+                    );
+                    ui.border(
+                        mx,
+                        mode_y,
+                        half_w,
+                        32.0,
+                        10.0,
+                        if active { accent_hi } else { border_c },
+                    );
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        10.0,
+                        [mx, mode_y, half_w, 32.0],
+                        if active { accent_fg } else { text_c },
+                        mlbl,
+                    );
+                }
+
+                let sub_y = body_y + 284.0;
+                if !self.music_search_tab {
+                    // Choose Playlist
+                    ui.text(Face::SemiBold, 10.2, cx, sub_y, muted_c, "PLAYLISTS");
+                    let pl_start_y = sub_y + 18.0;
+                    if music_playlists.is_empty() {
+                        ui.text(
+                            Face::Regular,
+                            9.6,
+                            cx,
+                            pl_start_y + 6.0,
+                            muted_c,
+                            "No playlists yet.",
+                        );
+                    }
+                    for (pi, pl) in music_playlists.iter().enumerate() {
+                        let ry = pl_start_y + pi as f32 * 42.0;
+                        let selected = pi == music_sel_idx;
+                        let playing_pl = snap.has_track() && snap.active_playlist == pl.name;
+                        ui.rounded(
+                            cx,
+                            ry,
+                            cw,
+                            38.0,
+                            10.0,
+                            if selected { card_sel } else { card_bg },
+                        );
+                        ui.border(
+                            cx,
+                            ry,
+                            cw,
+                            38.0,
+                            10.0,
+                            if selected || playing_pl { accent } else { border_c },
+                        );
+                        let p_name = ellipsis(&pl.name, ((cw - 140.0) / 5.4).max(8.0) as usize);
+                        ui.text(Face::SemiBold, 10.4, cx + 12.0, ry + 6.0, text_c, &p_name);
+                        ui.text(
+                            Face::Regular,
+                            8.8,
+                            cx + 12.0,
+                            ry + 21.0,
+                            muted_c,
+                            &format!("{} songs", pl.tracks.len()),
+                        );
+                        let play_r = [cx + cw - 78.0, ry + 5.0, 68.0, 28.0];
+                        ui.rounded(
+                            play_r[0],
+                            play_r[1],
+                            play_r[2],
+                            play_r[3],
+                            8.0,
+                            if playing_pl { accent } else { sidebar_bg },
+                        );
+                        ui.border(play_r[0], play_r[1], play_r[2], play_r[3], 8.0, accent);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            9.4,
+                            play_r,
+                            if playing_pl { accent_fg } else { text_c },
+                            if playing_pl { "Active" } else { "Play" },
+                        );
+                    }
+
+                    // Check Songs in Selected Playlist (with Album Art!)
+                    let tracks_hdr_y =
+                        pl_start_y + music_playlists.len().max(1) as f32 * 42.0 + 10.0;
+                    let sel_pl_name = music_playlists
+                        .get(music_sel_idx)
+                        .map_or("Playlist", |p| p.name.as_str());
+                    ui.text(
+                        Face::SemiBold,
+                        10.2,
+                        cx,
+                        tracks_hdr_y,
+                        muted_c,
+                        &format!("SONGS IN \"{}\"", sel_pl_name.to_uppercase()),
+                    );
+                    let tracks_start_y = tracks_hdr_y + 20.0;
+                    if let Some(pl) = music_playlists.get(music_sel_idx) {
+                        if pl.tracks.is_empty() {
+                            ui.text(
+                                Face::Regular,
+                                9.6,
+                                cx,
+                                tracks_start_y + 4.0,
+                                muted_c,
+                                "Empty playlist. Use Search Online or Launcher -> Musics!",
+                            );
+                        }
+                        for (ti, tr) in pl.tracks.iter().enumerate() {
+                            let ty = tracks_start_y + ti as f32 * 42.0;
+                            let is_cur = snap.has_track() && snap.current_url == tr.stream_url;
+                            ui.rounded(
+                                cx,
+                                ty,
+                                cw,
+                                38.0,
+                                9.0,
+                                if is_cur { card_sel } else { card_bg },
+                            );
+                            ui.border(
+                                cx,
+                                ty,
+                                cw,
+                                38.0,
+                                9.0,
+                                if is_cur { accent } else { border_c },
+                            );
+                            let drawn = if let Some((iw, ih, rgba)) =
+                                internet_music::get_or_request_icon(&tr.id, tr.icon_url.as_deref())
+                            {
+                                ui.image(&tr.id, iw, ih, &rgba, cx + 6.0, ty + 4.0, 30.0, 30.0)
+                            } else {
+                                false
+                            };
+                            if !drawn {
+                                ui.rounded(cx + 6.0, ty + 4.0, 30.0, 30.0, 7.0, sidebar_bg);
+                                ui.icon(Icon::Music, cx + 13.0, ty + 11.0, 16.0, accent_hi);
+                            }
+                            let t_fit = ellipsis(&tr.title, ((cw - 118.0) / 5.2).max(8.0) as usize);
+                            ui.text(Face::Medium, 9.8, cx + 42.0, ty + 6.0, text_c, &t_fit);
+                            ui.text(
+                                Face::Regular,
+                                8.4,
+                                cx + 42.0,
+                                ty + 20.0,
+                                muted_c,
+                                &ellipsis(&tr.artist, ((cw - 118.0) / 4.6).max(8.0) as usize),
+                            );
+                            ui.centered_fit(
+                                Face::Medium,
+                                9.0,
+                                [cx + cw - 54.0, ty + 8.0, 44.0, 22.0],
+                                muted_c,
+                                &if tr.duration_secs > 0 {
+                                    format_duration(tr.duration_secs)
+                                } else if !tr.stream_url.starts_with("https://") {
+                                    "Offline".to_owned()
+                                } else {
+                                    "Stream".to_owned()
+                                },
+                            );
+                        }
+                    }
+                } else {
+                    // Search Online Sub-Tab (OSK input, genre chips, sort, results with logos & download, pagination)
+                    if !music_search_snap.fetched_initial && !music_search_snap.searching {
+                        internet_music::trigger_in_game_search(
+                            music_search_snap.query.clone(),
+                            music_search_snap.genre.clone(),
+                            music_search_snap.sort,
+                            0,
+                        );
+                    }
+                    let search_btn_w = 72.0;
+                    let field_w = (cw - search_btn_w - 8.0).max(80.0);
+                    ui.rounded(cx, sub_y, field_w, 34.0, 10.0, sidebar_bg);
+                    ui.border(
+                        cx,
+                        sub_y,
+                        field_w,
+                        34.0,
+                        10.0,
+                        if self.music_editing_search {
+                            accent_hi
+                        } else {
+                            border_c
+                        },
+                    );
+                    let q_disp = if music_search_snap.query.is_empty() {
+                        "Tap to search songs..."
+                    } else {
+                        music_search_snap.query.as_str()
+                    };
+                    let q_col = if music_search_snap.query.is_empty() {
+                        muted_c
+                    } else {
+                        text_c
+                    };
+                    ui.text(
+                        Face::Regular,
+                        9.8,
+                        cx + 10.0,
+                        sub_y + 10.0,
+                        q_col,
+                        &ellipsis(q_disp, ((field_w - 20.0) / 5.2).max(10.0) as usize),
+                    );
+                    let sbx = cx + field_w + 8.0;
+                    ui.rounded(sbx, sub_y, search_btn_w, 34.0, 10.0, accent);
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        9.6,
+                        [sbx, sub_y, search_btn_w, 34.0],
+                        accent_fg,
+                        if music_search_snap.searching { "..." } else { "Search" },
+                    );
+
+                    // Genre Chips + Sort Cycle Button
+                    let chip_y = sub_y + 40.0;
+                    let sort_w = 88.0;
+                    let genres: [(&str, Option<&str>); 4] = [
+                        ("Trending", None),
+                        ("Lo-Fi", Some("Lo-Fi")),
+                        ("Chill", Some("Chill")),
+                        ("Synth", Some("Synthwave")),
+                    ];
+                    let chips_w = (cw - sort_w - 8.0).max(120.0);
+                    let chip_gap = 4.0;
+                    let chip_w = ((chips_w - chip_gap * 3.0) / 4.0).max(36.0);
+                    for (gi, (glbl, gval)) in genres.iter().enumerate() {
+                        let gx = cx + gi as f32 * (chip_w + chip_gap);
+                        let active = match gval {
+                            None => music_search_snap.genre.is_none(),
+                            Some(g) => music_search_snap
+                                .genre
+                                .as_deref()
+                                .is_some_and(|cur| cur.eq_ignore_ascii_case(g)),
+                        };
+                        ui.rounded(
+                            gx,
+                            chip_y,
+                            chip_w,
+                            28.0,
+                            8.0,
+                            if active { accent } else { card_bg },
+                        );
+                        ui.border(
+                            gx,
+                            chip_y,
+                            chip_w,
+                            28.0,
+                            8.0,
+                            if active { accent_hi } else { border_c },
+                        );
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            8.6,
+                            [gx, chip_y, chip_w, 28.0],
+                            if active { accent_fg } else { text_c },
+                            glbl,
+                        );
+                    }
+                    let sx = cx + cw - sort_w;
+                    ui.rounded(sx, chip_y, sort_w, 28.0, 8.0, card_sel);
+                    ui.border(sx, chip_y, sort_w, 28.0, 8.0, accent);
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        8.4,
+                        [sx, chip_y, sort_w, 28.0],
+                        accent_hi,
+                        music_search_snap.sort.label(),
+                    );
+
+                    let list_y = sub_y + 76.0;
+                    if music_search_snap.results.is_empty() {
+                        let empty_txt = if music_search_snap.searching {
+                            "Searching internet music..."
+                        } else if !music_search_snap.status.is_empty() {
+                            music_search_snap.status.as_str()
+                        } else {
+                            "No songs found."
+                        };
+                        ui.text(Face::Regular, 9.6, cx, list_y + 6.0, muted_c, empty_txt);
+                    }
+                    let downloads = internet_music::active_downloads();
+                    for (idx, tr) in music_search_snap.results.iter().enumerate() {
+                        let ry = list_y + idx as f32 * 50.0;
+                        let is_cur = snap.has_track() && snap.current_url == tr.stream_url;
+                        let is_dl = internet_music::is_track_downloaded(tr);
+                        let is_dl_active = downloads.iter().any(|d| d.id == tr.id && !d.done);
+                        ui.rounded(
+                            cx,
+                            ry,
+                            cw,
+                            44.0,
+                            10.0,
+                            if is_cur { card_sel } else { card_bg },
+                        );
+                        ui.border(
+                            cx,
+                            ry,
+                            cw,
+                            44.0,
+                            10.0,
+                            if is_cur { accent } else { border_c },
+                        );
+                        let drawn = if let Some((iw, ih, rgba)) =
+                            internet_music::get_or_request_icon(&tr.id, tr.icon_url.as_deref())
+                        {
+                            ui.image(&tr.id, iw, ih, &rgba, cx + 6.0, ry + 5.0, 34.0, 34.0)
+                        } else {
+                            false
+                        };
+                        if !drawn {
+                            ui.rounded(cx + 6.0, ry + 5.0, 34.0, 34.0, 8.0, sidebar_bg);
+                            ui.icon(Icon::Music, cx + 14.0, ry + 13.0, 18.0, accent_hi);
+                        }
+                        let play_r = [cx + cw - 58.0, ry + 7.0, 52.0, 30.0];
+                        let dl_r = [play_r[0] - 36.0, ry + 7.0, 30.0, 30.0];
+                        let text_x = cx + 46.0;
+                        let max_chars = ((dl_r[0] - text_x - 6.0) / 5.1).max(8.0) as usize;
+                        ui.text(
+                            Face::SemiBold,
+                            9.8,
+                            text_x,
+                            ry + 7.0,
+                            text_c,
+                            &ellipsis(&tr.title, max_chars),
+                        );
+                        let sub_line = if is_dl_active {
+                            format!("{} • Downloading...", tr.artist)
+                        } else if is_dl {
+                            format!("{} • Downloaded", tr.artist)
+                        } else {
+                            format!("{} • {}", tr.artist, tr.source)
+                        };
+                        ui.text(
+                            Face::Regular,
+                            8.4,
+                            text_x,
+                            ry + 23.0,
+                            muted_c,
+                            &ellipsis(&sub_line, max_chars + 4),
+                        );
+
+                        ui.rounded(
+                            dl_r[0],
+                            dl_r[1],
+                            dl_r[2],
+                            dl_r[3],
+                            8.0,
+                            if is_dl || is_dl_active { card_sel } else { sidebar_bg },
+                        );
+                        ui.border(
+                            dl_r[0],
+                            dl_r[1],
+                            dl_r[2],
+                            dl_r[3],
+                            8.0,
+                            if is_dl || is_dl_active { accent } else { border_c },
+                        );
+                        ui.icon(
+                            if is_dl { Icon::Check } else { Icon::Download },
+                            dl_r[0] + 7.0,
+                            dl_r[1] + 7.0,
+                            16.0,
+                            if is_dl || is_dl_active { accent_hi } else { text_c },
+                        );
+
+                        ui.rounded(
+                            play_r[0],
+                            play_r[1],
+                            play_r[2],
+                            play_r[3],
+                            8.0,
+                            if is_cur { accent } else { sidebar_bg },
+                        );
+                        ui.border(play_r[0], play_r[1], play_r[2], play_r[3], 8.0, accent);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            9.0,
+                            play_r,
+                            if is_cur { accent_fg } else { text_c },
+                            if is_cur && snap.playing { "Playing" } else { "Play" },
+                        );
+                    }
+
+                    // Bottom-middle Pagination (Previous | Page N | Next)
+                    let pager_y =
+                        list_y + music_search_snap.results.len().max(1) as f32 * 50.0 + 6.0;
+                    let btn_w = 84.0;
+                    let page_w = 68.0;
+                    let pager_total = btn_w * 2.0 + page_w + 12.0;
+                    let px = cx + (cw - pager_total).max(0.0) * 0.5;
+                    let prev_ok = music_search_snap.page > 0;
+                    ui.rounded(
+                        px,
+                        pager_y,
+                        btn_w,
+                        30.0,
+                        8.0,
+                        if prev_ok { card_sel } else { sidebar_bg },
+                    );
+                    ui.border(
+                        px,
+                        pager_y,
+                        btn_w,
+                        30.0,
+                        8.0,
+                        if prev_ok { accent } else { border_c },
+                    );
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        9.2,
+                        [px, pager_y, btn_w, 30.0],
+                        if prev_ok { text_c } else { muted_c },
+                        "Previous",
+                    );
+                    ui.rounded(px + btn_w + 6.0, pager_y, page_w, 30.0, 8.0, card_bg);
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        9.2,
+                        [px + btn_w + 6.0, pager_y, page_w, 30.0],
+                        text_c,
+                        &format!("Page {}", music_search_snap.page + 1),
+                    );
+                    let nx = px + btn_w + page_w + 12.0;
+                    let next_ok = music_search_snap.has_next;
+                    ui.rounded(
+                        nx,
+                        pager_y,
+                        btn_w,
+                        30.0,
+                        8.0,
+                        if next_ok { accent } else { sidebar_bg },
+                    );
+                    ui.border(
+                        nx,
+                        pager_y,
+                        btn_w,
+                        30.0,
+                        8.0,
+                        if next_ok { accent_hi } else { border_c },
+                    );
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        9.2,
+                        [nx, pager_y, btn_w, 30.0],
+                        if next_ok { accent_fg } else { muted_c },
+                        "Next",
+                    );
+                }
+            }
+            9 => {
+                let draw_volt_mod_emblem = |ui: &mut Ui<'_>, idx: u8, ix: f32, iy: f32| {
+                    let meta = &crate::extras::VOLT_MODS[usize::from(idx).min(crate::extras::VOLT_MOD_COUNT - 1)];
+                    let icon_url = volt_extras_modrinth_icon_url(meta.key);
+                    let cache_id = format!("volt_extras_{}", meta.key);
+                    let drawn = if let Some((iw, ih, rgba_bytes)) =
+                        crate::internet_music::get_or_request_icon(&cache_id, icon_url.as_deref())
+                    {
+                        ui.image(&cache_id, iw, ih, &rgba_bytes, ix, iy, 40.0, 40.0)
+                    } else {
+                        false
+                    };
+                    if !drawn {
+                        ui.rounded(ix, iy, 40.0, 40.0, 9.0, sidebar_bg);
+                        ui.border(ix, iy, 40.0, 40.0, 9.0, accent);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            13.0,
+                            [ix, iy, 40.0, 40.0],
+                            text_c,
+                            meta.badge,
+                        );
+                    }
+                };
+
+                if let Some(mod_idx) = self.volt_extras_config_mod {
+                    let meta = &crate::extras::VOLT_MODS[usize::from(mod_idx).min(crate::extras::VOLT_MOD_COUNT - 1)];
+                    let enabled = crate::extras::volt_mod_enabled(&self.volt_extras, mod_idx);
+                    let back_w = (cw - 60.0).max(120.0);
+                    ui.rounded(cx, body_y, back_w, 32.0, 9.0, card_bg);
+                    ui.border(cx, body_y, back_w, 32.0, 9.0, border_c);
+                    ui.icon(Icon::ArrowLeft, cx + 10.0, body_y + 9.0, 14.0, accent_hi);
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        10.4,
+                        cx + 30.0,
+                        body_y + 9.0,
+                        (back_w - 38.0).max(40.0),
+                        text_c,
+                        &format!("Back  •  {}", meta.title),
+                    );
+                    let sw_x = cx + cw - 52.0;
+                    let sw_y = body_y + 5.0;
+                    ui.rounded(
+                        sw_x,
+                        sw_y,
+                        40.0,
+                        22.0,
+                        11.0,
+                        if enabled { accent } else { well_bg },
+                    );
+                    ui.border(
+                        sw_x,
+                        sw_y,
+                        40.0,
+                        22.0,
+                        11.0,
+                        if enabled { accent_hi } else { border_c },
+                    );
+                    ui.rounded(
+                        if enabled { sw_x + 21.0 } else { sw_x + 3.0 },
+                        sw_y + 3.0,
+                        16.0,
+                        16.0,
+                        8.0,
+                        accent_fg,
+                    );
+
+                    let rows = crate::volt_extras_ui::mod_setting_rows(&self.volt_extras, mod_idx);
+                    for (r, row) in rows.into_iter().enumerate() {
+                        let ry = body_y + 42.0 + r as f32 * 54.0;
+                        if ry + 48.0 < body_top || ry > body_top + body_h {
+                            continue;
+                        }
+                        let badge_override = if mod_idx == 75 && r == 0 {
+                            self.volt_timelapse_status.as_deref()
+                        } else {
+                            None
+                        };
+                        draw_toggle_row(
+                            &mut ui,
+                            ry,
+                            row.title,
+                            row.sub,
+                            row.toggle,
+                            badge_override.or(row.badge.as_deref()),
+                        );
+                    }
+                } else {
+                    let active_cnt = crate::volt_extras_ui::active_mod_count(&self.volt_extras);
+                    ui.text(
+                        Face::SemiBold,
+                        10.2,
+                        cx,
+                        body_y,
+                        muted_c,
+                        &format!("VOLT+ EXTRAS  •  {active_cnt} / {} ACTIVE", crate::extras::VOLT_MOD_COUNT),
+                    );
+                    ui.text(
+                        Face::Regular,
+                        8.6,
+                        cx,
+                        body_y + 14.0,
+                        muted_c,
+                        &format!(
+                            "{} built-in client mods (all off by default — tap Configure to customize)",
+                            crate::extras::VOLT_MOD_COUNT
+                        ),
+                    );
+
+                    // Search bar + Enabled/Disabled filter & sort pills
+                    let bar_y = body_y + 30.0;
+                    let pill_gap = 3.0;
+                    let pill_w = [34.0_f32, 52.0, 54.0, 42.0];
+                    let pill_labels = ["All", "Enabled", "Disabled", "On↑"];
+                    let right_total: f32 = pill_w.iter().sum::<f32>() + pill_gap * 3.0;
+                    let search_w = (cw - right_total - 6.0).max(96.0);
+                    ui.rounded(
+                        cx,
+                        bar_y,
+                        search_w,
+                        26.0,
+                        8.0,
+                        if self.volt_extras_search_focused {
+                            card_sel
+                        } else {
+                            well_bg
+                        },
+                    );
+                    ui.border(
+                        cx,
+                        bar_y,
+                        search_w,
+                        26.0,
+                        8.0,
+                        if self.volt_extras_search_focused {
+                            accent_hi
+                        } else {
+                            border_c
+                        },
+                    );
+                    let q_disp = if self.volt_extras_search.is_empty() {
+                        "Search mods..."
+                    } else {
+                        self.volt_extras_search.as_str()
+                    };
+                    let q_col = if self.volt_extras_search.is_empty() {
+                        muted_c
+                    } else {
+                        text_c
+                    };
+                    ui.text_clipped(
+                        Face::Regular,
+                        9.2,
+                        cx + 9.0,
+                        bar_y + 7.0,
+                        (search_w - 26.0).max(30.0),
+                        q_col,
+                        q_disp,
+                    );
+                    if !self.volt_extras_search.is_empty() {
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.0,
+                            [cx + search_w - 22.0, bar_y, 20.0, 26.0],
+                            muted_c,
+                            "×",
+                        );
+                    }
+                    let mut px_cur = cx + search_w + 6.0;
+                    for (fi, (&pw_i, &lbl)) in pill_w.iter().zip(pill_labels.iter()).enumerate() {
+                        let sel = if fi < 3 {
+                            self.volt_extras_filter == fi as u8
+                        } else {
+                            self.volt_extras_sort_enabled
+                        };
+                        ui.rounded(
+                            px_cur,
+                            bar_y,
+                            pw_i,
+                            26.0,
+                            7.0,
+                            if sel { accent } else { card_bg },
+                        );
+                        ui.border(
+                            px_cur,
+                            bar_y,
+                            pw_i,
+                            26.0,
+                            7.0,
+                            if sel { accent_hi } else { border_c },
+                        );
+                        ui.centered_fit(
+                            if sel { Face::SemiBold } else { Face::Medium },
+                            8.2,
+                            [px_cur, bar_y, pw_i, 26.0],
+                            if sel { accent_fg } else { text_c },
+                            lbl,
+                        );
+                        px_cur += pw_i + pill_gap;
+                    }
+
+                    let cat_y = body_y + 62.0;
+                    let cat_gap = 4.0;
+                    let cat_w = ((cw - cat_gap * 5.0) / 6.0).max(36.0);
+                    for (ci, cat) in crate::extras::VoltModCategory::TABS.iter().enumerate() {
+                        let bx = cx + ci as f32 * (cat_w + cat_gap);
+                        let sel = self.volt_extras_cat == ci as u8;
+                        ui.rounded(bx, cat_y, cat_w, 22.0, 7.0, if sel { accent } else { card_bg });
+                        ui.border(bx, cat_y, cat_w, 22.0, 7.0, if sel { accent_hi } else { border_c });
+                        ui.centered_fit(
+                            if sel { Face::SemiBold } else { Face::Medium },
+                            8.6,
+                            [bx, cat_y, cat_w, 22.0],
+                            if sel { accent_fg } else { text_c },
+                            cat.label(),
+                        );
+                    }
+
+                    let filtered = crate::volt_extras_ui::filtered_mod_indices_with(
+                        &self.volt_extras,
+                        self.volt_extras_cat,
+                        &self.volt_extras_search,
+                        self.volt_extras_filter,
+                        self.volt_extras_sort_enabled,
+                    );
+                    let list_y = body_y + 92.0;
+                    if filtered.is_empty() {
+                        ui.rounded(cx, list_y, cw, 48.0, 10.0, card_bg);
+                        ui.border(cx, list_y, cw, 48.0, 10.0, border_c);
+                        ui.centered_fit(
+                            Face::Medium,
+                            9.6,
+                            [cx, list_y, cw, 48.0],
+                            muted_c,
+                            "No mods match this search / filter",
+                        );
+                    }
+                    for (pos_i, &mod_idx) in filtered.iter().enumerate() {
+                        let ry = list_y + pos_i as f32 * 68.0;
+                        if ry + 64.0 < body_top || ry > body_top + body_h {
+                            continue;
+                        }
+                        let meta = &crate::extras::VOLT_MODS[usize::from(mod_idx)];
+                        let on = crate::extras::volt_mod_enabled(&self.volt_extras, mod_idx);
+                        ui.rounded(cx, ry, cw, 62.0, 12.0, if on { card_sel } else { card_bg });
+                        ui.border(cx, ry, cw, 62.0, 12.0, if on { accent } else { border_c });
+                        draw_volt_mod_emblem(&mut ui, mod_idx, cx + 10.0, ry + 11.0);
+                        let cfg_r = [cx + cw - 124.0, ry + 16.0, 64.0, 28.0];
+                        let text_x = cx + 58.0;
+                        let max_text_w = (cfg_r[0] - text_x - 8.0).max(40.0);
+                        ui.text_clipped(Face::SemiBold, 10.4, text_x, ry + 10.0, max_text_w, text_c, meta.title);
+                        ui.text_clipped(Face::Regular, 8.4, text_x, ry + 29.0, max_text_w, muted_c, meta.summary);
+
+                        ui.rounded(cfg_r[0], cfg_r[1], cfg_r[2], cfg_r[3], 8.0, sidebar_bg);
+                        ui.border(cfg_r[0], cfg_r[1], cfg_r[2], cfg_r[3], 8.0, border_c);
+                        ui.centered_fit(Face::Medium, 9.0, cfg_r, text_c, "Configure");
+
+                        let sw_x = cx + cw - 52.0;
+                        let sw_y = ry + 19.0;
+                        ui.rounded(
+                            sw_x,
+                            sw_y,
+                            40.0,
+                            22.0,
+                            11.0,
+                            if on { accent } else { well_bg },
+                        );
+                        ui.border(
+                            sw_x,
+                            sw_y,
+                            40.0,
+                            22.0,
+                            11.0,
+                            if on { accent_hi } else { border_c },
+                        );
+                        ui.rounded(
+                            if on { sw_x + 21.0 } else { sw_x + 3.0 },
+                            sw_y + 3.0,
+                            16.0,
+                            16.0,
+                            8.0,
+                            accent_fg,
+                        );
+                    }
+                }
+            }
+            _ => {}
         }
 
         ui.set_clip(None);
@@ -4450,7 +6545,7 @@ impl TouchUi {
 
         // Preset Management Sub-Modal (when self.presets_modal_open == true)
         if self.presets_modal_open {
-            ui.fill(0.0, 0.0, w, h, rgba(5, 4, 12, 195));
+            ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 200));
             let mdw = (w - 24.0).clamp(320.0, 520.0);
             let mdh = (h - 18.0).clamp(248.0, 360.0);
             let mdx = (w - mdw) * 0.5;
@@ -4589,7 +6684,7 @@ impl TouchUi {
 
         // Copy / Edit Preset Name & Description Dialog
         if let Some(dlg) = &self.preset_dialog {
-            ui.fill(0.0, 0.0, w, h, rgba(4, 3, 10, 210));
+            ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 212));
             let mdw = (w - 28.0).clamp(310.0, 480.0);
             let mdh = (h - 16.0).clamp(242.0, 330.0);
             let mdx = (w - mdw) * 0.5;
@@ -4669,14 +6764,14 @@ impl TouchUi {
                 Face::SemiBold,
                 11.0,
                 save_r,
-                text_c,
+                accent_fg,
                 if dlg.is_copy {
                     "Create Independent Preset Copy"
                 } else {
                     "Save Preset Details"
                 },
             );            if dlg.confirm_replace_open {
-                ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, 210));
+                ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 212));
                 let cdw = (w - 36.0).clamp(290.0, 430.0);
                 let cdh = 182.0;
                 let cdx = (w - cdw) * 0.5;
@@ -4719,6 +6814,405 @@ impl TouchUi {
             }
         }
 
+        // Volt+ Extras Waypoint Manager Sub-Modal
+        if self.volt_waypoint_manager {
+            ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 205));
+            let mdw = (w - 24.0).clamp(310.0, 540.0);
+            let mdh = (h - 24.0).clamp(235.0, 350.0);
+            let mdx = (w - mdw) * 0.5;
+            let mdy = (h - mdh) * 0.5;
+            ui.rounded(mdx, mdy, mdw, mdh, 16.0, rgba(0, 0, 0, 248));
+            ui.border(mdx, mdy, mdw, mdh, 16.0, accent);
+            let total = self.volt_waypoints_snapshot.len();
+            ui.text(
+                Face::SemiBold,
+                12.5,
+                mdx + 14.0,
+                mdy + 12.0,
+                text_c,
+                &format!("Waypoint Manager  •  {total} saved"),
+            );
+            let close_r = [mdx + mdw - 72.0, mdy + 10.0, 58.0, 26.0];
+            ui.rounded(close_r[0], close_r[1], close_r[2], close_r[3], 8.0, card_bg);
+            ui.border(close_r[0], close_r[1], close_r[2], close_r[3], 8.0, border_c);
+            ui.centered_fit(Face::SemiBold, 9.5, close_r, text_c, "Close");
+
+            let top_y = mdy + 42.0;
+            let btn_w = (mdw - 40.0) / 3.0;
+            for (bi, (lbl, fill_c)) in [
+                ("+ Add Here", accent),
+                ("Clear Deaths", card_sel),
+                ("Clear All", card_bg),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let bx = mdx + 14.0 + bi as f32 * (btn_w + 6.0);
+                ui.rounded(bx, top_y, btn_w, 26.0, 8.0, fill_c);
+                ui.border(bx, top_y, btn_w, 26.0, 8.0, border_c);
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.2,
+                    [bx, top_y, btn_w, 26.0],
+                    if bi == 0 { accent_fg } else { text_c },
+                    lbl,
+                );
+            }
+
+            let per_page = 4usize;
+            let pages = total.div_ceil(per_page).max(1);
+            let page = self.volt_waypoints_page.min(pages - 1);
+            let list_y = top_y + 34.0;
+            if total == 0 {
+                ui.centered_fit(
+                    Face::Regular,
+                    10.2,
+                    [mdx + 14.0, list_y + 28.0, mdw - 28.0, 32.0],
+                    muted_c,
+                    "No waypoints saved yet. Tap '+ Add Here' to bookmark this spot.",
+                );
+            } else {
+                let start = page * per_page;
+                let end = (start + per_page).min(total);
+                for (slot_i, wp) in self.volt_waypoints_snapshot[start..end].iter().enumerate() {
+                    let ry = list_y + slot_i as f32 * 46.0;
+                    ui.rounded(mdx + 14.0, ry, mdw - 28.0, 40.0, 10.0, card_bg);
+                    ui.border(mdx + 14.0, ry, mdw - 28.0, 40.0, 10.0, border_c);
+                    ui.rounded(mdx + 22.0, ry + 11.0, 10.0, 18.0, 4.0, wp.color);
+
+                    let del_r = [mdx + mdw - 68.0, ry + 7.0, 54.0, 26.0];
+                    let share_r = [del_r[0] - 54.0, ry + 7.0, 48.0, 26.0];
+                    let col_r = [share_r[0] - 32.0, ry + 7.0, 26.0, 26.0];
+                    let tx = mdx + 40.0;
+                    let tw = (col_r[0] - tx - 8.0).max(40.0);
+                    let tag = if wp.is_death { " [Death]" } else { "" };
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        10.0,
+                        tx,
+                        ry + 5.0,
+                        tw,
+                        text_c,
+                        &format!("{}{}", wp.name, tag),
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.4,
+                        tx,
+                        ry + 21.0,
+                        tw,
+                        muted_c,
+                        &format!(
+                            "{}, {}, {}  •  {}",
+                            wp.coords[0], wp.coords[1], wp.coords[2], wp.dim_label
+                        ),
+                    );
+                    ui.rounded(col_r[0], col_r[1], col_r[2], col_r[3], 7.0, wp.color);
+                    ui.border(col_r[0], col_r[1], col_r[2], col_r[3], 7.0, border_c);
+                    ui.rounded(share_r[0], share_r[1], share_r[2], share_r[3], 7.0, card_sel);
+                    ui.border(share_r[0], share_r[1], share_r[2], share_r[3], 7.0, border_c);
+                    ui.centered_fit(Face::Medium, 8.6, share_r, text_c, "Share");
+                    ui.rounded(del_r[0], del_r[1], del_r[2], del_r[3], 7.0, rgba(90, 26, 26, 230));
+                    ui.border(del_r[0], del_r[1], del_r[2], del_r[3], 7.0, rgba(235, 96, 96, 220));
+                    ui.centered_fit(Face::SemiBold, 8.8, del_r, rgba(255, 220, 220, 255), "Delete");
+                }
+            }
+            let pager_y = mdy + mdh - 34.0;
+            let prev_r = [mdx + 14.0, pager_y, 74.0, 24.0];
+            let next_r = [mdx + mdw - 88.0, pager_y, 74.0, 24.0];
+            ui.rounded(prev_r[0], prev_r[1], prev_r[2], prev_r[3], 7.0, card_bg);
+            ui.border(prev_r[0], prev_r[1], prev_r[2], prev_r[3], 7.0, border_c);
+            ui.centered_fit(Face::Medium, 8.8, prev_r, if page > 0 { text_c } else { muted_c }, "< Prev");
+            ui.centered_fit(
+                Face::Regular,
+                8.8,
+                [mdx + 94.0, pager_y, mdw - 188.0, 24.0],
+                muted_c,
+                &format!("Page {} / {}", page + 1, pages),
+            );
+            ui.rounded(next_r[0], next_r[1], next_r[2], next_r[3], 7.0, card_bg);
+            ui.border(next_r[0], next_r[1], next_r[2], next_r[3], 7.0, border_c);
+            ui.centered_fit(
+                Face::Medium,
+                8.8,
+                next_r,
+                if page + 1 < pages { text_c } else { muted_c },
+                "Next >",
+            );
+        }
+
+        // Volt+ Extras Block Outline Color Customizer Sub-Modal
+        if self.volt_block_outline_color_modal {
+            ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 205));
+            let mdw = (w - 20.0).clamp(310.0, 560.0);
+            let mdh = (h - 20.0).clamp(250.0, 360.0);
+            let mdx = (w - mdw) * 0.5;
+            let mdy = (h - mdh) * 0.5;
+            ui.rounded(mdx, mdy, mdw, mdh, 16.0, rgba(0, 0, 0, 248));
+            ui.border(mdx, mdy, mdw, mdh, 16.0, accent);
+
+            ui.text(
+                Face::SemiBold,
+                12.5,
+                mdx + 14.0,
+                mdy + 12.0,
+                text_c,
+                "Block Outline Color",
+            );
+            let done_r = [mdx + mdw - 72.0, mdy + 10.0, 58.0, 26.0];
+            let reset_r = [mdx + mdw - 134.0, mdy + 10.0, 56.0, 26.0];
+            ui.rounded(reset_r[0], reset_r[1], reset_r[2], reset_r[3], 8.0, card_bg);
+            ui.border(reset_r[0], reset_r[1], reset_r[2], reset_r[3], 8.0, border_c);
+            ui.centered_fit(Face::Medium, 9.2, reset_r, text_c, "Reset");
+            ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 8.0, accent);
+            ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 8.0, accent_hi);
+            ui.centered_fit(Face::SemiBold, 9.5, done_r, accent_fg, "Done");
+
+            let lx = mdx + 14.0;
+            let lw = (mdw * 0.34).clamp(112.0, 174.0);
+            let ly = mdy + 44.0;
+            let rx = lx + lw + 12.0;
+            let rw = (mdx + mdw - 14.0 - rx).max(150.0);
+            let ry = mdy + 44.0;
+            let bo = &self.volt_extras.blocks_outline;
+
+            // Left column: live block outline + fill preview box
+            ui.rounded(lx, ly, lw, 108.0, 12.0, well_bg);
+            ui.border(lx, ly, lw, 108.0, 12.0, border_c);
+            let box_sz = 56.0;
+            let bx = lx + (lw - box_sz) * 0.5;
+            let by = ly + 12.0;
+            // Textured grass/stone-like block preview tile
+            ui.rounded(bx, by, box_sz, box_sz, 4.0, rgba(72, 76, 84, 255));
+            ui.rounded(bx, by, box_sz, 16.0, 4.0, rgba(76, 138, 66, 255));
+            let live_rgb = bo.active_rgb(0.8);
+            let live_a = (f32::from(bo.alpha_pct) * 2.55).round().clamp(24.0, 255.0) as u8;
+            let live_abgr = crate::extras::BlocksOutlineConfig::to_abgr(live_rgb, live_a);
+            if bo.fill_overlay {
+                let fill_rgb = bo.active_fill_rgb(0.8);
+                let fill_a = (f32::from(bo.fill_alpha_pct) * 2.55)
+                    .round()
+                    .clamp(12.0, 220.0) as u8;
+                let fill_abgr = crate::extras::BlocksOutlineConfig::to_abgr(fill_rgb, fill_a);
+                ui.rounded(bx, by, box_sz, box_sz, 4.0, fill_abgr);
+            }
+            if bo.high_contrast_backing {
+                ui.stroke_rounded(
+                    bx - 1.5,
+                    by - 1.5,
+                    box_sz + 3.0,
+                    box_sz + 3.0,
+                    4.0,
+                    (f32::from(bo.line_width) * 0.6).clamp(1.5, 5.0) + 2.0,
+                    rgba(0, 0, 0, 255),
+                );
+            }
+            ui.stroke_rounded(
+                bx,
+                by,
+                box_sz,
+                box_sz,
+                4.0,
+                (f32::from(bo.line_width) * 0.6).clamp(1.2, 5.5),
+                live_abgr,
+            );
+
+            let active_rgb = if self.volt_block_outline_edit_fill {
+                bo.active_fill_rgb(0.8)
+            } else {
+                bo.active_rgb(0.8)
+            };
+            let [cr, cg, cb] = crate::extras::BlocksOutlineConfig::rgb_bytes(active_rgb);
+            let active_a = if self.volt_block_outline_edit_fill {
+                bo.fill_alpha_pct
+            } else {
+                bo.alpha_pct
+            };
+            let hex_lbl = if !self.volt_block_outline_edit_fill && bo.rainbow {
+                format!("RAINBOW • {active_a}%")
+            } else {
+                format!(
+                    "{} • {cr},{cg},{cb}",
+                    crate::extras::BlocksOutlineConfig::hex_string(active_rgb)
+                )
+            };
+            ui.centered_fit(
+                Face::SemiBold,
+                9.0,
+                [lx + 4.0, ly + 76.0, lw - 8.0, 24.0],
+                text_c,
+                &hex_lbl,
+            );
+
+            // Target selector pills: Outline vs Fill
+            let tab_w = (lw - 6.0) * 0.5;
+            for (ti, (lbl, is_fill)) in [("Outline", false), ("Fill", true)].into_iter().enumerate()
+            {
+                let tr = [lx + ti as f32 * (tab_w + 6.0), ly + 116.0, tab_w, 26.0];
+                let active = self.volt_block_outline_edit_fill == is_fill;
+                ui.rounded(
+                    tr[0],
+                    tr[1],
+                    tr[2],
+                    tr[3],
+                    8.0,
+                    if active { accent } else { card_bg },
+                );
+                ui.border(
+                    tr[0],
+                    tr[1],
+                    tr[2],
+                    tr[3],
+                    8.0,
+                    if active { accent_hi } else { border_c },
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.0,
+                    tr,
+                    if active { accent_fg } else { text_c },
+                    lbl,
+                );
+            }
+            let opt1_r = [lx, ly + 148.0, lw, 26.0];
+            let opt1_on = if self.volt_block_outline_edit_fill {
+                bo.fill_match_outline
+            } else {
+                bo.rainbow
+            };
+            let opt1_lbl = if self.volt_block_outline_edit_fill {
+                if opt1_on { "Match Outline: ON" } else { "Match Outline: OFF" }
+            } else if opt1_on {
+                "Rainbow: ON"
+            } else {
+                "Rainbow: OFF"
+            };
+            ui.rounded(
+                opt1_r[0],
+                opt1_r[1],
+                opt1_r[2],
+                opt1_r[3],
+                8.0,
+                if opt1_on { card_sel } else { card_bg },
+            );
+            ui.border(
+                opt1_r[0],
+                opt1_r[1],
+                opt1_r[2],
+                opt1_r[3],
+                8.0,
+                if opt1_on { accent } else { border_c },
+            );
+            ui.centered_fit(Face::Medium, 8.8, opt1_r, text_c, opt1_lbl);
+
+            let opt2_r = [lx, ly + 178.0, lw, 26.0];
+            ui.rounded(
+                opt2_r[0],
+                opt2_r[1],
+                opt2_r[2],
+                opt2_r[3],
+                8.0,
+                if bo.fill_overlay { card_sel } else { card_bg },
+            );
+            ui.border(
+                opt2_r[0],
+                opt2_r[1],
+                opt2_r[2],
+                opt2_r[3],
+                8.0,
+                if bo.fill_overlay { accent } else { border_c },
+            );
+            ui.centered_fit(
+                Face::Medium,
+                8.8,
+                opt2_r,
+                text_c,
+                if bo.fill_overlay {
+                    "Fill Overlay: ON"
+                } else {
+                    "Fill Overlay: OFF"
+                },
+            );
+
+            // Right column: 12 Quick Color Swatches + R / G / B / Opacity sliders
+            let sw_gap = 5.0;
+            let sw_w = (rw - sw_gap * 5.0) / 6.0;
+            let sw_h = 26.0;
+            let selected_rgb = if self.volt_block_outline_edit_fill {
+                bo.fill_color_rgb & 0x00FF_FFFF
+            } else {
+                bo.color_rgb & 0x00FF_FFFF
+            };
+            for (i, &(rgb, _name)) in BLOCK_OUTLINE_SWATCHES.iter().enumerate() {
+                let col = (i % 6) as f32;
+                let row = (i / 6) as f32;
+                let sx = rx + col * (sw_w + sw_gap);
+                let sy = ry + row * (sw_h + 5.0);
+                let sw_abgr = crate::extras::BlocksOutlineConfig::to_abgr(rgb, 255);
+                ui.rounded(sx, sy, sw_w, sw_h, 7.0, sw_abgr);
+                let is_sel = selected_rgb == rgb
+                    && (!self.volt_block_outline_edit_fill || !bo.fill_match_outline)
+                    && (self.volt_block_outline_edit_fill || !bo.rainbow);
+                ui.stroke_rounded(
+                    sx,
+                    sy,
+                    sw_w,
+                    sw_h,
+                    7.0,
+                    if is_sel { 2.4 } else { 1.0 },
+                    if is_sel {
+                        rgba(255, 255, 255, 255)
+                    } else {
+                        border_c
+                    },
+                );
+            }
+
+            let sl_y0 = ry + 68.0;
+            let sliders: [(&str, f32, u32, String); 4] = [
+                ("Red", f32::from(cr) / 255.0, rgba(235, 72, 72, 255), format!("{cr}")),
+                ("Green", f32::from(cg) / 255.0, rgba(64, 210, 108, 255), format!("{cg}")),
+                ("Blue", f32::from(cb) / 255.0, rgba(66, 152, 250, 255), format!("{cb}")),
+                (
+                    "Opacity",
+                    if self.volt_block_outline_edit_fill {
+                        (f32::from(bo.fill_alpha_pct) - 5.0) / 75.0
+                    } else {
+                        (f32::from(bo.alpha_pct) - 10.0) / 90.0
+                    },
+                    accent,
+                    format!("{active_a}%"),
+                ),
+            ];
+            for (ch, (lbl, frac, bar_c, val_txt)) in sliders.into_iter().enumerate() {
+                let sy = sl_y0 + ch as f32 * 34.0;
+                ui.text(Face::Medium, 9.0, rx, sy, text_c, lbl);
+                let vw = ui.measure(Face::SemiBold, 9.0, &val_txt);
+                ui.text(Face::SemiBold, 9.0, rx + rw - vw, sy, muted_c, &val_txt);
+                let bar_y = sy + 13.0;
+                ui.rounded(rx, bar_y, rw, 12.0, 6.0, well_bg);
+                let fill_w = (rw * frac.clamp(0.0, 1.0)).max(10.0);
+                ui.rounded(rx, bar_y, fill_w, 12.0, 6.0, bar_c);
+                ui.border(rx, bar_y, rw, 12.0, 6.0, border_c);
+                let knob_x = (rx + rw * frac.clamp(0.0, 1.0) - 6.0).clamp(rx, rx + rw - 12.0);
+                ui.rounded(knob_x, bar_y - 2.0, 12.0, 16.0, 6.0, rgba(255, 255, 255, 255));
+            }
+        }
+
+        // Volt+ Extras Mod Keybind Picker Sub-Modal (same picker UI as Controls)
+        if let Some((_mod_id, _is_use, step)) = self.volt_key_picker {
+            draw_input_picker_modal(
+                &mut ui,
+                w,
+                h,
+                step,
+                self.custom_kb_scroll_x,
+                false,
+                false,
+                true,
+            );
+        }
+
         // Send Custom Input Picker Sub-Modal
         if self.custom_input_picker != crate::touch::PickerStep::None {
             draw_input_picker_modal(
@@ -4729,6 +7223,7 @@ impl TouchUi {
                 self.custom_kb_scroll_x,
                 true,
                 false,
+                true,
             );
         }
 
@@ -4745,8 +7240,8 @@ fn push_undo_snapshot(ed: &mut crate::touch::Editor, current: &crate::touch::Set
 }
 
 fn duplicate_selected_editor_button(ed: &mut crate::touch::Editor, tc: &mut crate::touch::TouchControls) {
-    if tc.settings.custom_buttons.len() >= 32 {
-        ed.status_msg = Some("Maximum of 32 custom buttons reached.".into());
+    if tc.settings.custom_buttons.len() >= 256 {
+        ed.status_msg = Some("Maximum of 256 custom buttons reached.".into());
         return;
     }
     if let Some(idx) = ed.selected_custom {
@@ -4898,6 +7393,38 @@ fn draw_button_icon_and_label(
             );
         }
     } else {
+        let trimmed = label.trim();
+        if matches!(
+            trimmed,
+            "⬛" | "⬜" | "■" | "□" | "◼" | "◻" | "▪" | "▫"
+        ) {
+            let alpha = ((fg_col >> 24) & 0xFF) as f32 / 255.0;
+            let sz = (rh.min(rw) * 0.24).clamp(10.0, 18.0);
+            let sx = rx + (rw - sz) * 0.5;
+            let sy = ry + (rh - sz) * 0.5;
+            let rad = (sz * 0.18).max(2.0);
+            let a_u8 = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            match trimmed {
+                "⬛" | "◼" | "▪" => {
+                    ui.rounded(sx, sy, sz, sz, rad, rgba(28, 30, 36, a_u8));
+                    ui.border(
+                        sx,
+                        sy,
+                        sz,
+                        sz,
+                        rad,
+                        rgba(195, 200, 212, (alpha * 130.0).round() as u8),
+                    );
+                }
+                "⬜" | "◻" | "▫" | "■" => {
+                    ui.rounded(sx, sy, sz, sz, rad, fg_col);
+                }
+                _ => {
+                    ui.border(sx, sy, sz, sz, rad, fg_col);
+                }
+            }
+            return;
+        }
         ui.centered_fit(
             crate::ui_theme::Face::SemiBold,
             (rh * 0.30).clamp(9.5, 14.5),
@@ -5271,7 +7798,10 @@ pub fn draw_hud_editor(
     ui.fill(0.0, h * 0.5, w, 1.0, rgba(154, 123, 255, 38));
 
     // JoystickMoveArea visual zone indicator when Move is selected
-    if ed.selected == Some(Control::Move) && ed.selected_custom.is_none() {
+    if ed.selected == Some(Control::Move)
+        && ed.selected_custom.is_none()
+        && tc.visible(Control::Move)
+    {
         let zone = match tc.settings.joystick_style.move_area {
             JoystickMoveArea::MidBottomLeft => Some([0.0, h * 0.35, w * 0.45, h * 0.65]),
             JoystickMoveArea::RightSideAnywhere => Some([w * 0.50, 0.0, w * 0.50, h]),
@@ -5409,6 +7939,9 @@ pub fn draw_hud_editor(
                 "HIDDEN",
             );
         }
+        if ed.apply_all && !is_sel && vis {
+            ui.stroke_rounded(rx - 1.5, ry - 1.5, rw + 3.0, rh + 3.0, 5.0, 1.2, color::with_alpha(accent, 0.72));
+        }
         if is_sel {
             selected_rect_and_title = Some(([rx, ry, rw, rh], tc.settings.control_label(c).to_owned()));
         }
@@ -5463,6 +7996,9 @@ pub fn draw_hud_editor(
             );
         }
 
+        if ed.apply_all && !is_sel {
+            ui.stroke_rounded(rx - 1.5, ry - 1.5, rw + 3.0, rh + 3.0, 5.0, 1.2, color::with_alpha(accent, 0.72));
+        }
         if is_sel {
             selected_rect_and_title = Some(([rx, ry, rw, rh], format!("Button: {label}")));
         }
@@ -5515,8 +8051,8 @@ pub fn draw_hud_editor(
         );
     }
 
-    // 6. Material 3 Moveable Floating Menu Pod with Direct Grid Snap Toggle (`492x48dp`)
-    let pod_w = if ed.pod_expanded { 492.0 } else { 52.0 };
+    // 6. Material 3 Moveable Floating Menu Pod with Select All & Direct Grid Snap Toggle
+    let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
     let pod_h = 48.0;
     let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
     let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
@@ -5561,14 +8097,20 @@ pub fn draw_hud_editor(
         } else {
             "Grid"
         };
-        let items: [(Option<Icon>, &str, f32, bool, bool); 7] = [
+        let all_lbl = if ed.apply_all {
+            "All: ON"
+        } else {
+            "Select All"
+        };
+        let items: [(Option<Icon>, &str, f32, bool, bool); 8] = [
             (Some(Icon::Undo), "", 38.0, !ed.undo_stack.is_empty(), false),
             (Some(Icon::Redo), "", 38.0, !ed.redo_stack.is_empty(), false),
-            (Some(Icon::Gear), "Props", 68.0, true, ed.props_open),
-            (Some(Icon::Crosshair), grid_lbl, 74.0, true, tc.settings.snap_to_grid),
-            (Some(Icon::Plus), "Add", 58.0, true, false),
-            (Some(Icon::Plus), "Copy", 60.0, can_copy, false),
-            (Some(Icon::Check), "Save", 64.0, true, true),
+            (Some(Icon::Gear), "Props", 64.0, true, ed.props_open),
+            (Some(Icon::Check), all_lbl, 80.0, true, ed.apply_all),
+            (Some(Icon::Crosshair), grid_lbl, 72.0, true, tc.settings.snap_to_grid),
+            (Some(Icon::Plus), "Add", 56.0, true, false),
+            (Some(Icon::Plus), "Copy", 58.0, can_copy, false),
+            (Some(Icon::Check), "Save", 62.0, true, true),
         ];
         let mut ix = pod_x + 50.0;
         for (ic, lbl, iw, enabled, hi) in items {
@@ -5682,7 +8224,6 @@ pub fn draw_hud_editor(
 
     // 7. Step 1 / Step 2 Mouse vs Keyboard Horizontal Picker Modal
     if ed.picker_step != PickerStep::None {
-        let mcpe_excl = tc.settings.control_style == ControlStyle::Mcpe;
         draw_input_picker_modal(
             &mut ui,
             w,
@@ -5690,7 +8231,8 @@ pub fn draw_hud_editor(
             ed.picker_step,
             ed.kb_scroll_x,
             false,
-            mcpe_excl,
+            false,
+            false,
         );
         ui.finish();
         return;
@@ -5719,9 +8261,14 @@ pub fn draw_hud_editor(
         ui.rounded(dx, dy, dw, dh, 12.0, st_outer);
         ui.border(dx, dy, dw, dh, 12.0, st_border);
 
-        let is_joystick = ed.selected == Some(Control::Move) && ed.selected_custom.is_none();
+        let is_joystick = !ed.apply_all && ed.selected == Some(Control::Move) && ed.selected_custom.is_none();
         let is_mcpe_mode = tc.settings.control_style == ControlStyle::Mcpe;
-        let (header_txt, sub_txt) = if is_joystick {
+        let (header_txt, sub_txt) = if ed.apply_all {
+            (
+                "ALL CONTROLS — Select All ON".to_owned(),
+                "Every color, opacity, shape, stroke, icon & size edit applies to all controls",
+            )
+        } else if is_joystick {
             (
                 "Joystick & Analog Base Inspector".to_owned(),
                 "Customize stick knob, analog base ring, active zone & visibility",
@@ -5736,7 +8283,7 @@ pub fn draw_hud_editor(
             if is_mcpe_mode {
                 (
                     format!("MCPE Custom Button — {lbl}"),
-                    "Exclusive Binding (Keyboard OR Mouse) • Icon, style & geometry",
+                    "Multi-Event Mapping (up to 4 slots) • Icon, style & geometry",
                 )
             } else {
                 (
@@ -6764,125 +9311,57 @@ pub fn draw_hud_editor(
                 }
                 _ => {
                     // Button Tab 2: Events, Behavior Toggles & Visibility Checkboxes
-                    if is_mcpe_mode && ed.selected_custom.is_some() {
-                        let cur_tok = ed
-                            .selected_custom
-                            .and_then(|idx| tc.settings.custom_buttons.get(idx))
-                            .map(|b| b.key.as_str())
-                            .unwrap_or("");
-                        let is_kb = CustomButton::is_keyboard_binding(cur_tok);
-                        let is_ms = CustomButton::is_mouse_binding(cur_tok);
-                        let kb_lbl = if is_kb {
-                            format!(
-                                "Active: {}",
-                                crate::touch::custom::friendly_token_name(cur_tok)
-                            )
-                        } else {
-                            "Inactive (Cleared)".to_owned()
-                        };
-                        let ms_lbl = if is_ms {
-                            format!(
-                                "Active: {}",
-                                crate::touch::custom::friendly_token_name(cur_tok)
-                            )
-                        } else {
-                            "Inactive (Cleared)".to_owned()
-                        };
-                        let half_w = (ww - 24.0 - 8.0) * 0.5;
-                        for (ci, (title, status, active)) in [
-                            ("KEYBOARD BINDING (EXCLUSIVE)", kb_lbl.as_str(), is_kb),
-                            ("MOUSE / ACTION BINDING (EXCLUSIVE)", ms_lbl.as_str(), is_ms),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            let ex = wx + 12.0 + ci as f32 * (half_w + 8.0);
-                            ui.rounded(
-                                ex,
-                                body_y,
-                                half_w,
-                                42.0,
-                                12.0,
-                                if active { st_cyan_soft } else { st_card },
-                            );
-                            ui.border(
-                                ex,
-                                body_y,
-                                half_w,
-                                42.0,
-                                12.0,
-                                if active { st_cyan } else { st_border },
-                            );
-                            ui.centered_fit(
-                                Face::SemiBold,
-                                8.8,
-                                [ex + 4.0, body_y + 4.0, half_w - 8.0, 16.0],
-                                if active { st_cyan } else { st_muted },
-                                title,
-                            );
-                            ui.centered_fit(
-                                Face::SemiBold,
-                                10.2,
-                                [ex + 4.0, body_y + 20.0, half_w - 8.0, 18.0],
-                                if active { st_text } else { st_muted },
-                                status,
-                            );
-                        }
-                    } else {
-                        let ew = (ww - 24.0 - 30.0) / 4.0;
-                        for slot in 0..4 {
-                            let ex = wx + 12.0 + slot as f32 * (ew + 10.0);
-                            let tok_name = if let Some(idx) = ed.selected_custom {
-                                tc.settings
-                                    .custom_buttons
-                                    .get(idx)
-                                    .map(|b| {
-                                        crate::touch::custom::friendly_token_name(
-                                            b.event_slot(slot),
-                                        )
-                                    })
-                                    .unwrap_or_else(|| "Unassigned".into())
-                            } else if let Some(c) = ed.selected {
-                                if slot == 0 {
-                                    c.name().to_owned()
-                                } else {
-                                    "Built-in".to_owned()
-                                }
+                    let ew = (ww - 24.0 - 30.0) / 4.0;
+                    for slot in 0..4 {
+                        let ex = wx + 12.0 + slot as f32 * (ew + 10.0);
+                        let tok_name = if let Some(idx) = ed.selected_custom {
+                            tc.settings
+                                .custom_buttons
+                                .get(idx)
+                                .map(|b| {
+                                    crate::touch::custom::friendly_token_name(b.event_slot(slot))
+                                })
+                                .unwrap_or_else(|| "Unassigned".into())
+                        } else if let Some(c) = ed.selected {
+                            if slot == 0 {
+                                crate::touch::custom::friendly_token_name(c.default_binding_token())
                             } else {
-                                "Unassigned".into()
-                            };
-                            let has_binding = tok_name != "Unassigned" && tok_name != "None";
-                            ui.rounded(
-                                ex,
-                                body_y,
-                                ew,
-                                42.0,
-                                8.0,
-                                if has_binding { st_cyan_soft } else { st_card },
-                            );
-                            ui.border(
-                                ex,
-                                body_y,
-                                ew,
-                                42.0,
-                                8.0,
-                                if has_binding { st_cyan } else { st_border },
-                            );
-                            ui.centered_fit(
-                                Face::SemiBold,
-                                8.8,
-                                [ex + 6.0, body_y + 4.0, ew - 12.0, 16.0],
-                                if has_binding { st_cyan } else { st_muted },
-                                &format!("EVENT SLOT #{}", slot + 1),
-                            );
-                            ui.centered_fit(
-                                Face::SemiBold,
-                                10.2,
-                                [ex + 6.0, body_y + 20.0, ew - 12.0, 18.0],
-                                st_text,
-                                &tok_name,
-                            );
-                        }
+                                "Unassigned".to_owned()
+                            }
+                        } else {
+                            "Unassigned".into()
+                        };
+                        let has_binding = tok_name != "Unassigned" && tok_name != "None";
+                        ui.rounded(
+                            ex,
+                            body_y,
+                            ew,
+                            42.0,
+                            8.0,
+                            if has_binding { st_cyan_soft } else { st_card },
+                        );
+                        ui.border(
+                            ex,
+                            body_y,
+                            ew,
+                            42.0,
+                            8.0,
+                            if has_binding { st_cyan } else { st_border },
+                        );
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            8.8,
+                            [ex + 6.0, body_y + 4.0, ew - 12.0, 16.0],
+                            if has_binding { st_cyan } else { st_muted },
+                            &format!("EVENT SLOT #{}", slot + 1),
+                        );
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.2,
+                            [ex + 6.0, body_y + 20.0, ew - 12.0, 18.0],
+                            st_text,
+                            &tok_name,
+                        );
                     }
 
                     let by = body_y + 54.0;
@@ -7603,7 +10082,32 @@ fn apply_props_slider(
         (1, 5) => pl.height_ratio = (0.50 + t * 1.50).clamp(0.50, 2.00),
         _ => {}
     };
-    if let Some(idx) = ed.selected_custom {
+    if ed.apply_all {
+        for slot_pl in &mut tc.settings.layouts[mode_idx] {
+            apply_pl(slot_pl);
+        }
+        for btn in &mut tc.settings.custom_buttons {
+            for m in 0..3 {
+                apply_pl(&mut btn.layouts[m]);
+            }
+        }
+        match (tab, index) {
+            (0, 0) => {
+                let op = ((t * 100.0).round() / 100.0).clamp(0.0, 1.0);
+                tc.settings.joystick_style.base_opacity = op;
+                tc.settings.joystick_style.stick_opacity = op;
+            }
+            (1, 0) => {
+                let st = ((t * 16.0).round() * 0.5).clamp(0.0, 8.0);
+                tc.settings.joystick_style.base_stroke = st;
+                tc.settings.joystick_style.stick_stroke = st;
+            }
+            (1, 1) => {
+                tc.settings.joystick_style.base_roundness = (t * 50.0).round().clamp(0.0, 50.0);
+            }
+            _ => {}
+        }
+    } else if let Some(idx) = ed.selected_custom {
         if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
             for m in 0..3 {
                 apply_pl(&mut btn.layouts[m]);
@@ -7643,7 +10147,7 @@ pub fn touch_hud_editor(
                 if drag_id == id {
                     match kind {
                         EditorDragKind::FloatingPod { offset, mut moved } => {
-                            let pod_w = if ed.pod_expanded { 492.0 } else { 52.0 };
+                            let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
                             let cur_x = (tc.settings.floating_menu_pos[0] * w)
                                 .clamp(8.0, (w - pod_w - 8.0).max(8.0));
                             let cur_y = (tc.settings.floating_menu_pos[1] * h)
@@ -7684,7 +10188,6 @@ pub fn touch_hud_editor(
                                 if !moved
                                     && let PickerStep::Keyboard { event_slot } = ed.picker_step
                                 {
-                                    let is_mcpe = tc.settings.control_style == ControlStyle::Mcpe;
                                     let dh = (h - 20.0).clamp(235.0, 340.0);
                                     let dx = (w - dw) * 0.5;
                                     let dy = (h - dh) * 0.5;
@@ -7708,36 +10211,23 @@ pub fn touch_hud_editor(
                                                     && let Some(btn) =
                                                         tc.settings.custom_buttons.get_mut(idx)
                                                 {
-                                                    if is_mcpe {
-                                                        btn.set_exclusive_binding(
-                                                            (*tok).to_owned(),
-                                                        );
+                                                    btn.set_event_slot(
+                                                        event_slot,
+                                                        (*tok).to_owned(),
+                                                    );
+                                                    if event_slot == 0
+                                                        && (btn.custom_label.is_empty()
+                                                            || btn.custom_label == "BTN")
+                                                    {
                                                         btn.custom_label = (*lbl).to_owned();
-                                                    } else {
-                                                        btn.set_event_slot(
-                                                            event_slot,
-                                                            (*tok).to_owned(),
-                                                        );
-                                                        if event_slot == 0
-                                                            && (btn.custom_label.is_empty()
-                                                                || btn.custom_label == "BTN")
-                                                        {
-                                                            btn.custom_label = (*lbl).to_owned();
-                                                        }
                                                     }
                                                     let _ = tc.settings.save();
                                                 }
                                                 ed.picker_step = PickerStep::None;
-                                                ed.status_msg = Some(if is_mcpe {
-                                                    format!(
-                                                        "Bound key '{lbl}' (exclusive — mouse binding cleared)."
-                                                    )
-                                                } else {
-                                                    format!(
-                                                        "Assigned key '{lbl}' to Event Slot #{}.",
-                                                        event_slot + 1
-                                                    )
-                                                });
+                                                ed.status_msg = Some(format!(
+                                                    "Assigned key '{lbl}' to Event Slot #{}.",
+                                                    event_slot + 1
+                                                ));
                                                 tc.clicked = true;
                                                 break;
                                             }
@@ -8026,7 +10516,6 @@ pub fn touch_hud_editor(
 
         // 2. If Mouse vs Keyboard Picker Modal is open:
         if ed.picker_step != PickerStep::None {
-            let is_mcpe = tc.settings.control_style == ControlStyle::Mcpe;
             match ed.picker_step {
                 PickerStep::AskInputType { event_slot } => {
                     let dw = (w - 36.0).clamp(270.0, 440.0);
@@ -8056,11 +10545,7 @@ pub fn touch_hud_editor(
                         if let Some(idx) = ed.selected_custom
                             && let Some(btn) = tc.settings.custom_buttons.get_mut(idx)
                         {
-                            if is_mcpe {
-                                btn.set_exclusive_binding("key.keyboard.unknown".into());
-                            } else {
-                                btn.set_event_slot(event_slot, String::new());
-                            }
+                            btn.set_event_slot(event_slot, String::new());
                             let _ = tc.settings.save();
                         }
                         ed.picker_step = PickerStep::None;
@@ -8137,15 +10622,7 @@ pub fn touch_hud_editor(
                             if let Some(idx) = ed.selected_custom
                                 && let Some(btn) = tc.settings.custom_buttons.get_mut(idx)
                             {
-                                if is_mcpe {
-                                    // Strict single-binding exclusivity in MCPE mode:
-                                    // selecting a mouse binding clears any keyboard binding.
-                                    btn.set_exclusive_binding((*tok).to_owned());
-                                    btn.custom_label =
-                                        crate::touch::custom::friendly_token_name(tok);
-                                } else {
-                                    btn.set_event_slot(event_slot, (*tok).to_owned());
-                                }
+                                btn.set_event_slot(event_slot, (*tok).to_owned());
                                 if *tok == "mouse.look" {
                                     for l in &mut btn.layouts {
                                         l.passthrough = true;
@@ -8154,11 +10631,10 @@ pub fn touch_hud_editor(
                                 let _ = tc.settings.save();
                             }
                             ed.picker_step = PickerStep::None;
-                            ed.status_msg = Some(if is_mcpe {
-                                format!("Bound '{lbl}' (exclusive — keyboard binding cleared).")
-                            } else {
-                                format!("Assigned '{lbl}' to Event Slot #{}.", event_slot + 1)
-                            });
+                            ed.status_msg = Some(format!(
+                                "Assigned '{lbl}' to Event Slot #{}.",
+                                event_slot + 1
+                            ));
                             tc.clicked = true;
                             return false;
                         }
@@ -8518,7 +10994,16 @@ pub fn touch_hud_editor(
                 |tc: &mut crate::touch::TouchControls,
                  ed: &crate::touch::Editor,
                  f: &dyn Fn(&mut crate::touch::Placement)| {
-                    if let Some(idx) = ed.selected_custom {
+                    if ed.apply_all {
+                        for slot_pl in &mut tc.settings.layouts[mode_idx] {
+                            f(slot_pl);
+                        }
+                        for btn in &mut tc.settings.custom_buttons {
+                            for m in 0..3 {
+                                f(&mut btn.layouts[m]);
+                            }
+                        }
+                    } else if let Some(idx) = ed.selected_custom {
                         if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
                             for m in 0..3 {
                                 f(&mut btn.layouts[m]);
@@ -8798,53 +11283,43 @@ pub fn touch_hud_editor(
                     }
                 }
                 _ => {
-                    if tc.settings.control_style == ControlStyle::Mcpe
-                        && ed.selected_custom.is_some()
-                    {
-                        let half_w = (ww - 24.0 - 8.0) * 0.5;
-                        if inside([wx + 12.0, body_y, half_w, 42.0]) {
-                            ed.picker_step = PickerStep::Keyboard { event_slot: 0 };
-                            tc.clicked = true;
-                            return false;
-                        }
-                        if inside([wx + 12.0 + half_w + 8.0, body_y, half_w, 42.0]) {
-                            ed.picker_step = PickerStep::MouseAndActions { event_slot: 0 };
-                            tc.clicked = true;
-                            return false;
-                        }
-                    } else {
-                        let ew = (ww - 24.0 - 30.0) / 4.0;
-                        for slot in 0..4 {
-                            let ex = wx + 12.0 + slot as f32 * (ew + 10.0);
-                            if inside([ex, body_y, ew, 42.0]) {
-                                if ed.selected_custom.is_none() {
-                                    push_undo_snapshot(&mut ed, &tc.settings);
-                                    let idx = tc.settings.custom_buttons.len();
-                                    let is_goy =
-                                        tc.settings.control_style == ControlStyle::GoyControl;
-                                    let mut nb = CustomButton::new("key.mouse.left".into(), idx);
-                                    nb.custom_label = format!("BTN {}", idx + 1);
-                                    for m in 0..3 {
-                                        nb.layouts[m].use_goy_style = is_goy;
-                                    }
-                                    tc.settings.custom_buttons.push(nb);
-                                    ed.selected_custom = Some(idx);
-                                    ed.selected = None;
+                    let ew = (ww - 24.0 - 30.0) / 4.0;
+                    for slot in 0..4 {
+                        let ex = wx + 12.0 + slot as f32 * (ew + 10.0);
+                        if inside([ex, body_y, ew, 42.0]) {
+                            if ed.selected_custom.is_none() {
+                                push_undo_snapshot(&mut ed, &tc.settings);
+                                let idx = tc.settings.custom_buttons.len();
+                                let is_goy = tc.settings.control_style == ControlStyle::GoyControl;
+                                let mut nb = if let Some(c) = ed.selected {
+                                    let mut btn = CustomButton::new(
+                                        c.default_binding_token().to_owned(),
+                                        idx,
+                                    );
+                                    btn.custom_label = c.short_label().to_owned();
+                                    let base_pl = tc.placement(c);
+                                    btn.layouts = [base_pl.clone(), base_pl.clone(), base_pl];
+                                    tc.settings.button_visibility[c as usize] = 2;
+                                    btn
+                                } else {
+                                    let mut btn =
+                                        CustomButton::new("key.mouse.left".into(), idx);
+                                    btn.custom_label = format!("BTN {}", idx + 1);
+                                    btn
+                                };
+                                for m in 0..3 {
+                                    nb.layouts[m].use_goy_style = is_goy;
                                 }
-                                if ed.selected_custom.is_some() {
-                                    ed.picker_step = PickerStep::AskInputType {
-                                        event_slot: if tc.settings.control_style
-                                            == ControlStyle::Mcpe
-                                        {
-                                            0
-                                        } else {
-                                            slot
-                                        },
-                                    };
-                                }
-                                tc.clicked = true;
-                                return false;
+                                tc.settings.custom_buttons.push(nb);
+                                let _ = tc.settings.save();
+                                ed.selected_custom = Some(idx);
+                                ed.selected = None;
                             }
+                            if ed.selected_custom.is_some() {
+                                ed.picker_step = PickerStep::AskInputType { event_slot: slot };
+                            }
+                            tc.clicked = true;
+                            return false;
                         }
                     }
                     let by = body_y + 54.0;
@@ -9044,8 +11519,8 @@ pub fn touch_hud_editor(
             return false;
         }
 
-        // 5. Check Material 3 Moveable Floating Menu Pod with Direct Grid Snap Toggle (492x48dp)
-        let pod_w = if ed.pod_expanded { 492.0 } else { 52.0 };
+        // 5. Check Material 3 Moveable Floating Menu Pod with Select All & Direct Grid Snap Toggle
+        let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
         let pod_h = 48.0;
         let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
         let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
@@ -9061,7 +11536,7 @@ pub fn touch_hud_editor(
             return false;
         }
         if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
-            let widths = [38.0, 38.0, 68.0, 74.0, 58.0, 60.0, 64.0];
+            let widths = [38.0, 38.0, 64.0, 80.0, 72.0, 56.0, 58.0, 62.0];
             let mut ix = pod_x + 50.0;
             for (btn_i, iw) in widths.into_iter().enumerate() {
                 if inside([ix, pod_y + 5.0, iw, 38.0]) {
@@ -9092,6 +11567,22 @@ pub fn touch_hud_editor(
                             ed.menu_open = false;
                         }
                         3 => {
+                            // Toggle Select All (bulk-edit every control's Props & style together)
+                            ed.apply_all = !ed.apply_all;
+                            if ed.apply_all && ed.selected.is_none() && ed.selected_custom.is_none() {
+                                if !tc.settings.custom_buttons.is_empty() {
+                                    ed.selected_custom = Some(0);
+                                } else {
+                                    ed.selected = Some(Control::Jump);
+                                }
+                            }
+                            ed.status_msg = Some(if ed.apply_all {
+                                "Select All: ON — Props changes apply to every control.".into()
+                            } else {
+                                "Select All: OFF — Editing selected control only.".into()
+                            });
+                        }
+                        4 => {
                             // Toggle Snap to Grid & Neighbor Edge-Sticking
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.snap_to_grid = !tc.settings.snap_to_grid;
@@ -9102,9 +11593,9 @@ pub fn touch_hud_editor(
                                 "Snap to Grid & Neighbor Buttons: OFF".into()
                             });
                         }
-                        4 => {
+                        5 => {
                             // + Add Button (supported in BOTH MCPE and GoyControl modes!)
-                            if tc.settings.custom_buttons.len() < 32 {
+                            if tc.settings.custom_buttons.len() < 256 {
                                 push_undo_snapshot(&mut ed, &tc.settings);
                                 let idx = tc.settings.custom_buttons.len();
                                 let is_goy = tc.settings.control_style == ControlStyle::GoyControl;
@@ -9124,7 +11615,7 @@ pub fn touch_hud_editor(
                                 let _ = tc.settings.save();
                             }
                         }
-                        5 => {
+                        6 => {
                             // Copy Selected Button
                             duplicate_selected_editor_button(&mut ed, tc);
                         }
@@ -9300,10 +11791,15 @@ mod tests {
         assert!(!ui.compute_virtual_mouse_visibility(&controls, true, false, true, false));
         controls.settings.virtual_mouse_enabled = true;
 
-        // MCPE mode: hidden when MCPE gameplay controls are visible, visible when hidden (menus / F1)
+        // MCPE mode: hidden during gameplay (even when HUD or touch controls are hidden or
+        // Android `captured` is false), visible in menus or when toggled in-game.
         assert!(!ui.compute_virtual_mouse_visibility(&controls, false, false, true, true));
+        assert!(!ui.compute_virtual_mouse_visibility(&controls, false, false, false, false));
+        assert!(!ui.compute_virtual_mouse_visibility(&controls, false, true, true, true));
         assert!(ui.compute_virtual_mouse_visibility(&controls, true, false, true, false));
-        assert!(ui.compute_virtual_mouse_visibility(&controls, false, true, true, true));
+        ui.goy_in_game_mouse = true;
+        assert!(ui.compute_virtual_mouse_visibility(&controls, false, false, true, false));
+        ui.goy_in_game_mouse = false;
 
         // Control Editor open: game cursor is ALWAYS hidden over the Control Editor
         controls.open_editor();

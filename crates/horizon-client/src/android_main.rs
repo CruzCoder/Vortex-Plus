@@ -78,7 +78,7 @@ mod updater;
 mod skins;
 // The shared account protocol needs only the launcher's version and data path.
 mod backend {
-    pub const VERSION: &str = "1.0.1";
+    pub const VERSION: &str = "1.1";
     static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     pub fn initialize(home: std::path::PathBuf) {
         let _ = HOME.set(home);
@@ -105,11 +105,15 @@ pub(crate) fn touch_visible() -> bool {
     horizon_client::android_runtime::active_input() == catalog::InputHost::Touch
 }
 pub(crate) fn touch_input(touch: bool) {
+    let was_km = keyboard_mouse_input();
     horizon_client::android_runtime::note_input(if touch {
         catalog::InputHost::Touch
     } else {
         catalog::InputHost::KeyboardMouse
     });
+    if !touch && !was_km {
+        crate::platform::hide_os_pointer();
+    }
 }
 pub(crate) fn save_input_mode() {
     APP.with(|app| {
@@ -208,6 +212,7 @@ fn init_logging() {
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     horizon_client::mod_api::install_runtime_hooks(Default::default());
+    screen_record::register_replay_video_exporter();
     use winit::platform::android::activity::input::Axis;
     for axis in [
         Axis::Vscroll,
@@ -223,6 +228,12 @@ fn android_main(app: AndroidApp) {
         return;
     };
     backend::initialize(home.clone());
+    horizon_client::internet_music::initialize(&home);
+    native_ime::music_install_backend();
+    horizon_client::internet_music::install_icon_backend(
+        browser::images::load_cached_music_icon_rgba,
+        browser::images::fetch_music_icon_rgba,
+    );
     horizon_client::logging::set_private_home(home.clone());
     if let Err(error) = diagnostics::initialize(&home, serde_json::json!({})) {
         log::error!("Cannot initialize local diagnostics: {error}");

@@ -11,6 +11,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     private static volatile int sCopyFilesDone = 0;
     private static volatile int sCopyFilesTotal = 0;
     private static volatile String sCopyCurrentFile = "";
+    private static volatile boolean sKeepScreenOn = false;
 
     private native void nativeDocumentResult(int request, int result, String uri);
     // Native methods are registered against the actual loaded game library.
@@ -31,9 +32,35 @@ public final class HorizonActivity extends android.app.NativeActivity {
         WallpaperPlayer.get().start(path, sourceWidth, sourceHeight, width, height);
     }
     public void stopWallpaper() { WallpaperPlayer.get().stop(); }
+    public int[] probeWallpaperSize(String path) { return WallpaperPlayer.probeSize(path); }
+    public boolean extractWallpaperThumbnail(String videoPath, String outJpgPath, int width, int height) {
+        return WallpaperPlayer.extractThumbnail(videoPath, outJpgPath, width, height);
+    }
     public java.nio.ByteBuffer acquireWallpaperFrame() { return WallpaperPlayer.get().acquire(); }
     public void releaseWallpaperFrame() { WallpaperPlayer.get().releaseFrame(); }
     public String wallpaperStatus() { return WallpaperPlayer.get().status(); }
+
+    public void musicPlayQueue(
+            String[] ids,
+            String[] urls,
+            String[] fallbacks,
+            String[] titles,
+            String[] artists,
+            long[] durationsMs,
+            int startIndex,
+            String playlistName) {
+        MusicPlayer.get().setCacheDir(getCacheDir());
+        MusicPlayer.get().playQueue(ids, urls, fallbacks, titles, artists, durationsMs, startIndex, playlistName);
+    }
+    public void musicTogglePause() { MusicPlayer.get().togglePause(); }
+    public void musicNext() { MusicPlayer.get().next(); }
+    public void musicPrev() { MusicPlayer.get().prev(); }
+    public void musicSeekBy(long deltaMs) { MusicPlayer.get().seekByMs(deltaMs); }
+    public void musicSeekTo(long posMs) { MusicPlayer.get().seekToMs(posMs); }
+    public void musicSetVolume(float vol) { MusicPlayer.get().setVolume(vol); }
+    public void musicSetMuted(boolean muted) { MusicPlayer.get().setMuted(muted); }
+    public void musicStop() { MusicPlayer.get().stop(); }
+    public String musicSnapshot() { return MusicPlayer.get().snapshot(); }
 
     // Optional experimental editor module. Default builds deliberately omit it.
     public boolean hasZalithStudio() {
@@ -70,6 +97,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     @Override protected void onPause() {
         WallpaperPlayer.get().stop();
+        MusicPlayer.get().onAppPause();
         super.onPause();
     }
 
@@ -77,6 +105,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
         loadGame();
         super.onCreate(savedInstanceState);
         applyHighRefreshRate(this, 0);
+        hideOsPointer(this);
     }
 
     private void loadGame() {
@@ -205,14 +234,165 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        MusicPlayer.get().onAppResume();
         applyHighRefreshRate(this, 0);
+        hideOsPointer(this);
+    }
+
+    @Override protected void onDestroy() {
+        MusicPlayer.get().stop();
+        super.onDestroy();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyHighRefreshRate(this, 0);
+            hideOsPointer(this);
         }
+    }
+
+    @Override public void onContentChanged() {
+        super.onContentChanged();
+        hideOsPointer(this);
+    }
+
+    private static boolean isPointerInputEvent(android.view.MotionEvent ev) {
+        if (ev == null) return false;
+        if (ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+                || ev.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD)) {
+            return true;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26
+                && ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            return true;
+        }
+        for (int i = 0; i < ev.getPointerCount(); i++) {
+            int tool = ev.getToolType(i);
+            if (tool == android.view.MotionEvent.TOOL_TYPE_MOUSE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void ensurePointerHiddenTree(
+            android.content.Context ctx,
+            android.view.View view,
+            android.view.PointerIcon hidden) {
+        if (view == null || ctx == null || hidden == null || android.os.Build.VERSION.SDK_INT < 24) {
+            return;
+        }
+        try {
+            if (view.getPointerIcon() != hidden) {
+                view.setPointerIcon(hidden);
+            }
+            if (view instanceof android.view.ViewGroup) {
+                android.view.ViewGroup vg = (android.view.ViewGroup) view;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    ensurePointerHiddenTree(ctx, vg.getChildAt(i), hidden);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent ev) {
+        if (android.os.Build.VERSION.SDK_INT >= 24 && isPointerInputEvent(ev)) {
+            android.view.Window w = getWindow();
+            if (w != null) {
+                ensurePointerHiddenTree(this, w.getDecorView(), invisiblePointerIcon(this));
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev);
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (android.os.Build.VERSION.SDK_INT >= 24 && isPointerInputEvent(ev)) {
+            android.view.Window w = getWindow();
+            if (w != null) {
+                ensurePointerHiddenTree(this, w.getDecorView(), invisiblePointerIcon(this));
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private static void setKeepScreenOnTree(android.view.View view, boolean enable) {
+        if (view == null) return;
+        view.setKeepScreenOn(enable);
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                setKeepScreenOnTree(vg.getChildAt(i), enable);
+            }
+        }
+    }
+
+    private static void applyKeepScreenOn(android.view.Window window) {
+        if (window == null) return;
+        if (sKeepScreenOn) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        setKeepScreenOnTree(window.getDecorView(), sKeepScreenOn);
+    }
+
+    public static void setKeepScreenOnFlag(final android.app.Activity activity, final boolean enable) {
+        sKeepScreenOn = enable;
+        if (activity == null) return;
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    applyKeepScreenOn(activity.getWindow());
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private static volatile android.view.PointerIcon sInvisiblePointerIcon;
+
+    public static android.view.PointerIcon invisiblePointerIcon(android.content.Context ctx) {
+        if (ctx == null || android.os.Build.VERSION.SDK_INT < 24) return null;
+        android.view.PointerIcon cached = sInvisiblePointerIcon;
+        if (cached != null) return cached;
+        try {
+            android.view.PointerIcon nullIcon = android.view.PointerIcon.getSystemIcon(
+                    ctx, android.view.PointerIcon.TYPE_NULL);
+            if (nullIcon != null) {
+                sInvisiblePointerIcon = nullIcon;
+                return nullIcon;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                    1, 1, android.graphics.Bitmap.Config.ARGB_8888);
+            bmp.eraseColor(android.graphics.Color.TRANSPARENT);
+            android.view.PointerIcon icon = android.view.PointerIcon.create(bmp, 0.0f, 0.0f);
+            if (icon != null) {
+                sInvisiblePointerIcon = icon;
+                return icon;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void hidePointerTree(android.content.Context ctx, android.view.View view) {
+        if (view == null || ctx == null || android.os.Build.VERSION.SDK_INT < 24) return;
+        ensurePointerHiddenTree(ctx, view, invisiblePointerIcon(ctx));
+    }
+
+    public static void hideOsPointer(final android.app.Activity activity) {
+        if (activity == null || android.os.Build.VERSION.SDK_INT < 24) return;
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    android.view.Window w = activity.getWindow();
+                    if (w != null) {
+                        hidePointerTree(activity, w.getDecorView());
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     public static void applyHighRefreshRate(final android.app.Activity activity, final int preferredHz) {
@@ -250,7 +430,13 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         lp.preferredRefreshRate = (float) preferredHz;
                         targetRate = (float) preferredHz;
                     }
+                    if (sKeepScreenOn) {
+                        lp.flags |= android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                    } else {
+                        lp.flags &= ~android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                    }
                     window.setAttributes(lp);
+                    applyKeepScreenOn(window);
 
                     if (android.os.Build.VERSION.SDK_INT >= 30) {
                         try {
@@ -283,6 +469,27 @@ public final class HorizonActivity extends android.app.NativeActivity {
         if (request != 4101 && request != 4102 && request != 4103) return;
         try {
             android.net.Uri uri = (data == null) ? null : data.getData();
+            String resultUri = null;
+            if (result == -1 && data != null && request == 4101) {
+                android.content.ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    StringBuilder joined = new StringBuilder();
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        android.content.ClipData.Item item = clip.getItemAt(i);
+                        android.net.Uri itemUri = (item == null) ? null : item.getUri();
+                        if (itemUri != null) {
+                            if (joined.length() > 0) joined.append('\n');
+                            joined.append(itemUri.toString());
+                        }
+                    }
+                    if (joined.length() > 0) {
+                        resultUri = joined.toString();
+                    }
+                }
+            }
+            if (resultUri == null && uri != null) {
+                resultUri = uri.toString();
+            }
             if (result == -1 && uri != null && request == 4102) {
                 try {
                     final int takeFlags = data.getFlags()
@@ -293,7 +500,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
                             takeFlags != 0 ? takeFlags : android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Throwable ignored) {}
             }
-            nativeDocumentResult(request, result, uri == null ? null : uri.toString());
+            nativeDocumentResult(request, result, resultUri);
         } catch (Throwable err) {
             android.util.Log.e("HorizonActivity", "onActivityResult failed", err);
             try {
@@ -527,21 +734,31 @@ public final class HorizonActivity extends android.app.NativeActivity {
         }
     }
 
-    public static void installApk(android.content.Context context, String apkFilePath) {
-        java.io.File file = new java.io.File(apkFilePath);
-        if (!file.exists()) return;
-        try {
-            java.lang.reflect.Method m = android.os.StrictMode.class.getMethod("disableDeathOnFileUriExposure");
-            m.invoke(null);
-        } catch (Throwable ignored) {}
-        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.setDataAndType(android.net.Uri.fromFile(file), "application/vnd.android.package-archive");
-        try {
-            context.startActivity(intent);
-        } catch (Throwable error) {
-            android.util.Log.e("HorizonActivity", "Failed to launch package installer", error);
+    public static boolean openUpdateUrl(android.content.Context context, String url) {
+        if (context == null || url == null) return false;
+        String trimmed = url.trim();
+        if (!trimmed.startsWith("https://github.com/entitybrian69-bit/volt-plus/")
+                && !trimmed.startsWith("https://entitybrian69-bit.github.io/volt-plus/")) {
+            return false;
         }
+        String[] candidates = new String[] {
+            trimmed,
+            "https://entitybrian69-bit.github.io/volt-plus/#downloads",
+            "https://github.com/entitybrian69-bit/volt-plus/releases/latest"
+        };
+        for (String target : candidates) {
+            if (target == null || target.isEmpty()) continue;
+            try {
+                android.content.Intent intent = new android.content.Intent(
+                        android.content.Intent.ACTION_VIEW, android.net.Uri.parse(target));
+                intent.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+                return true;
+            } catch (Throwable error) {
+                android.util.Log.w("HorizonActivity", "Failed to open update URL: " + target, error);
+            }
+        }
+        return false;
     }
 }

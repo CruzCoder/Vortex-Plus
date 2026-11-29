@@ -151,6 +151,9 @@ pub enum Icon {
     Trash,
     Share,
     Skins,
+    Mouse,
+    Music,
+    Download,
 }
 
 struct Fonts {
@@ -439,17 +442,12 @@ static HORIZON_LOGO_RUNS: [(u8, u8, u8, u8, u8); 998] = [
 fn icon_hit(icon: Icon, u: f32, v: f32) -> bool {
     match icon {
         Icon::HorizonLogo => {
-            // Single-colour Horizon sunset mark: a half sun with two gaps over a city skyline.
-            let dx = u - 0.50;
-            let dy = v - 0.56;
-            let sun = dy <= 0.0
-                && (dx * dx + dy * dy).sqrt() <= 0.31
-                && !(v >= 0.43 && v < 0.47)
-                && !(v >= 0.50 && v < 0.54);
-            let tower_a = u >= 0.08 && u <= 0.30 && v >= 0.66 && v <= 0.90;
-            let tower_b = u >= 0.34 && u <= 0.66 && v >= 0.72 && v <= 0.90;
-            let tower_c = u >= 0.70 && u <= 0.92 && v >= 0.60 && v <= 0.90;
-            sun || tower_a || tower_b || tower_c
+            // Volt+ "V+" mark: bold V on the left, crisp + on the right.
+            let v_left = seg_dist(u, v, 0.14, 0.24, 0.34, 0.78) <= 0.085;
+            let v_right = seg_dist(u, v, 0.34, 0.78, 0.54, 0.24) <= 0.085;
+            let plus_h = seg_dist(u, v, 0.60, 0.50, 0.88, 0.50) <= 0.075;
+            let plus_v = seg_dist(u, v, 0.74, 0.36, 0.74, 0.64) <= 0.075;
+            v_left || v_right || plus_h || plus_v
         }
         Icon::ChevronDown => {
             seg_dist(u, v, 0.24, 0.38, 0.50, 0.64) <= 0.075
@@ -745,6 +743,34 @@ fn icon_hit(icon: Icon, u: f32, v: f32) -> bool {
             let neck_cut = ((u - 0.50).powi(2) + (v - 0.20).powi(2)).sqrt() <= 0.12;
             (body || left_sleeve || right_sleeve) && !neck_cut
         }
+        Icon::Mouse => {
+            // Crisp pointer arrow outline.
+            let e1 = seg_dist(u, v, 0.26, 0.14, 0.26, 0.78) <= 0.048;
+            let e2 = seg_dist(u, v, 0.26, 0.14, 0.74, 0.56) <= 0.048;
+            let e3 = seg_dist(u, v, 0.74, 0.56, 0.48, 0.58) <= 0.048;
+            let e4 = seg_dist(u, v, 0.48, 0.58, 0.26, 0.78) <= 0.048;
+            let stem = seg_dist(u, v, 0.46, 0.60, 0.62, 0.86) <= 0.052;
+            e1 || e2 || e3 || e4 || stem
+        }
+        Icon::Music => {
+            // Crisp beamed double eighth-note glyph.
+            let head1 = ((u - 0.30).powi(2) + (v - 0.72).powi(2)).sqrt() <= 0.125;
+            let head2 = ((u - 0.68).powi(2) + (v - 0.65).powi(2)).sqrt() <= 0.125;
+            let stem1 = seg_dist(u, v, 0.39, 0.70, 0.39, 0.24) <= 0.042;
+            let stem2 = seg_dist(u, v, 0.77, 0.63, 0.77, 0.18) <= 0.042;
+            let beam = seg_dist(u, v, 0.39, 0.24, 0.77, 0.18) <= 0.058;
+            head1 || head2 || stem1 || stem2 || beam
+        }
+        Icon::Download => {
+            // Crisp downward arrow into tray.
+            let tray_l = seg_dist(u, v, 0.20, 0.66, 0.20, 0.84) <= 0.045;
+            let tray_r = seg_dist(u, v, 0.80, 0.66, 0.80, 0.84) <= 0.045;
+            let tray_b = seg_dist(u, v, 0.20, 0.84, 0.80, 0.84) <= 0.045;
+            let stem = seg_dist(u, v, 0.50, 0.18, 0.50, 0.64) <= 0.048;
+            let head_l = seg_dist(u, v, 0.32, 0.48, 0.50, 0.66) <= 0.048;
+            let head_r = seg_dist(u, v, 0.68, 0.48, 0.50, 0.66) <= 0.048;
+            tray_l || tray_r || tray_b || stem || head_l || head_r
+        }
     }
 }
 
@@ -775,13 +801,16 @@ impl Cache {
         self.shelf = (x + w + 1, y, row.max(h));
         Some((x, y, region))
     }
-    /// Reserve `w x h` pixels in the dedicated bottom image band (`y: 320..region.h`) so project
-    /// thumbnails and gallery screenshots never overwrite or evict UI text, corners, or vector icons.
+    /// Reserve `w x h` pixels in the dedicated image band (`y: 1024..2048` on the 2048x2048
+    /// launcher UI atlas, or `y: 320..512` on the compact boot atlas) so thumbnails never
+    /// overwrite or evict UI text, corners, vector icons, or the launcher landscape/avatar.
     fn place_image(&mut self, atlas: &HudAtlas, w: u32, h: u32) -> Option<(u32, u32, Rect)> {
         let region = Self::region(atlas)?;
-        let band_top = 320u32.min(region.h.saturating_sub(64));
-        // The lower half is reserved for the launcher landscape.
-        let band_bottom = region.h.min(512);
+        let (band_top, band_bottom) = if region.h >= 2048 {
+            (1024u32, region.h.min(2048))
+        } else {
+            (320u32.min(region.h.saturating_sub(64)), region.h.min(512))
+        };
         if w > region.w || band_top + h > band_bottom {
             return None;
         }
@@ -803,7 +832,14 @@ impl Cache {
         self.image_shelf = (x + w + 1, y, row.max(h));
         Some((x, y, region))
     }
-    fn upload_image_rgba(&mut self, atlas: &HudAtlas, w: u32, h: u32, rgba: Vec<u8>) -> Option<Rect> {
+    fn upload_image_rgba(
+        &mut self,
+        atlas: &HudAtlas,
+        w: u32,
+        h: u32,
+        rgba: Vec<u8>,
+        inset_half_texel: bool,
+    ) -> Option<Rect> {
         let (x, y, region) = self.place_image(atlas, w, h)?;
         let (ax, ay) = (
             (region.u0 * atlas.width as f32).round() as u32 + x,
@@ -817,11 +853,12 @@ impl Cache {
             rgba,
         });
         let (aw, ah) = (atlas.width as f32, atlas.height as f32);
+        let pad = if inset_half_texel && w >= 2 && h >= 2 { 0.5 } else { 0.0 };
         Some(Rect {
-            u0: ax as f32 / aw,
-            v0: ay as f32 / ah,
-            u1: (ax + w) as f32 / aw,
-            v1: (ay + h) as f32 / ah,
+            u0: (ax as f32 + pad) / aw,
+            v0: (ay as f32 + pad) / ah,
+            u1: ((ax + w) as f32 - pad) / aw,
+            v1: ((ay + h) as f32 - pad) / ah,
             w,
             h,
         })
@@ -1010,15 +1047,40 @@ impl Cache {
         rect
     }
     fn image(&mut self, atlas: &HudAtlas, key: &str, w: u32, h: u32, rgba: &[u8]) -> Option<Rect> {
+        let (max_w, max_h) = if w > h * 4 / 3 { (96u32, 54u32) } else { (48u32, 48u32) };
+        self.image_with_bounds(atlas, key, w, h, rgba, max_w, max_h, 0.22, false)
+    }
+
+    fn image_smooth(
+        &mut self,
+        atlas: &HudAtlas,
+        key: &str,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+    ) -> Option<Rect> {
+        self.image_with_bounds(atlas, key, w, h, rgba, 320, 180, 0.08, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn image_with_bounds(
+        &mut self,
+        atlas: &HudAtlas,
+        key: &str,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+        max_w: u32,
+        max_h: u32,
+        corner_ratio: f32,
+        inset_half_texel: bool,
+    ) -> Option<Rect> {
         if let Some(&rect) = self.images.get(key) {
             return Some(rect);
         }
         if w == 0 || h == 0 || rgba.len() != (w * h * 4) as usize {
             return None;
         }
-        // Fit project icons (<= 48x48) and wide gallery screenshots (<= 96x54) into the dedicated
-        // bottom image band (`y: 320..512`) so they never overflow the atlas shelf.
-        let (max_w, max_h) = if w > h * 4 / 3 { (96u32, 54u32) } else { (48u32, 48u32) };
         let (tw, th, mut masked) = if w > max_w || h > max_h {
             let scale = (max_w as f32 / w as f32).min(max_h as f32 / h as f32);
             let nw = ((w as f32 * scale).round() as u32).clamp(1, max_w);
@@ -1037,8 +1099,8 @@ impl Cache {
         } else {
             (w, h, rgba.to_vec())
         };
-        // Apply a soft rounded-corner mask to project icons so they sit cleanly in cards.
-        let r = (tw.min(th) as f32 * 0.22).max(2.0);
+        // Apply a soft rounded-corner mask so cards sit cleanly without jagged edges.
+        let r = (tw.min(th) as f32 * corner_ratio).max(2.0);
         let (wf, hf) = (tw as f32, th as f32);
         for y in 0..th {
             for x in 0..tw {
@@ -1066,7 +1128,7 @@ impl Cache {
                 }
             }
         }
-        let rect = self.upload_image_rgba(atlas, tw, th, masked)?;
+        let rect = self.upload_image_rgba(atlas, tw, th, masked, inset_half_texel)?;
         self.images.insert(key.to_owned(), rect);
         Some(rect)
     }
@@ -1449,6 +1511,76 @@ impl<'a> Ui<'a> {
                 rect.v1,
                 color,
             );
+        }
+    }
+
+    /// Draws a live preview of `CursorIcon` centered in `[x, y, box_size, box_size]` dp,
+    /// respecting scroll clipping, `pointer_scale` (`0.5..=2.0`), and `opacity` (`0.15..=1.0`).
+    pub fn cursor_preview(
+        &mut self,
+        x: f32,
+        y: f32,
+        box_size: f32,
+        icon: crate::touch::CursorIcon,
+        pointer_scale: f32,
+        opacity: f32,
+    ) {
+        let alpha = opacity.clamp(0.15, 1.0);
+        let scale = pointer_scale.clamp(0.50, 2.00);
+        if let Some(slot) = icon.sprite_name()
+            && let Some(&rect) = self.atlas.sprites.get(slot)
+        {
+            let (dy, stagger_alpha) = self.stagger_transform(x, y, box_size, box_size);
+            let y = y + dy;
+            let alpha = (alpha * stagger_alpha).clamp(0.0, 1.0);
+            let size_dp = (box_size * 0.52 * scale).clamp(12.0, box_size * 0.92);
+            let px_x = self.px_x(x + (box_size - size_dp) * 0.5);
+            let px_y = self.px_y(y + (box_size - size_dp) * 0.5);
+            let px_s = (size_dp * self.density).round().max(8.0);
+            let tint = color::with_alpha(0xFFFF_FFFF, alpha);
+            self.emit_clipped_uv(
+                px_x,
+                px_y,
+                px_x + px_s,
+                px_y + px_s,
+                rect.u0,
+                rect.v0,
+                rect.u1,
+                rect.v1,
+                tint,
+            );
+            return;
+        }
+        // Classic default vector arrow preview
+        let s = (box_size / 26.0 * scale).clamp(0.45, box_size / 14.0);
+        let ox = x + (box_size - 10.0 * s) * 0.5;
+        let oy = y + (box_size - 13.0 * s) * 0.5;
+        let outline = color::with_alpha(0xFF00_0000, alpha);
+        let white = color::with_alpha(0xFFFF_FFFF, alpha);
+        let rows: [(f32, f32); 13] = [
+            (0.0, 1.0),
+            (0.0, 2.0),
+            (0.0, 3.0),
+            (0.0, 4.0),
+            (0.0, 5.0),
+            (0.0, 6.0),
+            (0.0, 7.0),
+            (0.0, 8.0),
+            (0.0, 9.0),
+            (0.0, 6.0),
+            (4.0, 7.0),
+            (5.0, 8.0),
+            (6.0, 9.0),
+        ];
+        for (i, &(rx, rw)) in rows.iter().enumerate() {
+            let py = oy + i as f32 * s;
+            let px = ox + rx * s;
+            self.fill(px - s * 0.6, py - s * 0.4, (rw + 1.2) * s, s * 1.8, outline);
+        }
+        for (i, &(rx, rw)) in rows.iter().enumerate() {
+            let py = oy + i as f32 * s;
+            let px = ox + rx * s;
+            self.fill(px, py, rw * s, s, white);
         }
     }
 
@@ -2233,6 +2365,35 @@ impl<'a> Ui<'a> {
             self.px_y(y + dh),
         );
         self.emit_clipped_uv(x0, y0, x1, y1, rect.u0, rect.v0, rect.u1, rect.v1, u32::MAX);
+        true
+    }
+
+    /// Draw a cached RGBA preview image (`w x h`, up to `320x180`) using bilinear filtering.
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_smooth(
+        &mut self,
+        key: &str,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+        x: f32,
+        y: f32,
+        dw: f32,
+        dh: f32,
+    ) -> bool {
+        let atlas = self.atlas;
+        let Some(rect) = with_cache(atlas, |c| c.image_smooth(atlas, key, w, h, rgba)) else {
+            return false;
+        };
+        let start = self.batch.vertices.len();
+        let (x0, y0, x1, y1) = (
+            self.px_x(x),
+            self.px_y(y),
+            self.px_x(x + dw),
+            self.px_y(y + dh),
+        );
+        self.emit_clipped_uv(x0, y0, x1, y1, rect.u0, rect.v0, rect.u1, rect.v1, u32::MAX);
+        self.batch.blend_since(start, crate::hud::Blend::Linear);
         true
     }
 
@@ -3628,39 +3789,41 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
     let top = (ui.h - block) / 2.0;
     let cx = ui.w / 2.0;
 
-    // Crisp vector H mark centered symmetrically above the wordmark
-    let mark_s = (size * 0.62).clamp(28.0, 52.0);
-    let mark_cy = (top - mark_s * 0.72).max(mark_s * 0.6);
-    let bar_w = (mark_s * 0.14).max(3.0);
-    let bar_h = (mark_s * 0.56).max(10.0);
-    let off_x = mark_s * 0.18;
+    // Crisp Volt+ V+ emblem badge centered symmetrically above the wordmark
+    let mark_s = (size * 0.78).clamp(34.0, 62.0);
+    let mark_cy = (top - mark_s * 0.74).max(mark_s * 0.62);
+    let badge_w = mark_s * 1.32;
+    let badge_h = mark_s * 0.86;
+    let badge_x = cx - badge_w * 0.5;
+    let badge_y = mark_cy - badge_h * 0.5;
     let accent = active_theme().accent;
     ui.rounded(
-        cx - off_x - bar_w * 0.5,
-        mark_cy - bar_h * 0.5,
-        bar_w,
-        bar_h,
-        bar_w * 0.5,
-        BOOT_TEXT,
+        badge_x,
+        badge_y,
+        badge_w,
+        badge_h,
+        badge_h * 0.32,
+        color::with_alpha(accent, 0.16),
     );
-    ui.rounded(
-        cx + off_x - bar_w * 0.5,
-        mark_cy - bar_h * 0.5,
-        bar_w,
-        bar_h,
-        bar_w * 0.5,
+    ui.stroke_rounded(
+        badge_x,
+        badge_y,
+        badge_w,
+        badge_h,
+        badge_h * 0.32,
+        1.6,
         accent,
     );
-    ui.rounded(
-        cx - off_x,
-        mark_cy - bar_w * 0.45,
-        off_x * 2.0,
-        bar_w * 0.9,
-        bar_w * 0.45,
-        accent,
-    );
+    let mark_font = (badge_h * 0.64).clamp(16.0, 40.0);
+    let v_w = ui.measure(Face::SemiBold, mark_font, "V");
+    let p_w = ui.measure(Face::SemiBold, mark_font, "+");
+    let total_mark_w = v_w + p_w;
+    let mark_tx = cx - total_mark_w * 0.5;
+    let mark_ty = badge_y + (badge_h - mark_font * 1.15) * 0.5;
+    ui.text(Face::SemiBold, mark_font, mark_tx, mark_ty, BOOT_TEXT, "V");
+    ui.text(Face::SemiBold, mark_font, mark_tx + v_w, mark_ty, accent, "+");
 
-    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Horizon");
+    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Volt+");
     let sub_y = top + size * 1.45 + small * 0.6;
     ui.text_centered(
         Face::Mono,
@@ -3668,7 +3831,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
         cx,
         sub_y,
         BOOT_LOG,
-        "Rust based minecraft client",
+        "Volt Launcher Plus",
     );
 
     // Symmetrical centered startup progress bar below the tagline
@@ -3715,7 +3878,7 @@ pub fn draw_boot_log(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
 
 /// The lines `text` wraps into at `max_w`, word-wise; a word wider than
 /// `max_w` on its own breaks at the edge.
-fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Vec<String> {
+pub fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split(' ') {
@@ -3944,6 +4107,10 @@ pub const THEME_BG_SWATCHES_LIGHT: [(u32, &str, &str); 6] = [
     (0xF4F5F7, "#F4F5F7", "Pure Alabaster"),
 ];
 
+fn default_ui_opacity() -> f32 {
+    1.0
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct LauncherThemeConfig {
@@ -3959,6 +4126,8 @@ pub struct LauncherThemeConfig {
     pub gradient_end_hex: String,
     pub gradient_mid_pos: f32,
     pub use_three_stops: bool,
+    #[serde(default = "default_ui_opacity")]
+    pub ui_opacity: f32,
 }
 
 impl Default for LauncherThemeConfig {
@@ -3976,6 +4145,7 @@ impl Default for LauncherThemeConfig {
             gradient_end_hex: "#0A120F".into(),
             gradient_mid_pos: 0.50,
             use_three_stops: true,
+            ui_opacity: 1.0,
         }
     }
 }
@@ -4074,6 +4244,7 @@ pub struct ResolvedTheme {
     pub text_muted: u32,
     pub success: u32,
     pub danger: u32,
+    pub ui_opacity: f32,
 }
 
 impl Default for ResolvedTheme {
@@ -4088,6 +4259,10 @@ impl LauncherThemeConfig {
             self.gradient_mid_pos = 0.50;
         }
         self.gradient_mid_pos = self.gradient_mid_pos.clamp(0.15, 0.85);
+        if !self.ui_opacity.is_finite() {
+            self.ui_opacity = 1.0;
+        }
+        self.ui_opacity = self.ui_opacity.clamp(0.10, 1.0);
         let (def_bg, def_surf, def_acc, def_gs, def_gm, def_ge, _) = self.preset.palette_rgb();
         if parse_hex_color(&self.custom_bg_hex).is_none() {
             self.custom_bg_hex = format_hex_color(def_bg);
@@ -4250,6 +4425,18 @@ impl LauncherThemeConfig {
             bg_rgb
         };
 
+        let ui_opacity = if self.ui_opacity.is_finite() {
+            self.ui_opacity.clamp(0.10, 1.0)
+        } else {
+            1.0
+        };
+        let scale_a = |base: u8, min_a: u8| -> u8 {
+            ((f32::from(base) * ui_opacity).round() as u32)
+                .clamp(u32::from(min_a), 255) as u8
+        };
+        let fg_a = ((255.0 * (0.45 + 0.55 * ui_opacity)).round() as u32).clamp(90, 255) as u8;
+        let soft_a = ((255.0 * 0.22 * ui_opacity).round() as u32).clamp(10, 255) as u8;
+
         ResolvedTheme {
             is_light,
             is_horizon: self.background_mode == BackgroundMode::Horizon,
@@ -4259,26 +4446,27 @@ impl LauncherThemeConfig {
             gradient_direction: self.gradient_direction,
             use_three_stops: self.use_three_stops,
             gradient_mid_pos: self.gradient_mid_pos.clamp(0.15, 0.85),
-            bg_solid: color::hex(solid_fallback_rgb, 255),
-            gradient_start: color::hex(gs_adj, 255),
-            gradient_mid: color::hex(gm_adj, 255),
-            gradient_end: color::hex(ge_adj, 255),
-            sidebar_bg: color::hex(sidebar_rgb, 244),
-            header_bg: color::hex(header_rgb, 244),
-            surface: color::hex(surf_rgb, 240),
-            surface_dim: color::hex(surf_dim_rgb, 244),
-            surface_bright: color::hex(surf_bright_rgb, 248),
-            surface_selected: color::hex(surf_sel_rgb, 252),
-            border: color::hex(border_rgb, 255),
-            border_strong: color::hex(border_strong_rgb, 255),
-            accent: color::hex(accent_rgb, 255),
-            accent_soft: color::with_alpha(color::hex(accent_rgb, 255), 0.22),
-            on_accent: color::hex(on_accent_rgb, 255),
-            accent_text: color::hex(on_accent_rgb, 255),
-            text_primary: color::hex(text_primary_rgb, 255),
-            text_muted: color::hex(text_muted_rgb, 255),
-            success: color::hex(if is_light { 0x15803D } else { 0x4ADE80 }, 255),
-            danger: color::hex(if is_light { 0xDC2626 } else { 0xF87171 }, 255),
+            bg_solid: color::hex(solid_fallback_rgb, scale_a(255, 16)),
+            gradient_start: color::hex(gs_adj, scale_a(255, 16)),
+            gradient_mid: color::hex(gm_adj, scale_a(255, 16)),
+            gradient_end: color::hex(ge_adj, scale_a(255, 16)),
+            sidebar_bg: color::hex(sidebar_rgb, scale_a(244, 16)),
+            header_bg: color::hex(header_rgb, scale_a(244, 16)),
+            surface: color::hex(surf_rgb, scale_a(240, 16)),
+            surface_dim: color::hex(surf_dim_rgb, scale_a(244, 16)),
+            surface_bright: color::hex(surf_bright_rgb, scale_a(248, 20)),
+            surface_selected: color::hex(surf_sel_rgb, scale_a(252, 24)),
+            border: color::hex(border_rgb, scale_a(255, 36)),
+            border_strong: color::hex(border_strong_rgb, scale_a(255, 64)),
+            accent: color::hex(accent_rgb, fg_a),
+            accent_soft: color::hex(accent_rgb, soft_a),
+            on_accent: color::hex(on_accent_rgb, fg_a),
+            accent_text: color::hex(on_accent_rgb, fg_a),
+            text_primary: color::hex(text_primary_rgb, fg_a),
+            text_muted: color::hex(text_muted_rgb, fg_a),
+            success: color::hex(if is_light { 0x15803D } else { 0x4ADE80 }, fg_a),
+            danger: color::hex(if is_light { 0xDC2626 } else { 0xF87171 }, fg_a),
+            ui_opacity,
         }
     }
 }

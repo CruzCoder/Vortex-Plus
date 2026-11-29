@@ -33,6 +33,14 @@ pub(super) struct Pads {
     #[cfg(target_os = "android")]
     pub(super) late_custom_releases: Vec<String>,
     #[cfg(target_os = "android")]
+    pub(super) deferred_custom_events: std::collections::VecDeque<(String, bool)>,
+    #[cfg(target_os = "android")]
+    pub(super) step_hand_tokens: Vec<String>,
+    #[cfg(target_os = "android")]
+    pub(super) releasing_step_token: Option<String>,
+    #[cfg(target_os = "android")]
+    pub(super) held_scroll: Option<(bool, Instant)>,
+    #[cfg(target_os = "android")]
     pub(super) hardware_keys: std::collections::HashSet<KeyCode>,
     #[cfg(target_os = "android")]
     last_input_mode: Option<horizon_client::android_gamepad::InputMode>,
@@ -43,6 +51,16 @@ pub(super) struct Pads {
     /// Keep a released tap's ray until the tick consumed its queued click.
     #[cfg(target_os = "android")]
     pub(super) touch_aim: Option<[f32; 2]>,
+    #[cfg(target_os = "android")]
+    pub(super) hotbar_finger: Option<u64>,
+    #[cfg(target_os = "android")]
+    pub(super) hotbar_finger_slot: Option<usize>,
+    #[cfg(target_os = "android")]
+    pub(super) hotbar_finger_moved: bool,
+    #[cfg(target_os = "android")]
+    pub(super) last_hotbar_tap: Option<(usize, Instant)>,
+    #[cfg(target_os = "android")]
+    pub(super) physical_cursor: Option<(f32, f32)>,
     #[cfg(target_os = "android")]
     pub(super) touch_ui: horizon_client::touch_ui::TouchUi,
     /// Splitscreen: this player's pad, read by `PadRouter` for every game, instead of the pads.
@@ -400,12 +418,11 @@ impl Game<'_> {
             }
         }
         #[cfg(target_os = "android")]
-        for token in std::mem::take(&mut self.pad.late_custom_releases) {
-            if !ticking || self.pad.custom_pressed_at.get(&token) != Some(&self.ticks) {
-                self.android_dispatch_custom_token(&token, false);
-            } else {
-                self.pad.late_custom_releases.push(token);
+        {
+            if !ticking {
+                self.android_drain_deferred_custom_events();
             }
+            self.android_flush_late_custom_releases();
         }
         for (button, down) in edges {
             self.pad_edge(event_loop, button, down);
@@ -477,7 +494,15 @@ impl Game<'_> {
         }
         // Releases always reach the mappings, so nothing stays held when a
         // screen opened in between.
-        for action in self.settings.controller.actions_of(button) {
+        let actions = self.settings.controller.actions_of(button);
+        #[cfg(target_os = "android")]
+        if button == Button::RightStick
+            && crate::touch_visible()
+            && !actions.iter().any(|&a| a == "key.sneak")
+        {
+            self.pad_action("key.sneak", down)?;
+        }
+        for action in actions {
             self.pad_action(action, down)?;
         }
         Ok(())
@@ -735,7 +760,11 @@ impl Game<'_> {
             }
         }
         let settings = &self.settings.controller;
-        if !settings.enabled || self.pad_in_menu() || self.player.is_none() || !self.pad_focused() {
+        if !settings.enabled
+            || self.pad_in_menu()
+            || (self.player.is_none() && self.replay.is_none())
+            || !self.pad_focused()
+        {
             return;
         }
         // A long frame (a hitch) must not spin the view.

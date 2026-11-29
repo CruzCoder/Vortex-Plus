@@ -140,6 +140,35 @@ impl Game<'_> {
         if !self.settings.horizon.fog {
             horizon_client::fog::clear_distance_fog(&mut fog, &input);
         }
+        let skies = &self.settings.extras.volt.clear_skies;
+        if skies.enabled {
+            if skies.clear_water_fog && fog_type == FogType::Water {
+                (fog.environmental_start, fog.environmental_end) = (64.0, 256.0);
+                (fog.render_distance_start, fog.render_distance_end) = (64.0, 256.0);
+            }
+            if skies.clear_nether_fog && self.dim == Dim::Nether && fog_type == FogType::Atmospheric {
+                (fog.environmental_start, fog.environmental_end) = (1e9, 2e9);
+                (fog.render_distance_start, fog.render_distance_end) = (1e9, 2e9);
+            }
+            if skies.clear_terrain_fog {
+                horizon_client::fog::clear_distance_fog(&mut fog, &input);
+            }
+        }
+        let cc = &self.settings.extras.volt.clear_caves;
+        if cc.enabled && cc.remove_void_fog && fog_type == FogType::Atmospheric {
+            let sky_light = self.world.light(
+                at[0].floor() as i32,
+                at[1].floor() as i32,
+                at[2].floor() as i32,
+            ) >> 4;
+            if sky_light <= 2 {
+                horizon_client::fog::clear_distance_fog(&mut fog, &input);
+            }
+        }
+        if cc.enabled && cc.boost_lava_clarity && fog_type == FogType::Lava {
+            (fog.environmental_start, fog.environmental_end) = (16.0, 96.0);
+            (fog.render_distance_start, fog.render_distance_end) = (16.0, 96.0);
+        }
         fog
     }
     /// `FogRenderer.computeFogColor`'s night vision brightenFactor:
@@ -261,11 +290,17 @@ impl Game<'_> {
         }
         let in_water =
             fog_type(&self.world, self.res.facts(), eye, self.forward()) == FogType::Water;
-        let water =
-            (in_water && !spectator).then(|| (self.eye_brightness(eye), self.yaw, self.pitch));
+        let cv = &self.settings.extras.volt.clean_view;
+        let water = (in_water && !spectator && !(cv.enabled && cv.hide_ambient_beacons))
+            .then(|| (self.eye_brightness(eye), self.yaw, self.pitch));
         // Hud.extractCameraOverlays; the spyglass scope (and its easing) is
         // drawn on the HUD by draw_spyglass.
         let fx = &self.screen_fx;
+        let pvp = &self.settings.extras.volt.pvp_visuals;
+        let hide_pumpkin = (pvp.enabled && pvp.hide_pumpkin) || (cv.enabled && cv.hide_self_potions);
+        let hide_portal = (pvp.enabled && pvp.hide_portal_overlay) || (cv.enabled && cv.hide_self_potions);
+        let hide_fire = (pvp.enabled && pvp.low_fire_pct == 0) || (cv.enabled && cv.hide_self_potions);
+        let hide_freeze = cv.enabled && cv.hide_self_potions;
         let overlays = hud_overlays::CameraOverlays {
             vignette: self.settings.vignette.then_some((
                 fx.vignette_brightness,
@@ -275,15 +310,19 @@ impl Game<'_> {
             scoping: self.scoping(),
             game_time_delta: 0.0,
             equipment: match &self.armor[0] {
-                Some(stack) if &*stack.item == "minecraft:carved_pumpkin" => {
+                Some(stack) if !hide_pumpkin && &*stack.item == "minecraft:carved_pumpkin" => {
                     vec!["misc/pumpkinblur".to_owned()]
                 }
                 _ => Vec::new(),
             },
-            ticks_frozen: p.ticks_frozen,
-            percent_frozen: p.percent_frozen(),
+            ticks_frozen: if hide_freeze { 0 } else { p.ticks_frozen },
+            percent_frozen: if hide_freeze { 0.0 } else { p.percent_frozen() },
             partial,
-            portal: [fx.o_portal, fx.portal],
+            portal: if hide_portal {
+                [0.0, 0.0]
+            } else {
+                [fx.o_portal, fx.portal]
+            },
             nausea: self.nausea_blend(partial),
             screen_effect_scale: self.screen_effect_scale(),
         };
@@ -297,7 +336,8 @@ impl Game<'_> {
             partial,
             block_overlay,
             water,
-            on_fire: self.camera_type.first_person()
+            on_fire: !hide_fire
+                && self.camera_type.first_person()
                 && !self.spectator()
                 && self.player.as_ref().is_some_and(|p| p.fire_ticks > 0),
             gui_overlays: &gui_overlays,
@@ -512,10 +552,19 @@ impl Game<'_> {
                         } else {
                             ("minecraft:weather.rain", 0.2, 1.0)
                         };
-                        let p = at.map(|c| f64::from(c) + 0.5);
-                        // playLocalSound: guests make their own rain, so a host
-                        // must not capture it for them.
-                        self.audio.play_unshared(name, Some(p), volume, pitch);
+                        let ws = &self.settings.extras.volt.weather_sound;
+                        let vol_scale = if ws.enabled && ws.limit_rain_splashes {
+                            0.35
+                        } else {
+                            1.0
+                        };
+                        if vol_scale > 0.0 {
+                            let p = at.map(|c| f64::from(c) + 0.5);
+                            // playLocalSound: guests make their own rain, so a host
+                            // must not capture it for them.
+                            self.audio
+                                .play_unshared(name, Some(p), volume * vol_scale, pitch);
+                        }
                     }
                 }
             }

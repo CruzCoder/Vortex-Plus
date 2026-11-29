@@ -34,6 +34,7 @@ struct Globals {
     // x: Options.textureFiltering (0 none, 1 RGSS, 2 anisotropic), y: the sprite arrays' width
     // in texels (vanilla's TextureSize).
     filtering: vec4<f32>,
+    glint_color: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var sprites: texture_2d_array<f32>;
@@ -60,6 +61,7 @@ override SPRITE_SPLIT: u32 = 2048u;
 // 3 keeps the ordinary runtime texture-filter setting.
 override TERRAIN_FILTERING: u32 = 3u;
 override TERRAIN_FULLY_VISIBLE: bool = false;
+override TERRAIN_SIMPLE_SAMPLE: bool = false;
 // A sprite sampled with the given gradients, from whichever array holds its layer.
 fn sprite_grad(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let l = i32(layer % SPRITE_SPLIT);
@@ -102,9 +104,13 @@ fn sample_nearest(uv: vec2<f32>, layer: u32, pixel: vec2<f32>, du: vec2<f32>, dv
     let center = round(texel_coords) - 0.5;
     var offset = texel_coords - center;
     if TERRAIN_FILTERING == 0u {
-        offset = (offset - 0.5) * (pixel * inverseSqrt(max(du * du + dv * dv, vec2(1e-24)))) + 0.5;
+        // Compute in texel space so fp16/mediump mobile compilers never flush small UV
+        // derivatives or the floor clamp to 0.0 (which turns inverseSqrt into Inf/NaN).
+        let du_t = du * globals.filtering.y;
+        let dv_t = dv * globals.filtering.y;
+        offset = (offset - 0.5) * inverseSqrt(max(du_t * du_t + dv_t * dv_t, vec2(1e-4))) + 0.5;
     } else {
-        offset = (offset - 0.5) * pixel / max(texel_screen, vec2(1e-12)) + 0.5;
+        offset = (offset - 0.5) / max(texel_screen * globals.filtering.y, vec2(1e-4)) + 0.5;
     }
     offset = clamp(offset, vec2(0.0), vec2(1.0));
     let du_safe = clamp(du, vec2(-0.5), vec2(0.5));
@@ -142,6 +148,9 @@ fn tile_uv(uv: vec2<f32>) -> vec2<f32> {
     return uv - max(ceil(uv) - 1.0, vec2(0.0));
 }
 fn sprite(tiled: vec2<f32>, layer: u32) -> vec4<f32> {
+    if TERRAIN_SIMPLE_SAMPLE {
+        return sprite_level(tile_uv(tiled), layer, 0.0);
+    }
     // terrain.fsh's two sampling paths: sampleRGSS for RGSS, sampleNearest otherwise.
     // The gradients come from the unwrapped UV, so the mip level holds across block seams.
     let du = dpdx(tiled);

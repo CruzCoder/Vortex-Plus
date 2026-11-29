@@ -10,6 +10,56 @@ pub(super) fn terrain_shader(gl: bool) -> Cow<'static, str> {
     }
 }
 
+/// Lowers `terrain.wgsl`'s terrain section for native shader packs (`NativeMaterial` /
+/// `NativeShadow`): flattens nested uniform arrays, unrolls the emissive lookup and replaces
+/// `switch`-based sprite sampling on GLES, and removes vertex storage buffers (`block_slots`,
+/// `slot_origins`) when flat draws are unavailable.
+pub(super) fn terrain_for_native(gl: bool, has_flat: bool) -> String {
+    let raw = include_str!("../terrain.wgsl");
+    let mut source = super::wgsl_prefix::section(raw, "struct Globals {", "// Sky (SkyRenderer)")
+        .replace("\r\n", "\n");
+    if !has_flat {
+        if let (Some(s), Some(e)) = (
+            source.find("@group(1) @binding(0) var<storage, read> block_slots"),
+            source.find("fn opaque_quad("),
+        ) {
+            source.replace_range(s..e, "");
+        }
+        if let (Some(s), Some(e)) = (
+            source.find("@vertex fn vs_terrain_flat_opaque("),
+            source.find("fn terrain_vertex("),
+        ) {
+            source.replace_range(s..e, "");
+        }
+    }
+    if gl {
+        source = gles_uniforms(&source);
+        source = unroll_emissive_lookup(source);
+        source = replace_gles_sprite_sampling(source);
+    }
+    source
+}
+
+fn replace_gles_sprite_sampling(source: String) -> String {
+    let start = source
+        .find("fn sprite_grad(")
+        .expect("terrain sprite function");
+    let level = source
+        .find("fn sprite_level(")
+        .expect("terrain level function");
+    let end = level + source[level..].find("\n}\n").expect("terrain level end") + 3;
+    let rgss = source
+        .find("fn sample_rgss(")
+        .expect("terrain RGSS function");
+    let rgss_end = rgss + source[rgss..].find("\n}\n").expect("terrain RGSS end") + 3;
+    let mut output = String::with_capacity(source.len());
+    output.push_str(&source[..start]);
+    output.push_str(include_str!("terrain_gles.wgsl.inc"));
+    output.push_str(&source[end..rgss]);
+    output.push_str(&source[rgss_end..]);
+    output
+}
+
 /// GLES 3.0 cannot declare arrays of arrays. Two adjacent vec4 entries
 /// retain the original uniform byte layout and every colored-light value.
 pub(super) fn gles_uniforms(source: &str) -> String {
@@ -28,22 +78,7 @@ pub(super) fn gles_uniforms(source: &str) -> String {
 fn gles_source(source: &str) -> String {
     let source = gles_uniforms(source).replace("\r\n", "\n");
     let source = unroll_emissive_lookup(source);
-    let start = source
-        .find("fn sprite_grad(")
-        .expect("terrain sprite function");
-    let level = source
-        .find("fn sprite_level(")
-        .expect("terrain level function");
-    let end = level + source[level..].find("\n}\n").expect("terrain level end") + 3;
-    let rgss = source
-        .find("fn sample_rgss(")
-        .expect("terrain RGSS function");
-    let rgss_end = rgss + source[rgss..].find("\n}\n").expect("terrain RGSS end") + 3;
-    let mut output = String::with_capacity(source.len());
-    output.push_str(&source[..start]);
-    output.push_str(include_str!("terrain_gles.wgsl.inc"));
-    output.push_str(&source[end..rgss]);
-    output.push_str(&source[rgss_end..]);
+    let mut output = replace_gles_sprite_sampling(source);
 
     // Adreno 304 renders broken terrain with the separated scalar varyings.
     // Pack values sharing their interpolation qualifier; leave the vertex

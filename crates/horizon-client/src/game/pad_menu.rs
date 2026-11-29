@@ -123,7 +123,10 @@ impl Game<'_> {
         let android_hub_open = self.pad.touch_ui.floating_menu
             || self.pad.touch_ui.preset_dialog.is_some()
             || self.pad.touch_ui.presets_modal_open
-            || self.pad.touch_ui.custom_input_picker != horizon_client::touch::PickerStep::None;
+            || self.pad.touch_ui.custom_input_picker != horizon_client::touch::PickerStep::None
+            || self.pad.touch_ui.volt_key_picker.is_some()
+            || self.pad.touch_ui.volt_waypoint_manager
+            || self.pad.touch_ui.volt_block_outline_color_modal;
         #[cfg(not(target_os = "android"))]
         let android_hub_open = false;
         self.title.is_some()
@@ -994,6 +997,9 @@ impl Game<'_> {
             return;
         }
         if let Some(window) = &self.window {
+            #[cfg(target_os = "android")]
+            window.set_cursor_visible(false);
+            #[cfg(not(target_os = "android"))]
             window.set_cursor_visible(show && !self.captured);
         }
     }
@@ -1499,7 +1505,7 @@ impl Game<'_> {
             return;
         }
         #[cfg(target_os = "android")]
-        if virtual_mouse {
+        if virtual_mouse || (!self.captured && crate::keyboard_mouse_input()) {
             // On Android, the virtual mouse pointer is drawn once at the top of the HUD z-order
             // in `game.rs` above all touch controls, floating menu, and editor overlays.
             return;

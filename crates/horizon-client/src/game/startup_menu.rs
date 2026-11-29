@@ -77,7 +77,9 @@ impl StartupMenu {
     }
 
     pub fn new(options: &Options, pack_error: Option<&str>) -> Result<Self> {
-        let pending = if let Some(address) = &options.server {
+        let pending = if let Some(path) = &options.replay {
+            Some(PendingWorldEntry::Replay { path: path.clone() })
+        } else if let Some(address) = &options.server {
             Some(PendingWorldEntry::Server {
                 address: address.clone(),
                 name: options.player_name(),
@@ -102,6 +104,7 @@ impl StartupMenu {
         };
         #[cfg(target_os = "android")]
         {
+            horizon_client::replay::init_settings(&Game::game_dir());
             menu.controls.settings = horizon_client::touch::Settings::load();
             horizon_client::ui_theme::motion::set_game_animations_disabled(
                 menu.controls.settings.disable_game_animations,
@@ -165,7 +168,8 @@ impl StartupMenu {
             horizon_client::ui_theme::motion::set_game_animations_disabled(
                 game.pad.touch.settings.disable_game_animations,
             );
-            if game.pad.touch.settings.resolution_scale_percent >= 25
+            if game.settings.horizon.resolution_scale <= 100
+                && game.pad.touch.settings.resolution_scale_percent >= 25
                 && game.pad.touch.settings.resolution_scale_percent <= 100
             {
                 game.settings.horizon.resolution_scale =
@@ -602,6 +606,8 @@ impl Loading {
         }
         self.menu.options.pack_selection = self.settings.resource_packs.clone();
         self.menu.options.pack_screen = None;
+        self.settings.shader_packs =
+            horizon_client::shader_pack_list::scan(&Game::shader_packs_dir());
         self.menu.options_open = true;
     }
 
@@ -615,6 +621,16 @@ impl Loading {
                     self.menu.controls.open_editor();
                 }
                 Event::Changed => {
+                    #[cfg(target_os = "android")]
+                    if self.menu.options.page() == Page::Video {
+                        let pct = self.settings.horizon.resolution_scale.clamp(25, 100);
+                        if self.settings.touch.resolution_scale_percent != pct {
+                            self.settings.touch.resolution_scale_percent = pct;
+                            self.menu.controls.settings.resolution_scale_percent = pct;
+                            let _ = self.menu.controls.settings.save();
+                            super::android_input::sync_launcher_render_scale(pct);
+                        }
+                    }
                     self.save_menu_settings();
                     self.apply_menu_settings();
                 }
@@ -1054,6 +1070,7 @@ impl Loading {
                     let _ = self.startup_mouse_button(event_loop, right, false);
                 }
                 self.menu.touch.cancel();
+                self.menu.touch.goy_in_game_mouse = false;
                 let next = !self.menu.controls.settings.virtual_mouse_enabled;
                 self.menu.controls.settings.virtual_mouse_enabled = next;
                 self.menu.touch.pointer_off = !next;
@@ -1064,6 +1081,61 @@ impl Loading {
                     self.menu
                         .touch
                         .sync_viewport_cursor(&mut self.menu.cursor, [b.width, b.height]);
+                }
+            }
+            return;
+        }
+        if token == "action:horizon.toggle_keyboard" {
+            if pressed {
+                crate::platform::show("");
+            }
+            return;
+        }
+        if token == "action:horizon.open_menu" {
+            if pressed {
+                if self.menu.options_open {
+                    if let Some(gui) = self.gui.as_ref() {
+                        let e = self.menu.options.key(
+                            &mut self.settings,
+                            &gui.atlas,
+                            KeyCode::Escape,
+                            None,
+                        );
+                        self.menu_option_events(e);
+                    }
+                } else if let Some(t) = &mut self.menu.title {
+                    t.escape();
+                    self.save_menu_address();
+                }
+            }
+            return;
+        }
+        if matches!(
+            token,
+            "mouse.scroll.up"
+                | "mouse.scroll.down"
+                | "mouse.scroll.up.held"
+                | "mouse.scroll.down.held"
+        ) {
+            if pressed {
+                let sign = if token.starts_with("mouse.scroll.up") {
+                    1.0_f32
+                } else {
+                    -1.0_f32
+                };
+                let amount = sign * self.settings.mouse_wheel_sensitivity;
+                let size = self.menu_size();
+                if self.menu.options_open {
+                    let events = self.menu.options.wheel(
+                        &mut self.settings,
+                        (b.width, b.height),
+                        self.menu.cursor,
+                        [size[0] as i32, size[1] as i32],
+                        amount,
+                    );
+                    self.menu_option_events(events);
+                } else if let Some(title) = &mut self.menu.title {
+                    title.scroll_worlds(amount, self.menu.cursor, (b.width, b.height));
                 }
             }
             return;
@@ -1086,12 +1158,17 @@ impl Loading {
             }
             return;
         }
-        if !pressed {
-            return;
-        }
         let Some(code) = horizon_client::keybinds::key_code(resolved) else {
             return;
         };
+        if matches!(code, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
+            self.menu.modifiers.set(ModifiersState::SHIFT, pressed);
+        } else if matches!(code, KeyCode::ControlLeft | KeyCode::ControlRight) {
+            self.menu.modifiers.set(ModifiersState::CONTROL, pressed);
+        }
+        if !pressed {
+            return;
+        }
         if self.menu.options_open {
             if let Some(gui) = self.gui.as_ref() {
                 let e = self
@@ -1550,7 +1627,19 @@ impl Loading {
             return Ok(());
         }
         #[cfg(target_os = "android")]
+        if let WindowEvent::CursorMoved { device_id, .. }
+        | WindowEvent::MouseInput { device_id, .. }
+        | WindowEvent::MouseWheel { device_id, .. } = &event
+            && winit::platform::android::native_pointer_device(*device_id)
+        {
+            let _ = horizon_client::android_runtime::note_input(
+                horizon_client::android_gamepad::InputMode::KeyboardMouse,
+            );
+            crate::touch_input(false);
+        }
+        #[cfg(target_os = "android")]
         if let WindowEvent::Touch(touch) = &event {
+            crate::touch_input(true);
             self.menu.keyboard_navigation = false;
             self.menu.keyboard_focus = None;
             use horizon_client::touch_ui::{Action, Gesture, InGameMenuAction};
@@ -1569,7 +1658,7 @@ impl Loading {
                 touch.location.x as f32 / b.scale,
                 touch.location.y as f32 / b.scale,
             ];
-            if waiting_for_key {
+            if waiting_for_key && !self.menu.touch.virtual_mouse {
                 match touch.phase {
                     TouchPhase::Started => {
                         self.menu
@@ -1590,7 +1679,15 @@ impl Loading {
                 }
                 return Ok(());
             }
-            if let Some(gui) = self.gui.as_ref()
+            if self.menu.touch.overlay_button_visible(
+                &self.menu.controls.settings,
+                true,
+                horizon_client::recorder::hiding_controls(),
+            ) && let Some(gui) = self.gui.as_ref()
+                && {
+                    self.menu.touch.sync_volt_extras(&self.settings.extras.volt);
+                    true
+                }
                 && let Some(hub_act) = self.menu.touch.floating_menu_touch(
                     &mut b,
                     &gui.atlas,
@@ -1908,6 +2005,31 @@ impl Loading {
                             s.record_controls = !s.record_controls
                         });
                     }
+                    InGameMenuAction::SetOverlayScale(scale) => {
+                        self.menu.controls.settings.overlay_scale = scale.clamp(0.5, 2.0);
+                        let _ = self.menu.controls.settings.save();
+                        self.settings.touch = self.menu.controls.settings.clone();
+                    }
+                    InGameMenuAction::SetOverlayOpacity(opacity) => {
+                        self.menu.controls.settings.overlay_opacity = opacity.clamp(0.20, 1.0);
+                        let _ = self.menu.controls.settings.save();
+                        self.settings.touch = self.menu.controls.settings.clone();
+                    }
+                    InGameMenuAction::ToggleOverlayHidden => {
+                        let next = !self.menu.controls.settings.overlay_hidden;
+                        self.menu.controls.settings.overlay_hidden = next;
+                        if next {
+                            self.menu.touch.floating_menu = false;
+                        }
+                        let _ = self.menu.controls.settings.save();
+                        self.settings.touch = self.menu.controls.settings.clone();
+                    }
+                    InGameMenuAction::ToggleOverlayShowControlsInMenus => {
+                        self.menu.controls.settings.overlay_show_controls_in_menus =
+                            !self.menu.controls.settings.overlay_show_controls_in_menus;
+                        let _ = self.menu.controls.settings.save();
+                        self.settings.touch = self.menu.controls.settings.clone();
+                    }
                     InGameMenuAction::RecorderStart => crate::screen_record::start(),
                     InGameMenuAction::RecorderStop => crate::screen_record::stop(),
                     InGameMenuAction::RecorderPlay(uri) => {
@@ -1938,6 +2060,7 @@ impl Loading {
                         if changed {
                             let _ = self.menu.controls.settings.save();
                             self.save_menu_settings();
+                            super::android_input::sync_launcher_render_scale(clamped);
                         }
                     }
                     InGameMenuAction::ToggleGameAnimations => {
@@ -1956,6 +2079,38 @@ impl Loading {
                             self.startup_dispatch_custom_token(event_loop, &token, false);
                         }
                     }
+                    InGameMenuAction::Replay(act) => {
+                        use horizon_client::replay::ReplayAction;
+                        let dir = Game::game_dir();
+                        match act {
+                            ReplayAction::LiveToggleAutoSp => {
+                                horizon_client::replay::update_settings(&dir, |s| {
+                                    s.auto_record_sp = !s.auto_record_sp;
+                                });
+                            }
+                            ReplayAction::LiveToggleAutoMp => {
+                                horizon_client::replay::update_settings(&dir, |s| {
+                                    s.auto_record_mp = !s.auto_record_mp;
+                                });
+                            }
+                            ReplayAction::LiveToggleRecordSelf => {
+                                horizon_client::replay::update_settings(&dir, |s| {
+                                    s.record_self = !s.record_self;
+                                });
+                            }
+                            ReplayAction::LiveToggleBadge => {
+                                horizon_client::replay::update_settings(&dir, |s| {
+                                    s.show_recording_badge = !s.show_recording_badge;
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    InGameMenuAction::UpdateVoltExtras(volt) => {
+                        self.settings.extras.volt = volt;
+                        self.save_menu_settings();
+                    }
+                    InGameMenuAction::VoltQuickAction(_) => {}
                     _ => {}
                 }
                 if touch.phase == TouchPhase::Started {
@@ -2298,6 +2453,7 @@ impl Loading {
                 #[cfg(target_os = "android")]
                 {
                     self.menu.touch.cursor_initialized = true;
+                    self.menu.touch.cancel_relative();
                 }
                 self.update_menu_cursor();
                 if self.menu.options_open && self.menu.dragging {
@@ -2315,9 +2471,38 @@ impl Loading {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.menu.options_open => {
-                if state == ElementState::Pressed && self.menu.options.selected_key.is_some() {
-                    let events = self.menu.options.bind_mouse(&mut self.settings, button);
-                    self.menu_option_events(events);
+                if self.menu.options.selected_key.is_some() {
+                    let size = self.menu_size();
+                    let batch = HudBatch::new(size);
+                    let pressed = state == ElementState::Pressed;
+                    let left = button == MouseButton::Left;
+                    if left && pressed {
+                        if self.menu.options.touch_key_picker_contains(
+                            (batch.width, batch.height),
+                            self.menu.cursor.0,
+                            self.menu.cursor.1,
+                        ) {
+                            self.menu.options.touch_key_picker_press(
+                                (batch.width, batch.height),
+                                self.menu.cursor.0,
+                                self.menu.cursor.1,
+                            );
+                        } else {
+                            let events = self.menu.options.bind_mouse(&mut self.settings, button);
+                            self.menu_option_events(events);
+                        }
+                    } else if left && self.menu.options.picker_armed() {
+                        let events = self.menu.options.touch_key_picker(
+                            &mut self.settings,
+                            (batch.width, batch.height),
+                            self.menu.cursor.0,
+                            self.menu.cursor.1,
+                        );
+                        self.menu_option_events(events);
+                    } else if pressed {
+                        let events = self.menu.options.bind_mouse(&mut self.settings, button);
+                        self.menu_option_events(events);
+                    }
                 } else if matches!(button, MouseButton::Left | MouseButton::Right) {
                     if state == ElementState::Pressed {
                         self.menu.dragging = button == MouseButton::Left;
@@ -2471,7 +2656,11 @@ impl Loading {
                 } else {
                     self.progress.line()
                 },
-                self.progress.fraction(),
+                if android_boot_loading && self.loaded.is_none() {
+                    (self.progress.fraction() * (9.0 / 5.0)).clamp(0.0, 1.0)
+                } else {
+                    self.progress.fraction()
+                },
                 self.settings.file.bool("darkMojangStudiosBackground"),
             );
         } else if let Some((win, frame)) = &mut self.menu.win {
@@ -2530,14 +2719,17 @@ impl Loading {
             batch,
             false,
         );
+        batch.controls_at = Some(batch.vertices.len() as u32);
         #[cfg(target_os = "android")]
         {
             crate::screen_record::refresh(self.menu.touch.floating_menu);
+            if let Some(renderer) = &mut self.renderer {
+                crate::screen_record::sync_capture(renderer);
+            }
             let size = self.menu_size();
             self.menu.controls.viewport(size[0], size[1]);
             let waiting_for_key =
                 self.menu.options_open && self.menu.options.selected_key.is_some();
-            let hud_in_menu = !waiting_for_key;
             // The picker is a menu: keep the virtual mouse alive over it.
             self.menu.controls.in_menu = true;
             self.menu.controls.goy_rendered_by_ui = true;
@@ -2559,34 +2751,46 @@ impl Loading {
             self.menu
                 .touch
                 .sync_viewport_cursor(&mut self.menu.cursor, [batch.width, batch.height]);
-            if self.menu.touch.virtual_mouse {
-                horizon_client::touch_ui::draw_pointer(
+            if self.menu.touch.virtual_mouse || crate::keyboard_mouse_input() {
+                horizon_client::touch_ui::draw_pointer_styled(
                     batch,
                     &gui.atlas,
                     self.menu.cursor,
                     self.menu.controls.settings.virtual_mouse_pointer_scale,
+                    self.menu.controls.settings.virtual_mouse_opacity,
+                    self.menu.controls.settings.virtual_mouse_cursor,
                 );
             }
-            if !waiting_for_key && !is_goy
-                && (!hud_in_menu
-                    || self.menu.controls.settings.layouts
-                        [self.menu.controls.settings.mode.index()]
-                    .iter()
-                    .any(|p| p.visible_in_menu))
-            {
-                self.menu.controls.draw(batch, &gui.atlas);
-            }
-            if !waiting_for_key { horizon_client::touch_ui::draw_goy_hud(
-                &self.menu.controls,
-                batch,
-                &gui.atlas,
-                hud_in_menu,
-                self.menu.touch.virtual_mouse,
-            );
-            self.menu.touch.draw(batch, &gui.atlas, true);
-            self.menu
-                .touch
-                .draw_floating_menu(batch, &gui.atlas, &self.menu.controls.settings);
+            // Render touch/JVM controls on menu/title screens when `Show Controls on Menu Screen` is on.
+            if !waiting_for_key {
+                if (self.menu.controls.settings.overlay_show_controls_in_menus
+                    || self.menu.controls.has_menu_visible_custom())
+                    && self.menu.controls.editor.is_none()
+                {
+                    self.menu.controls.draw(batch, &gui.atlas);
+                    if !self.settings.keypad.enabled {
+                        horizon_client::touch_ui::draw_goy_hud(
+                            &self.menu.controls,
+                            batch,
+                            &gui.atlas,
+                            true,
+                            self.menu.touch.virtual_mouse,
+                        );
+                    }
+                }
+                self.menu.touch.draw(batch, &gui.atlas, true);
+                if self.menu.touch.overlay_button_visible(
+                    &self.menu.controls.settings,
+                    true,
+                    horizon_client::recorder::hiding_controls(),
+                ) {
+                    self.menu
+                        .touch
+                        .sync_volt_extras(&self.settings.extras.volt);
+                    self.menu
+                        .touch
+                        .draw_floating_menu(batch, &gui.atlas, &self.menu.controls.settings);
+                }
             }
         }
         self.menu

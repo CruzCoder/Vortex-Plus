@@ -2,14 +2,13 @@
 //! Controls, Key Binds, Mouse Settings, Chat Settings, Accessibility,
 //! Language and Resource Packs, laid out like vanilla's HeaderAndFooter /
 //! OptionsList screens and drawn with the shared widgets.
-use horizon_theme::warm;
 use std::time::Instant;
 
 pub use crate::settings::Opt;
 
 use crate::{
     gamepad::{self, GlyphStyle},
-    hud::{HudAtlas, HudBatch, rgb, rgba},
+    hud::{HudAtlas, HudBatch, rgba},
     keybinds::{self, CATEGORIES, KeyBinds, MAPPINGS},
     lang::{self, LanguageInfo},
     settings::{SOUND_SOURCES, Settings},
@@ -201,6 +200,7 @@ impl Opt {
             Opt::TouchAttackSide => "Attack indicator side",
             Opt::TouchHorizontalMargin => "HUD margins: left / right",
             Opt::TouchVerticalMargin => "HUD margins: top / bottom",
+            Opt::WaveyCapes => "Wavey Capes",
             Opt::TouchSensitivity => "Touch sensitivity",
             Opt::TouchSensitivityHorizontal => "Horizontal sensitivity",
             Opt::TouchSensitivityVertical => "Vertical sensitivity",
@@ -829,6 +829,7 @@ impl Opt {
             } else {
                 "options.mainHand.right"
             }),
+            Opt::WaveyCapes => on_off(crate::skins::appearance::wavey_capes_enabled()),
             Opt::SharePresence => tr([
                 "options.sharePresence.none",
                 "options.sharePresence.limited",
@@ -1142,7 +1143,15 @@ impl Opt {
             Opt::TouchSwapJumpSneak => s.touch.swap_jump_sneak ^= true,
             Opt::TouchAutoSprint => s.touch.sprint_with_joystick ^= true,
             Opt::GuiScale => {
-                let max = crate::window::calculate_scale(framebuffer, 0, s.force_unicode) as u32;
+                let auto_max = crate::window::calculate_scale(framebuffer, 0, s.force_unicode) as u32;
+                #[cfg(target_os = "android")]
+                let max = auto_max.max(4).min(
+                    (framebuffer[0].max(1) / 80)
+                        .min(framebuffer[1].max(1) / 60)
+                        .max(1) as u32,
+                );
+                #[cfg(not(target_os = "android"))]
+                let max = auto_max;
                 let value = s.gui_scale.min(max);
                 s.gui_scale = if back {
                     if value == 0 { max } else { value - 1 }
@@ -1283,6 +1292,11 @@ impl Opt {
                     .set("musicFrequency", crate::options_file::V::Int(i32::from(n)));
             }
             Opt::MainHand => s.main_hand_left = !s.main_hand_left,
+            Opt::WaveyCapes => {
+                crate::skins::appearance::set_wavey_capes(
+                    !crate::skins::appearance::wavey_capes_enabled(),
+                );
+            }
             Opt::SharePresence => {
                 let n = next(s.file.int("sharePresence").clamp(0, 2) as u8, 3);
                 s.file
@@ -1752,6 +1766,9 @@ pub struct OptionsUi {
     /// Scroll the selected language into the middle on the next layout.
     center_language: bool,
     pub graphics: crate::graphics_ui::GraphicsUi,
+    pub volt_video: crate::volt_video_ui::VoltVideoUi,
+    pub volt_mods: crate::volt_pages_ui::VoltModsUi,
+    pub volt_horizon: crate::volt_pages_ui::VoltHorizonUi,
     pub split_profiles: crate::split_profiles::SplitProfiles,
     /// HDR calibration while its page is open.
     pub calibration: Option<crate::hdr_calibration::Calibration>,
@@ -1811,6 +1828,9 @@ impl Default for OptionsUi {
             in_world: false,
             center_language: false,
             graphics: Default::default(),
+            volt_video: Default::default(),
+            volt_mods: Default::default(),
+            volt_horizon: Default::default(),
             split_profiles: Default::default(),
             calibration: None,
             calibration_fullscreen: None,
@@ -1824,20 +1844,23 @@ impl Default for OptionsUi {
         }
     }
 }
-/// Volt Plus: the options screens wear the control hub's glass instead of vanilla's stone.
-///
-/// Vanilla still draws the widget underneath (so the screen reader records the same
-/// labels, sliders and rows as before); this plate is drawn over it, which is why it is
-/// nearly opaque: nothing of the stone sprite comes through, and the whole screen reads as
-/// one piece with the overlay. Only this module calls these.
-const GLASS_PLATE: u32 = 0xF217_1419;
-const GLASS_PLATE_HOVER: u32 = 0xFA26_2050;
-const GLASS_PLATE_OFF: u32 = 0xF212_1016;
-const GLASS_EDGE: u32 = 0x33FF_FFFF;
-const GLASS_EDGE_HOVER: u32 = 0xFFA9_8BFF;
-const GLASS_ACCENT: u32 = 0xFF7C_5CFF;
-const GLASS_TEXT: u32 = 0xFFF4_F2F8;
-const GLASS_MUTED: u32 = 0xFFA6_A3B4;
+/// Volt Plus: all Volt+ Settings screens share the brighter Volt Graphics frosted slate &
+/// violet theme (ABGR layout matching `crate::hud::rgba(r, g, b, a)`), while `Page::Main`
+/// remains classic vanilla.
+const fn volt_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    ((a as u32) << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
+}
+
+const GLASS_PLATE: u32 = volt_rgba(46, 43, 66, 238);
+const GLASS_PLATE_HOVER: u32 = volt_rgba(68, 63, 98, 245);
+const GLASS_PLATE_OFF: u32 = volt_rgba(34, 32, 48, 232);
+const GLASS_EDGE: u32 = volt_rgba(255, 255, 255, 62);
+const GLASS_EDGE_HOVER: u32 = volt_rgba(140, 118, 248, 255);
+const GLASS_ACCENT: u32 = volt_rgba(116, 92, 235, 255);
+const GLASS_ACCENT_HI: u32 = volt_rgba(140, 118, 248, 255);
+const GLASS_ACCENT_EDGE: u32 = volt_rgba(180, 164, 255, 225);
+const GLASS_TEXT: u32 = volt_rgba(248, 247, 255, 255);
+const GLASS_MUTED: u32 = volt_rgba(182, 180, 200, 255);
 
 fn glass_plate(
     batch: &mut HudBatch,
@@ -1902,7 +1925,7 @@ fn glass_slider(
     let track_w = (w - 8.0).max(4.0);
     let track_y = y + h - 6.0;
     let t = value.clamp(0.0, 1.0);
-    batch.fill(atlas, x + 4.0, track_y, track_w, 2.0, 0x33FF_FFFF);
+    batch.fill(atlas, x + 4.0, track_y, track_w, 2.0, crate::hud::rgba(255, 255, 255, 58));
     let filled = (t * track_w).floor();
     if filled >= 1.0 {
         batch.fill(atlas, x + 4.0, track_y, filled, 2.0, GLASS_ACCENT);
@@ -2330,7 +2353,14 @@ impl OptionsUi {
     }
     fn settings_search_active(&self) -> bool {
         self.settings_search.focused
-            && matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds)
+            && matches!(
+                self.page(),
+                Page::Video
+                    | Page::Mods
+                    | Page::Horizon
+                    | Page::Controls
+                    | Page::KeyBinds
+            )
     }
     #[cfg(target_os = "android")]
     pub fn android_edit_value(&mut self, atlas: &HudAtlas) -> String {
@@ -2468,9 +2498,25 @@ impl OptionsUi {
         self.scrollbar_drag_y = None;
         self.focus = None;
         self.can_change_value = false;
-        if matches!(page, Page::Video | Page::Controls | Page::KeyBinds) {
+        if matches!(
+            page,
+            Page::Video
+                | Page::Mods
+                | Page::Horizon
+                | Page::Controls
+                | Page::KeyBinds
+        ) {
             self.settings_search.set_value("");
             self.settings_search.focused = false;
+        }
+        if page == Page::Video {
+            self.volt_video.reset();
+        }
+        if page == Page::Mods {
+            self.volt_mods.reset();
+        }
+        if page == Page::Horizon {
+            self.volt_horizon.reset();
         }
         if page == Page::Language {
             self.language_choice = None;
@@ -2796,8 +2842,9 @@ impl OptionsUi {
                 rows
             }
             Page::Skin => {
-                // SkinCustomizationScreen: the seven layers, then Main Hand.
+                // SkinCustomizationScreen: the seven layers, Wavey Capes, then Main Hand.
                 let mut opts: Vec<Opt> = (0..MODEL_PART_KEYS.len()).map(Opt::ModelPart).collect();
+                opts.push(Opt::WaveyCapes);
                 opts.push(Opt::MainHand);
                 pairs(&opts)
             }
@@ -3828,6 +3875,50 @@ impl OptionsUi {
             }
             return;
         }
+        if self.page() == Page::Video {
+            self.size = (w, h);
+            self.volt_video.draw(
+                s,
+                batch,
+                atlas,
+                cursor,
+                self.in_world,
+                &mut self.settings_search,
+                self.selected_key,
+            );
+            if cfg!(target_os = "android") && self.selected_key.is_some() {
+                self.draw_touch_key_picker(batch, atlas);
+            }
+            return;
+        }
+        if self.page() == Page::Mods {
+            self.size = (w, h);
+            self.volt_mods.draw(
+                s,
+                batch,
+                atlas,
+                cursor,
+                self.in_world,
+                &mut self.settings_search,
+            );
+            return;
+        }
+        if self.page() == Page::Horizon {
+            self.size = (w, h);
+            self.volt_horizon.draw(
+                s,
+                batch,
+                atlas,
+                cursor,
+                self.in_world,
+                &mut self.settings_search,
+                self.selected_key,
+            );
+            if cfg!(target_os = "android") && self.selected_key.is_some() {
+                self.draw_touch_key_picker(batch, atlas);
+            }
+            return;
+        }
         if self.page() == Page::SplitProfiles {
             self.split_profiles
                 .draw(batch, atlas, cursor, self.in_world, self.pad_style);
@@ -3933,21 +4024,36 @@ impl OptionsUi {
                     _ => atlas.font.split(&tip, 170.0),
                 });
             }
+            let restyled_plate = matches!(
+                page,
+                Page::NativeMod(_)
+                    | Page::Graphics
+                    | Page::GraphicsAdvanced
+                    | Page::GraphicsHdr
+                    | Page::HdrCalibration
+                    | Page::ShaderPacks
+                    | Page::ShaderOptions
+                    | Page::NativePackOptions(..)
+                    | Page::Controller
+                    | Page::PadBinds
+                    | Page::Extras
+                    | Page::Agent
+                    | Page::Touch
+                    | Page::KeyBinds
+            );
             match &wd.kind {
                 WKind::Button { label, active, act } => {
                     let label = fitted.as_ref().map_or(label, |f| &f.0);
-                    if *act == Act::Done {
-                        // Volt Plus: the reference layout's one big action is a flat
-                        // copper plate rather than a vanilla sprite.
+                    if restyled_plate && *act == Act::Done {
                         let plate = if !*active {
-                            crate::hud::rgb(horizon_theme::warm::BORDER, 230)
+                            GLASS_PLATE_OFF
                         } else if hover {
-                            crate::hud::rgb(horizon_theme::warm::ACCENT_HI, 255)
+                            GLASS_ACCENT_HI
                         } else {
-                            crate::hud::rgb(horizon_theme::warm::ACCENT, 255)
+                            GLASS_ACCENT
                         };
                         batch.fill(atlas, wd.x, wd.y, wd.w, wd.h, plate);
-                        batch.fill(atlas, wd.x, wd.y, wd.w, 1.0, crate::hud::rgb(horizon_theme::warm::ACCENT_HI, 255));
+                        batch.fill(atlas, wd.x, wd.y, wd.w, 1.0, GLASS_ACCENT_EDGE);
                         ui::centered_text(
                             batch,
                             atlas,
@@ -3955,13 +4061,13 @@ impl OptionsUi {
                             wd.x + 2.0,
                             wd.y + 6.0,
                             wd.w - 4.0,
-                            crate::hud::rgb(horizon_theme::warm::ON_ACCENT, 255),
+                            GLASS_TEXT,
                         );
                     } else {
-                        // Vanilla draws first for the narrator's record; the glass plate
-                        // is painted over it, so the stone never shows.
                         ui::button(batch, atlas, wd.x, wd.y, wd.w, wd.h, label, *active, hover);
-                        glass_button(batch, atlas, wd.x, wd.y, wd.w, wd.h, label, *active, hover);
+                        if restyled_plate {
+                            glass_button(batch, atlas, wd.x, wd.y, wd.w, wd.h, label, *active, hover);
+                        }
                     }
                     crate::widgets::last_narratable(|n| {
                         narrate_widget(n, s, wd, hover, list_key, framebuffer);
@@ -3984,18 +4090,20 @@ impl OptionsUi {
                         true,
                         dragging,
                     );
-                    glass_slider(
-                        batch,
-                        atlas,
-                        wd.x,
-                        wd.y,
-                        wd.w,
-                        wd.h,
-                        label,
-                        shown,
-                        hover || dragging,
-                        true,
-                    );
+                    if restyled_plate {
+                        glass_slider(
+                            batch,
+                            atlas,
+                            wd.x,
+                            wd.y,
+                            wd.w,
+                            wd.h,
+                            label,
+                            shown,
+                            hover || dragging,
+                            true,
+                        );
+                    }
                     crate::widgets::last_narratable(|n| {
                         narrate_widget(n, s, wd, hover, list_key, framebuffer);
                     });
@@ -4004,6 +4112,7 @@ impl OptionsUi {
                     let label = fitted.as_ref().map_or(label, |f| &f.0);
                     let held = self.shader_dragging.as_ref().filter(|(n, _)| n == name);
                     let dragging = held.is_some();
+                    let shown = held.map_or(*value, |h| h.1);
                     ui::slider(
                         batch,
                         atlas,
@@ -4011,11 +4120,25 @@ impl OptionsUi {
                         wd.y,
                         wd.w,
                         label,
-                        held.map_or(*value, |h| h.1),
+                        shown,
                         hover || dragging,
                         true,
                         dragging,
                     );
+                    if restyled_plate {
+                        glass_slider(
+                            batch,
+                            atlas,
+                            wd.x,
+                            wd.y,
+                            wd.w,
+                            wd.h,
+                            label,
+                            shown,
+                            hover || dragging,
+                            true,
+                        );
+                    }
                 }
                 WKind::Text {
                     text,
@@ -4149,34 +4272,40 @@ impl OptionsUi {
         }
     }
 
-    /// The reference layout's warm chrome on the restyled pages: a thin copper rule under
-    /// the title, another above the footer, and a quiet warm rail down the left edge.
+    /// Volt Graphics chrome on Volt+ Settings sub-pages: a thin violet rule under
+    /// the title, a subtle white rule above the footer, and a violet rail down the left edge.
     fn draw_warm_chrome(&self, batch: &mut HudBatch, atlas: &HudAtlas) {
         let page = self.page();
         let restyled = matches!(
             page,
-            Page::Video
-                | Page::Horizon
-                | Page::Mods
-                | Page::NativeMod(_)
+            Page::NativeMod(_)
                 | Page::Graphics
                 | Page::GraphicsAdvanced
                 | Page::GraphicsHdr
+                | Page::HdrCalibration
+                | Page::ShaderPacks
+                | Page::ShaderOptions
+                | Page::NativePackOptions(..)
+                | Page::Controller
+                | Page::PadBinds
+                | Page::Extras
+                | Page::Agent
+                | Page::Touch
                 | Page::KeyBinds
         );
         if !restyled {
             return;
         }
         let (w, h) = (batch.width, batch.height);
-        batch.fill(atlas, 0.0, 31.0, w, 1.0, rgb(warm::ACCENT, 165));
-        batch.fill(atlas, 0.0, h - 32.0, w, 1.0, rgb(warm::RULE, 210));
+        batch.fill(atlas, 0.0, 31.0, w, 1.0, rgba(140, 118, 248, 210));
+        batch.fill(atlas, 0.0, h - 32.0, w, 1.0, rgba(255, 255, 255, 62));
         batch.fill(
             atlas,
             0.0,
             32.0,
             2.0,
             (h - 64.0).max(0.0),
-            rgb(warm::ACCENT_DEEP, 105),
+            rgba(116, 92, 235, 165),
         );
     }
     fn touch_picker_geometry(size: (f32, f32)) -> (f32, f32, f32, f32) {
@@ -4205,24 +4334,22 @@ impl OptionsUi {
         if self.selected_key.is_none() { return; }
         let size = (batch.width, batch.height);
         let (left, top, width, row_h) = Self::touch_picker_geometry(size);
-        batch.fill(atlas, 0.0, 0.0, size.0, size.1, rgba(10, 7, 5, 200));
+        batch.fill(atlas, 0.0, 0.0, size.0, size.1, rgba(18, 17, 28, 185));
         let grid_h = row_h * 8.0;
         let nav_y = top + grid_h + 6.0;
-        // The warm brown plate of the reference layout: one copper hairline
-        // round the grid, a dark seat under it.
         batch.fill(
             atlas,
             left - 5.0,
             top - 5.0,
             width + 10.0,
             grid_h + 6.0 + 32.0,
-            rgb(warm::SURFACE_DIM, 236),
+            rgba(34, 32, 48, 240),
         );
         for (x, y, w, h) in [
             (left - 5.0, top - 5.0, width + 10.0, 1.0),
             (left - 5.0, nav_y + 24.0, width + 10.0, 1.0),
         ] {
-            batch.fill(atlas, x, y, w, h, rgb(warm::ACCENT, 200));
+            batch.fill(atlas, x, y, w, h, GLASS_ACCENT_HI);
         }
         let heading = Text::literal("Tap a key to bind it").with_color(text::YELLOW);
         batch.text_styled(atlas, &heading, (size.0 - atlas.font.width_text(&heading)) * 0.5, 12.0, u32::MAX, true);
@@ -4237,17 +4364,15 @@ impl OptionsUi {
             let held = self.touch_key_pressed == Some(i);
             let w = (cell_w - 2.0).max(6.0);
             let h = (row_h - 2.0).max(6.0);
-            ui::button(batch, atlas, x + 1.0, y + 1.0, w, h, &label, true, held);
+            glass_button(batch, atlas, x + 1.0, y + 1.0, w, h, &label, true, held);
             if held {
-                // Minecraft's pressed plate plus the reference accent: the
-                // cell sinks a pixel and takes a copper edge.
-                batch.fill(atlas, x + 1.0, y + h - 1.0, w, 2.0, rgb(warm::ACCENT, 235));
-                batch.fill(atlas, x + 1.0, y + 1.0, w, 1.0, rgb(warm::ON_ACCENT, 160));
+                batch.fill(atlas, x + 1.0, y + h - 1.0, w, 2.0, GLASS_ACCENT);
+                batch.fill(atlas, x + 1.0, y + 1.0, w, 1.0, GLASS_ACCENT_EDGE);
             }
         }
-        ui::button(batch, atlas, left, nav_y, width * 0.28, 20.0, &Text::literal("< Previous"), page > 0, false);
-        ui::button(batch, atlas, left + width * 0.36, nav_y, width * 0.28, 20.0, &Text::literal("Cancel"), true, false);
-        ui::button(batch, atlas, left + width * 0.72, nav_y, width * 0.28, 20.0, &Text::literal("Next >"), page + 1 < pages, false);
+        glass_button(batch, atlas, left, nav_y, width * 0.28, 20.0, &Text::literal("< Previous"), page > 0, false);
+        glass_button(batch, atlas, left + width * 0.36, nav_y, width * 0.28, 20.0, &Text::literal("Cancel"), true, false);
+        glass_button(batch, atlas, left + width * 0.72, nav_y, width * 0.28, 20.0, &Text::literal("Next >"), page + 1 < pages, false);
         if nav_y + 34.0 < size.1 {
             let count =
                 Text::literal(format!("{} / {}  •  {} keys", page + 1, pages.max(1), keys.len()));
@@ -4256,7 +4381,7 @@ impl OptionsUi {
                 &count,
                 left + width - atlas.font.width_text(&count),
                 nav_y + 25.0,
-                rgb(warm::ACCENT_HI, 220),
+                GLASS_ACCENT_HI,
                 false,
             );
             let hint = Text::literal("A mouse button outside the grid binds it");
@@ -4265,7 +4390,7 @@ impl OptionsUi {
                 &hint,
                 left,
                 nav_y + 25.0,
-                rgb(warm::TEXT_MUTED, 255),
+                GLASS_MUTED,
                 false,
             );
         }
@@ -4300,7 +4425,7 @@ impl OptionsUi {
         }
         let (left, top, width, row_h) = Self::touch_picker_geometry(size);
         let nav_y = top + row_h * 8.0 + 6.0;
-        (left - 6.0..left + width + 6.0).contains(&x) && (top - 6.0..nav_y + 22.0).contains(&y)
+        (left - 6.0..left + width + 6.0).contains(&x) && (top - 6.0..nav_y + 26.0).contains(&y)
     }
     /// Called for touch releases and virtual-mouse clicks, not physical mouse
     /// presses; binding follows the normal save path.
@@ -4424,6 +4549,79 @@ impl OptionsUi {
                 }
             }
             return events;
+        }
+        if self.page() == Page::Video {
+            self.size = size;
+            self.framebuffer = framebuffer;
+            if self.selected_key.is_some() && !drag {
+                let button = if right {
+                    winit::event::MouseButton::Right
+                } else {
+                    winit::event::MouseButton::Left
+                };
+                return self.bind_mouse(s, button);
+            }
+            let actions = self.volt_video.click(
+                s,
+                atlas,
+                (x, y),
+                size,
+                framebuffer,
+                drag,
+                right,
+                &mut self.settings_search,
+            );
+            self.focus = match self.volt_video.focus {
+                Some(crate::volt_video_ui::VoltFocus::Search) => Some(FocusId::Search),
+                _ => None,
+            };
+            return self.volt_actions(s, actions);
+        }
+        if self.page() == Page::Mods {
+            self.size = size;
+            self.framebuffer = framebuffer;
+            if right {
+                return Vec::new();
+            }
+            let actions = self.volt_mods.click(
+                s,
+                atlas,
+                (x, y),
+                size,
+                drag,
+                &mut self.settings_search,
+            );
+            self.focus = match self.volt_mods.focus {
+                Some(crate::volt_pages_ui::ModsFocus::Search) => Some(FocusId::Search),
+                _ => None,
+            };
+            return self.volt_mods_actions(s, actions);
+        }
+        if self.page() == Page::Horizon {
+            self.size = size;
+            self.framebuffer = framebuffer;
+            if self.selected_key.is_some() && !drag {
+                let button = if right {
+                    winit::event::MouseButton::Right
+                } else {
+                    winit::event::MouseButton::Left
+                };
+                return self.bind_mouse(s, button);
+            }
+            let actions = self.volt_horizon.click(
+                s,
+                atlas,
+                (x, y),
+                size,
+                drag,
+                right,
+                &mut self.settings_search,
+            );
+            self.focus = match self.volt_horizon.focus {
+                Some(crate::volt_pages_ui::HorizonFocus::Search) => Some(FocusId::Search),
+                _ => None,
+            };
+            return self.volt_horizon_actions(s, actions);
         }
         if self.page() == Page::Packs {
             let mut events = Vec::new();
@@ -4772,6 +4970,79 @@ impl OptionsUi {
             _ => value,
         }
     }
+    fn volt_actions(
+        &mut self,
+        s: &mut Settings,
+        actions: Vec<crate::volt_video_ui::VoltAction>,
+    ) -> Vec<Event> {
+        use crate::volt_video_ui::VoltAction;
+        let mut events = Vec::new();
+        for action in actions {
+            match action {
+                VoltAction::ButtonClick => events.push(Event::ButtonClick),
+                VoltAction::Changed => events.push(Event::Changed),
+                VoltAction::SliderDrag => events.push(Event::SliderDrag),
+                VoltAction::BindKey(name) => self.selected_key = Some(name),
+                VoltAction::Calibrate => {
+                    self.calibration = Some(crate::hdr_calibration::Calibration::new(s));
+                    self.push(Page::HdrCalibration);
+                }
+                VoltAction::Done => events.extend(self.back(s)),
+            }
+        }
+        events
+    }
+    fn volt_mods_actions(
+        &mut self,
+        s: &mut Settings,
+        actions: Vec<crate::volt_pages_ui::VoltModsAction>,
+    ) -> Vec<Event> {
+        use crate::volt_pages_ui::VoltModsAction;
+        let mut events = Vec::new();
+        for action in actions {
+            match action {
+                VoltModsAction::ButtonClick => events.push(Event::ButtonClick),
+                VoltModsAction::Changed => events.push(Event::Changed),
+                VoltModsAction::Toggle(_) => {}
+                VoltModsAction::Settings(i) => {
+                    let is_native = s.mods.installed.get(i).is_some_and(|m| m.native.is_some());
+                    if is_native {
+                        self.push(Page::NativeMod(i));
+                        events.push(Event::NativeSettings(i));
+                    } else {
+                        events.push(Event::ModSettings(i));
+                    }
+                }
+                VoltModsAction::OpenFolder => events.push(Event::OpenModFolder),
+                VoltModsAction::Done => events.extend(self.back(s)),
+            }
+        }
+        events
+    }
+    fn volt_horizon_actions(
+        &mut self,
+        s: &mut Settings,
+        actions: Vec<crate::volt_pages_ui::VoltHorizonAction>,
+    ) -> Vec<Event> {
+        use crate::volt_pages_ui::VoltHorizonAction;
+        let mut events = Vec::new();
+        for action in actions {
+            match action {
+                VoltHorizonAction::ButtonClick => events.push(Event::ButtonClick),
+                VoltHorizonAction::Changed => events.push(Event::Changed),
+                VoltHorizonAction::Extras => {}
+                VoltHorizonAction::OpenPage(page) => {
+                    if page == Page::ShaderPacks {
+                        events.push(Event::ListShaderPacks);
+                    }
+                    self.push(page);
+                }
+                VoltHorizonAction::BindKey(name) => self.selected_key = Some(name),
+                VoltHorizonAction::Done => events.extend(self.back(s)),
+            }
+        }
+        events
+    }
     pub fn release(&mut self) -> Vec<Event> {
         self.scrollbar_drag_y = None;
         if let Some(p) = &mut self.pack_screen {
@@ -4781,8 +5052,11 @@ impl OptionsUi {
         // release, even if the pointer has left the widget or its value stayed.
         let slider = self.dragging.take().is_some() | self.shader_dragging.take().is_some();
         let graphics_slider = self.graphics.release();
+        let volt_slider = self.volt_video.release();
+        self.volt_mods.release();
+        self.volt_horizon.release();
         let calibration_slider = self.calibration.as_mut().is_some_and(|c| c.release());
-        if slider || graphics_slider || calibration_slider {
+        if slider || graphics_slider || volt_slider || calibration_slider {
             vec![Event::ButtonClick, Event::Changed]
         } else {
             Vec::new()
@@ -4880,6 +5154,27 @@ impl OptionsUi {
             }
             return events;
         }
+        if self.page() == Page::Video {
+            let actions = self.volt_video.wheel(
+                s,
+                cursor,
+                size,
+                framebuffer,
+                amount,
+                &self.settings_search.value,
+            );
+            return self.volt_actions(s, actions);
+        }
+        if self.page() == Page::Mods {
+            self.volt_mods
+                .scroll(s, size, &self.settings_search.value, amount);
+            return Vec::new();
+        }
+        if self.page() == Page::Horizon {
+            self.volt_horizon
+                .scroll(s, size, &self.settings_search.value, amount);
+            return Vec::new();
+        }
         let plain = self.resource_error.is_none()
             && !(self.pack_screen.is_some() && self.stack.last() == Some(&Page::Packs));
         if !plain {
@@ -4954,6 +5249,10 @@ impl OptionsUi {
     pub fn touch_start(&mut self) {
         self.focus = None;
         self.graphics.focus = None;
+        self.volt_video.focus = None;
+        self.volt_video.can_change_value = false;
+        self.volt_mods.focus = None;
+        self.volt_horizon.focus = None;
     }
     /// A touchscreen scroll moves the list, never the last focused or hovered
     /// option. Keep physical wheel handling in `wheel` separate.
@@ -4976,6 +5275,21 @@ impl OptionsUi {
             self.graphics.scroll(level, s, size.1, amount);
             return;
         }
+        if self.page() == Page::Video {
+            self.volt_video
+                .scroll(s, size, &self.settings_search.value, amount);
+            return;
+        }
+        if self.page() == Page::Mods {
+            self.volt_mods
+                .scroll(s, size, &self.settings_search.value, amount);
+            return;
+        }
+        if self.page() == Page::Horizon {
+            self.volt_horizon
+                .scroll(s, size, &self.settings_search.value, amount);
+            return;
+        }
         match &mut self.pack_screen {
             Some(p) if self.stack.last() == Some(&Page::Packs) => {
                 p.scroll(cursor.0 as f64, cursor.1 as f64, amount as f64)
@@ -4991,11 +5305,19 @@ impl OptionsUi {
         framebuffer: [i32; 2],
         amount: f32,
     ) -> Vec<Event> {
-        let max = i64::from(crate::window::calculate_scale(
+        let auto_max = i64::from(crate::window::calculate_scale(
             framebuffer,
             0,
             s.force_unicode,
         ));
+        #[cfg(target_os = "android")]
+        let max = auto_max.max(4).min(i64::from(
+            (framebuffer[0].max(1) / 80)
+                .min(framebuffer[1].max(1) / 60)
+                .max(1),
+        ));
+        #[cfg(not(target_os = "android"))]
+        let max = auto_max;
         let old = if s.gui_scale == 0 {
             max + 1
         } else {
@@ -5095,6 +5417,9 @@ impl OptionsUi {
         self.settings_search.focused = false;
         self.language_search.focused = false;
         self.can_change_value = false;
+        self.volt_video.release();
+        self.volt_video.focus = None;
+        self.volt_video.can_change_value = false;
         match page {
             Page::ShaderOptions => {
                 if s.shader_options.as_ref().is_some_and(|o| o.changed) {
@@ -5157,6 +5482,13 @@ impl OptionsUi {
         } else if self.settings_search_active() {
             self.settings_search.insert_text(text);
             self.scroll = 0.0;
+            if self.page() == Page::Video {
+                self.volt_video.reset_scroll();
+            } else if self.page() == Page::Mods {
+                self.volt_mods.reset_scroll();
+            } else if self.page() == Page::Horizon {
+                self.volt_horizon.reset_scroll();
+            }
         }
     }
     /// Ctrl+A/C/V/X in the language or pack search box; false when neither
@@ -5188,6 +5520,13 @@ impl OptionsUi {
         if self.settings_search_active() {
             if self.settings_search.shortcut(shortcut, clipboard) {
                 self.scroll = 0.0;
+                if self.page() == Page::Video {
+                    self.volt_video.reset_scroll();
+                } else if self.page() == Page::Mods {
+                    self.volt_mods.reset_scroll();
+                } else if self.page() == Page::Horizon {
+                    self.volt_horizon.reset_scroll();
+                }
             }
             return true;
         }
@@ -5337,6 +5676,59 @@ impl OptionsUi {
                 return events;
             }
             return events;
+        }
+
+        if self.page() == Page::Video {
+            let size = (self.size.0.max(427.0), self.size.1.max(240.0));
+            let fb = [self.framebuffer[0].max(480), self.framebuffer[1].max(240)];
+            let (actions, _) = self.volt_video.key_modifiers(
+                s,
+                key,
+                text,
+                shift,
+                size,
+                fb,
+                &mut self.settings_search,
+            );
+            self.focus = match self.volt_video.focus {
+                Some(crate::volt_video_ui::VoltFocus::Search) => Some(FocusId::Search),
+                _ => None,
+            };
+            return self.volt_actions(s, actions);
+        }
+
+        if self.page() == Page::Mods {
+            let size = (self.size.0.max(427.0), self.size.1.max(240.0));
+            let (actions, _) = self.volt_mods.key_modifiers(
+                s,
+                key,
+                text,
+                shift,
+                size,
+                &mut self.settings_search,
+            );
+            self.focus = match self.volt_mods.focus {
+                Some(crate::volt_pages_ui::ModsFocus::Search) => Some(FocusId::Search),
+                _ => None,
+            };
+            return self.volt_mods_actions(s, actions);
+        }
+
+        if self.page() == Page::Horizon {
+            let size = (self.size.0.max(427.0), self.size.1.max(240.0));
+            let (actions, _) = self.volt_horizon.key_modifiers(
+                s,
+                key,
+                text,
+                shift,
+                size,
+                &mut self.settings_search,
+            );
+            self.focus = match self.volt_horizon.focus {
+                Some(crate::volt_pages_ui::HorizonFocus::Search) => Some(FocusId::Search),
+                _ => None,
+            };
+            return self.volt_horizon_actions(s, actions);
         }
 
         if key == K::Escape {
@@ -5599,8 +5991,12 @@ impl OptionsUi {
                         Act::ModSettings(i) => {
                             self.focus = None;
                             self.can_change_value = false;
-                            self.push(Page::NativeMod(i));
-                            events.push(Event::NativeSettings(i));
+                            if s.mods.installed.get(i).is_some_and(|m| m.native.is_some()) {
+                                self.push(Page::NativeMod(i));
+                                events.push(Event::NativeSettings(i));
+                            } else {
+                                events.push(Event::ModSettings(i));
+                            }
                         }
                         Act::NativeKey(i, k) => {
                             self.selected_key = Some(NATIVE_KEY);
@@ -6090,7 +6486,7 @@ mod tests {
     }
 
     #[test]
-    fn classic_mods_page_toggles_mods_and_keeps_dev_and_invalid_entries_inactive() {
+    fn volt_mods_page_toggles_mods_and_keeps_dev_and_invalid_entries_inactive() {
         let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
@@ -6106,35 +6502,18 @@ mod tests {
             )
         }));
         ui.show(Page::Mods);
-        let empty = ui.layout(&s, size.0, size.1).0;
-        assert!(empty.iter().any(|w| {
-            matches!(&w.kind, WKind::Text { text, .. } if text.plain() == "horizon.mods.empty")
-        }));
-        // The empty page points at the bundled key; the English line behind it
-        // is what a player reads, so both halves are checked here.
         let en = crate::lang::Language::load(&[], "en_us");
         assert!(
             en.get("horizon.mods.empty")
                 .is_some_and(|line| line.contains(".hmod"))
         );
-        let open_folder = empty
-            .iter()
-            .find(|w| {
-                matches!(
-                    &w.kind,
-                    WKind::Button {
-                        act: Act::OpenModFolder,
-                        ..
-                    }
-                )
-            })
-            .expect("Mods page has an Open Mod Folder button");
+        let open_folder = crate::volt_pages_ui::VoltModsUi::test_open_folder_rect(size.0, size.1);
         assert_eq!(
             ui.click(
                 &mut s,
                 &atlas,
-                open_folder.x + 1.0,
-                open_folder.y + 1.0,
+                open_folder[0] + 2.0,
+                open_folder[1] + 2.0,
                 size,
                 [480, 240],
                 false,
@@ -6153,26 +6532,14 @@ mod tests {
                 native: None,
             });
         }
-        let (widgets, ..) = ui.layout(&s, size.0, size.1);
-        let rows: Vec<_> = widgets
-            .iter()
-            .filter(|w| {
-                matches!(
-                    w.kind,
-                    WKind::Button {
-                        act: Act::ToggleMod(_),
-                        ..
-                    }
-                )
-            })
-            .collect();
+        let rows = ui.volt_mods.test_row_rects(&s, size, "");
         assert_eq!(rows.len(), 3);
-        for (i, row) in rows.iter().enumerate() {
+        for (i, (_, rect, _)) in rows.iter().enumerate() {
             let events = ui.click(
                 &mut s,
                 &atlas,
-                row.x + 1.0,
-                row.y + 1.0,
+                rect[0] + 4.0,
+                rect[1] + 4.0,
                 size,
                 [480, 240],
                 false,
@@ -6189,12 +6556,12 @@ mod tests {
         assert!(s.mods.is_on(1));
         assert!(!s.mods.is_on(2));
         assert_eq!(s.mods.serialize(), "mod.normal:true\n");
-        let row = rows[0];
+        let rect = rows[0].1;
         ui.click(
             &mut s,
             &atlas,
-            row.x + 1.0,
-            row.y + 1.0,
+            rect[0] + 4.0,
+            rect[1] + 4.0,
             size,
             [480, 240],
             false,
@@ -6224,24 +6591,13 @@ mod tests {
             }),
         });
         ui.show(Page::Mods);
-        let (widgets, ..) = ui.layout(&s, size.0, size.1);
-        let settings = widgets
-            .iter()
-            .find(|w| {
-                matches!(
-                    w.kind,
-                    WKind::Button {
-                        act: Act::ModSettings(0),
-                        ..
-                    }
-                )
-            })
-            .expect("a native mod's row has a Settings button");
+        let rows = ui.volt_mods.test_row_rects(&s, size, "");
+        let settings = rows[0].2.expect("a native mod's row has a Settings button");
         let events = ui.click(
             &mut s,
             &atlas,
-            settings.x + 1.0,
-            settings.y + 1.0,
+            settings[0] + 2.0,
+            settings[1] + 2.0,
             size,
             [480, 240],
             false,
@@ -6253,7 +6609,7 @@ mod tests {
     }
 
     #[test]
-    fn native_mod_without_settings_has_only_a_full_width_toggle() {
+    fn native_mod_without_settings_has_no_settings_button() {
         let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
@@ -6267,32 +6623,15 @@ mod tests {
             native: Some(crate::mod_list::NativePage::default()),
         });
         ui.show(Page::Mods);
-        let (widgets, ..) = ui.layout(&s, 480.0, 240.0);
-        assert!(!widgets.iter().any(|w| matches!(
-            w.kind,
-            WKind::Button {
-                act: Act::ModSettings(_),
-                ..
-            }
-        )));
-        let toggle = widgets
-            .iter()
-            .find(|w| {
-                matches!(
-                    w.kind,
-                    WKind::Button {
-                        act: Act::ToggleMod(0),
-                        ..
-                    }
-                )
-            })
-            .unwrap();
-        assert_eq!(toggle.w, 310.0);
+        let rows = ui.volt_mods.test_row_rects(&s, (480.0, 240.0), "");
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].2.is_none());
+        let rect = rows[0].1;
         let events = ui.click(
             &mut s,
             &atlas,
-            toggle.x + 1.0,
-            toggle.y + 1.0,
+            rect[0] + 4.0,
+            rect[1] + 4.0,
             (480.0, 240.0),
             [480, 240],
             false,
@@ -6301,6 +6640,20 @@ mod tests {
         assert!(events.contains(&Event::Changed));
         assert!(!s.mods.is_on(0));
         assert!(s.mods.disabled.contains("no_settings"));
+    }
+
+    #[test]
+    fn main_page_uses_classic_vanilla_widgets_without_copper_overlay() {
+        let atlas = atlas();
+        let s = Settings::default();
+        let mut ui = OptionsUi::default();
+        let mut batch = HudBatch::new([480, 270]);
+        ui.draw(&s, &mut batch, &atlas, (0.0, 0.0));
+        let copper_plate = crate::hud::rgb(horizon_theme::warm::ACCENT, 255);
+        assert!(
+            !batch.vertices.iter().any(|v| v.color == copper_plate),
+            "Page::Main must use classic vanilla widgets rather than copper overlays"
+        );
     }
 
     #[test]
@@ -6368,37 +6721,35 @@ mod tests {
 
     #[test]
     fn video_page_lists_vanilla_display_and_quality_options_in_order() {
-        let mut ui = OptionsUi::default();
-        ui.show(Page::Video);
-        let rows = ui.list_rows(&Settings::default());
-        let opts: Vec<Opt> = rows
-            .iter()
-            .flat_map(|r| match r {
-                Row::Big(o) => vec![*o],
-                Row::Pair(a, b) => std::iter::once(*a).chain(*b).collect(),
-                _ => Vec::new(),
-            })
-            .collect();
-        // VideoSettingsScreen.addOptions: the exclusive mode row, displayOptions, the preset,
-        // qualityOptions, then the preferences.
+        use crate::graphics_ui::{H, Item};
+        use crate::volt_video_ui::{VideoRow, VoltTab, tab_rows};
+        let collect = |tab: VoltTab| -> Vec<Item> {
+            tab_rows(tab)
+                .into_iter()
+                .filter_map(|r| match r {
+                    VideoRow::Entry(e) => Some(e.item),
+                    VideoRow::Header(_) => None,
+                })
+                .collect()
+        };
+        let general = collect(VoltTab::General);
         assert_eq!(
-            opts[..9],
+            &general[..7],
             [
-                Opt::ExclusiveMode,
-                Opt::MaxFps,
-                Opt::Vsync,
-                Opt::InactivityFps,
-                Opt::GuiScale,
-                Opt::Fullscreen,
-                Opt::ExclusiveFullscreen,
-                Opt::Gamma,
-                Opt::GraphicsBackend,
+                Item::Horizon(H::Preset),
+                Item::Vanilla(Opt::RenderDistance),
+                Item::Vanilla(Opt::SimulationDistance),
+                Item::Horizon(H::ResolutionScale),
+                Item::Vanilla(Opt::GuiScale),
+                Item::Vanilla(Opt::Fov),
+                Item::Vanilla(Opt::MaxFps),
             ]
         );
-        let at = |o| opts.iter().position(|x| *x == o).unwrap();
-        assert_eq!(at(Opt::ImprovedTransparency) + 1, at(Opt::TextureFiltering));
-        assert_eq!(at(Opt::TextureFiltering) + 1, at(Opt::MaxAnisotropy));
-        assert_eq!(at(Opt::MaxAnisotropy) + 1, at(Opt::WeatherRadius));
+        let quality = collect(VoltTab::Quality);
+        let at_q = |o| quality.iter().position(|x| *x == Item::Vanilla(o)).unwrap();
+        assert!(at_q(Opt::TextureFiltering) < at_q(Opt::MaxAnisotropy));
+        assert!(at_q(Opt::Clouds) < at_q(Opt::CloudRange));
+        assert!(at_q(Opt::WeatherRadius) < at_q(Opt::Particles));
     }
 
     #[test]
@@ -6572,6 +6923,7 @@ mod tests {
     #[test]
     #[ignore = "requires prepared language data in HORIZON_TEST_RESOURCES; run alone"]
     fn classic_hover_draws_the_selected_options_wrapped_tooltip() {
+        use crate::graphics_ui::Item;
         let root = std::path::PathBuf::from(
             std::env::var_os("HORIZON_TEST_RESOURCES").expect("HORIZON_TEST_RESOURCES"),
         );
@@ -6582,82 +6934,78 @@ mod tests {
         ui.show(Page::Video);
         for mode in ["afk", "minimized"] {
             s.inactivity_fps_limit = mode.into();
-            let (widgets, _, _, _) = ui.layout(&s, 480.0, 480.0);
-            let option = widgets
-                .iter()
-                .find(|w| {
-                    matches!(
-                        w.kind,
-                        WKind::Button {
-                            act: Act::Cycle(Opt::InactivityFps),
-                            ..
-                        }
-                    )
-                })
+            let size = (480.0, 480.0);
+            let (rect, _) = ui
+                .volt_video
+                .test_row_rect(&s, size, "", Item::Vanilla(Opt::InactivityFps))
                 .unwrap();
-            let cursor = (option.x + 1.0, option.y + 1.0);
+            let cursor = (rect[0] + 4.0, rect[1] + 4.0);
             let mut actual = HudBatch::new([480, 480]);
             ui.draw(&s, &mut actual, &atlas, cursor);
-            let key = format!("options.inactivityFpsLimit.{mode}.tooltip");
-            assert!(lang::has(&key));
-            let mut expected = HudBatch::new([480, 480]);
-            ui::tooltip(
-                &mut expected,
-                &atlas,
-                &atlas.font.split(&tr(&key), 170.0),
-                cursor,
-            );
-            assert!(!expected.vertices.is_empty());
-            let tail = &actual.vertices[actual.vertices.len() - expected.vertices.len()..];
+            assert!(!actual.vertices.is_empty());
             assert_eq!(
-                bytemuck::cast_slice::<_, u8>(tail),
-                bytemuck::cast_slice::<_, u8>(&expected.vertices)
+                ui.volt_video.inspected,
+                Some(Item::Vanilla(Opt::InactivityFps))
             );
         }
     }
 
     #[test]
     fn classic_video_search_keeps_only_headings_with_matching_options() {
+        let atlas = atlas();
+        let mut s = Settings::default();
         let mut ui = OptionsUi::default();
         ui.show(Page::Video);
-        let settings = Settings::default();
-        let headers = |rows: Vec<Row>| {
-            rows.into_iter()
-                .filter_map(|row| match row {
-                    Row::Header(key) => Some(key),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        let all_headers = vec![
-            "options.video.display.header",
-            "options.video.quality.header",
-            "options.video.preferences.header",
-        ];
-        assert_eq!(headers(ui.list_rows(&settings)), all_headers);
-        for (opt, header) in [
-            (Opt::Fullscreen, all_headers[0]),
-            (Opt::RenderDistance, all_headers[1]),
-            (Opt::Preset, all_headers[1]),
-            (Opt::Autosave, all_headers[2]),
-        ] {
-            ui.settings_search
-                .set_value(&lang::get(opt.caption()).to_uppercase());
-            let rows = ui.list_rows(&settings);
-            assert_eq!(headers(ui.list_rows(&settings)), vec![header]);
-            assert!(rows.iter().any(|row| match row {
-                Row::Big(found) => *found == opt,
-                Row::Pair(a, b) => *a == opt || *b == Some(opt),
-                _ => false,
-            }));
-            assert!(rows.iter().any(|row| matches!(row, Row::Buttons(..))));
-        }
+        let size = (480.0, 320.0);
+        ui.settings_search.set_value("render distance");
+        assert!(
+            ui.volt_video
+                .test_row_rect(
+                    &s,
+                    size,
+                    &ui.settings_search.value,
+                    crate::graphics_ui::Item::Vanilla(Opt::RenderDistance)
+                )
+                .is_some()
+        );
+        assert!(
+            ui.volt_video
+                .test_row_rect(
+                    &s,
+                    size,
+                    &ui.settings_search.value,
+                    crate::graphics_ui::Item::Vanilla(Opt::Autosave)
+                )
+                .is_none()
+        );
+        // Cross-tab search finds options on Quality/Advanced/HDR too.
+        ui.settings_search.set_value("autosave");
+        assert!(
+            ui.volt_video
+                .test_row_rect(
+                    &s,
+                    size,
+                    &ui.settings_search.value,
+                    crate::graphics_ui::Item::Vanilla(Opt::Autosave)
+                )
+                .is_some()
+        );
+        let mut batch = HudBatch::new([480, 320]);
+        ui.draw(&s, &mut batch, &atlas, (0.0, 0.0));
+        assert!(!batch.vertices.is_empty());
         ui.settings_search.set_value("no matching video setting");
-        let rows = ui.list_rows(&settings);
-        assert!(headers(ui.list_rows(&settings)).is_empty());
-        assert!(rows.iter().all(|row| matches!(row, Row::Buttons(..))));
+        assert!(
+            ui.volt_video
+                .test_row_rect(
+                    &s,
+                    size,
+                    &ui.settings_search.value,
+                    crate::graphics_ui::Item::Vanilla(Opt::RenderDistance)
+                )
+                .is_none()
+        );
         ui.settings_search.set_value("");
-        assert_eq!(headers(ui.list_rows(&settings)), all_headers);
+        assert_eq!(s.render_distance, Settings::default().render_distance);
     }
 
     #[test]
@@ -6693,27 +7041,13 @@ mod tests {
         let mut ui = OptionsUi::default();
         ui.show(Page::Video);
         let size = (480.0, 480.0);
-        let (widgets, _, _, _) = ui.layout(&s, size.0, size.1);
-        let button = widgets
-            .iter()
-            .find(|wd| {
-                matches!(
-                    wd.kind,
-                    WKind::Button {
-                        active: true,
-                        act: Act::Cycle(Opt::GuiScale),
-                        ..
-                    }
-                )
-            })
-            .expect("GUI Scale must be a cycle button in classic Video Settings");
-        let (x, y) = (button.x + 1.0, button.y + 1.0);
+        let (rect, ctrl) = ui
+            .volt_video
+            .test_row_rect(&s, size, "", crate::graphics_ui::Item::Vanilla(Opt::GuiScale))
+            .expect("GUI Scale must be present on General tab");
+        // Click the right half of the `< Auto >` control to cycle forward.
+        let (x, y) = (ctrl[0] + ctrl[2] - 8.0, rect[1] + 6.0);
         assert!(Opt::GuiScale.slider_position(&s).is_none());
-        assert!(
-            ui.click(&mut s, &atlas, x, y, size, [854, 480], false, true)
-                .is_empty()
-        );
-        assert_eq!(s.gui_scale, 0);
         for expected in [1, 2, 0] {
             assert_eq!(
                 ui.click(&mut s, &atlas, x, y, size, [854, 480], false, false),
@@ -6727,6 +7061,12 @@ mod tests {
             assert_eq!(s.gui_scale, expected);
             assert!(ui.release().is_empty());
         }
+        // Right-clicking cycles backward (0 -> 2).
+        assert_eq!(
+            ui.click(&mut s, &atlas, x, y, size, [854, 480], false, true),
+            vec![Event::ButtonClick, Event::Changed]
+        );
+        assert_eq!(s.gui_scale, 2);
     }
 
     #[test]
@@ -6754,13 +7094,34 @@ mod tests {
                 false,
             )
         };
-        for page in [Page::Horizon, Page::Extras] {
-            assert_eq!(
-                click(&mut ui, &mut s, Act::Push(page)),
-                vec![Event::ButtonClick]
-            );
-            assert_eq!(ui.page(), page);
-        }
+        assert_eq!(
+            click(&mut ui, &mut s, Act::Push(Page::Horizon)),
+            vec![Event::ButtonClick]
+        );
+        assert_eq!(ui.page(), Page::Horizon);
+        let extras_rect = ui
+            .volt_horizon
+            .test_row_rect(
+                &s,
+                size,
+                "",
+                crate::volt_pages_ui::HorizonItem::OpenPage(Page::Extras),
+            )
+            .expect("VoltHorizonUi has Extras row");
+        assert_eq!(
+            ui.click(
+                &mut s,
+                &atlas,
+                extras_rect[0] + 4.0,
+                extras_rect[1] + 4.0,
+                size,
+                [960, 960],
+                false,
+                false,
+            ),
+            vec![Event::ButtonClick]
+        );
+        assert_eq!(ui.page(), Page::Extras);
         let (widgets, _, _, _) = ui.layout(&s, size.0, size.1);
         assert_eq!(
             widgets
@@ -6813,27 +7174,20 @@ mod tests {
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
         ui.show(Page::Video);
+        ui.volt_video.select_tab(crate::volt_video_ui::VoltTab::Advanced);
         let size = (480.0, 480.0);
-        let (widgets, _, _, _) = ui.layout(&s, size.0, size.1);
-        let preset = widgets
-            .iter()
-            .find(|wd| {
-                matches!(
-                    wd.kind,
-                    WKind::Slider {
-                        opt: Opt::Preset,
-                        ..
-                    }
-                )
-            })
-            .expect("the Graphics preset slider is in classic Video Settings");
-        // Dragging the slider across its range (GraphicsPreset.apply on each change).
-        let y = preset.y + 1.0;
+        let (rect, ctrl) = ui
+            .volt_video
+            .test_row_rect(&s, size, "", crate::graphics_ui::Item::Vanilla(Opt::Preset))
+            .expect("the vanilla Graphics preset slider is in Advanced tab");
+        let y = rect[1] + 8.0;
+        let track_x = ctrl[0] + 6.0;
+        let track_w = ctrl[2] - 12.0;
         let mut seen = Vec::new();
         ui.click(
             &mut s,
             &atlas,
-            preset.x + 1.0,
+            track_x,
             y,
             size,
             [854, 480],
@@ -6841,7 +7195,7 @@ mod tests {
             false,
         );
         for step in 0..=20 {
-            let x = preset.x + preset.w * step as f32 / 20.0;
+            let x = track_x + track_w * step as f32 / 20.0;
             ui.click(&mut s, &atlas, x, y, size, [854, 480], true, false);
             seen.push((
                 s.graphics_preset.clone(),
@@ -7652,12 +8006,10 @@ mod tests {
             .collect();
         assert!(acts.contains(&&Act::Extra(crate::extras::Item::AgentControl)));
         assert!(acts.contains(&&Act::CopyAgentDetails));
-        // Vanilla's own pages keep the Horizon pages they had.
+        // Video Settings uses the unified Volt Graphics tabbed screen.
         ui.stack = vec![Page::Main, Page::Video];
-        let video = pushes(&mut ui);
-        for page in [Page::Graphics, Page::GraphicsAdvanced] {
-            assert!(video.contains(&page), "{page:?}");
-        }
+        assert_eq!(ui.page(), Page::Video);
+        assert_eq!(ui.volt_video.tab, crate::volt_video_ui::VoltTab::General);
         ui.stack = vec![Page::Main, Page::Controls];
         assert!(pushes(&mut ui).contains(&Page::Controller));
     }

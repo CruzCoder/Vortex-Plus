@@ -50,26 +50,6 @@ mod zoom_settings;
 mod zoom_click;
 
 #[cfg(target_os = "android")]
-#[path = "android_bundled/minimap/runtime.rs"]
-pub(super) mod official_minimap;
-
-#[cfg(target_os = "android")]
-#[path = "android_bundled/minimap/minimap_list.rs"]
-mod minimap_list;
-
-#[cfg(target_os = "android")]
-#[path = "android_bundled/minimap/minimap_settings.rs"]
-mod minimap_settings;
-
-#[cfg(target_os = "android")]
-#[path = "android_bundled/minimap/minimap_click.rs"]
-mod minimap_click;
-
-#[cfg(target_os = "android")]
-#[path = "android_bundled/minimap/minimap_minimap.rs"]
-mod minimap_minimap;
-
-#[cfg(target_os = "android")]
 #[path = "android_bundled/recipes/runtime.rs"]
 pub(super) mod official_recipes;
 
@@ -266,7 +246,16 @@ pub(super) fn parse_dynamic_hnmod(path: &std::path::Path) -> Option<DynamicHnmod
                 }
                 if let Some(arr) = v.get("custom_buttons").and_then(|x| x.as_array()) {
                     for btn in arr.iter().filter_map(|x| x.as_str()) {
-                        custom_buttons.push(btn.to_owned());
+                        let b = btn.trim();
+                        if !b.is_empty()
+                            && !b.eq_ignore_ascii_case("Mode")
+                            && !b.starts_with("Mode:")
+                            && !b.contains("Vein / Action Limit")
+                            && !b.eq_ignore_ascii_case("HUD Overlay")
+                            && !b.starts_with("HUD Overlay:")
+                        {
+                            custom_buttons.push(b.to_owned());
+                        }
                     }
                 }
                 if let Some(arr) = v.get("items").and_then(|x| x.as_array()) {
@@ -360,8 +349,16 @@ pub(super) fn parse_dynamic_hnmod(path: &std::path::Path) -> Option<DynamicHnmod
         description = d;
     }
     for b in parsed_btns {
-        if !custom_buttons.contains(&b) {
-            custom_buttons.push(b);
+        let trimmed = b.trim();
+        if !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("Mode")
+            && !trimmed.starts_with("Mode:")
+            && !trimmed.contains("Vein / Action Limit")
+            && !trimmed.eq_ignore_ascii_case("HUD Overlay")
+            && !trimmed.starts_with("HUD Overlay:")
+            && !custom_buttons.iter().any(|x| x == trimmed)
+        {
+            custom_buttons.push(trimmed.to_owned());
         }
     }
 
@@ -386,6 +383,23 @@ pub(super) fn parse_dynamic_hnmod(path: &std::path::Path) -> Option<DynamicHnmod
         &features,
     );
     features.extend(inferred);
+
+    // Guard against legacy `.hnmod` bundles on disk that picked up `"wrench"` or
+    // `"eating_animation"` from older transpiler boilerplate.
+    let id_low = mod_id.to_ascii_lowercase();
+    let meta_low = format!(
+        "{} {} {}",
+        id_low,
+        title.to_ascii_lowercase(),
+        description.to_ascii_lowercase()
+    );
+    if !id_low.contains("wrench") && !meta_low.contains("wrench") {
+        features.remove("wrench");
+    }
+    if !id_low.contains("eating") && !meta_low.contains("eatinganimation") && !meta_low.contains("foodanimation") {
+        features.remove("eating_animation");
+        features.remove("eatinganimation");
+    }
 
     // Populate authentic keybinds per mod type
     if features.contains("wrench") {
@@ -425,7 +439,23 @@ pub(super) fn parse_dynamic_hnmod(path: &std::path::Path) -> Option<DynamicHnmod
     }
 
     if custom_buttons.is_empty() {
-        custom_buttons.push("Active in Game: ON".to_owned());
+        let short_name = title
+            .strip_suffix(&format!(" {version}"))
+            .unwrap_or(&title)
+            .trim();
+        if !items.is_empty() || !blocks.is_empty() {
+            custom_buttons.push(format!("{short_name} Effects & Gear Perks"));
+            if !items.is_empty() {
+                custom_buttons.push(format!("Custom Items ({} registered) Tooltips", items.len()));
+            }
+            if !blocks.is_empty() {
+                custom_buttons.push(format!("Custom Blocks ({} registered) Worldgen", blocks.len()));
+            }
+            custom_buttons.push(format!("Show {short_name} HUD Status"));
+        } else {
+            custom_buttons.push(format!("{short_name} Features Active"));
+            custom_buttons.push(format!("Show {short_name} HUD Overlay"));
+        }
     }
 
     if commands.is_empty() {
@@ -493,7 +523,8 @@ fn ensure_dynamic_mods_loaded(game: &Game<'_>, force: bool) {
         }
     }
 
-    // Collect all .hnmod bundles across horizon-native-mods/ and horizon-mods/
+    // Collect all .hnmod bundles across horizon-native-mods/ and horizon-mods/,
+    // plus unified non-WASM .hmod bundles that embed `horizon-native.json` / `mixins/`.
     let mut hnmod_paths = Vec::new();
     for root in &roots {
         for sub in [
@@ -507,13 +538,27 @@ fn ensure_dynamic_mods_loaded(game: &Game<'_>, force: bool) {
             };
             for entry in rd.flatten() {
                 let p = entry.path();
-                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("hnmod") || e.eq_ignore_ascii_case("hmod")) {
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("hnmod")) {
                     hnmod_paths.push((root.clone(), p));
+                } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("hmod"))
+                    && let Ok(f) = fs::File::open(&p)
+                    && let Ok(mut zip) = zip::ZipArchive::new(f)
+                {
+                    let has_wasm = zip.by_name("mod.wasm").is_ok();
+                    let has_native = zip.by_name("horizon-native.json").is_ok();
+                    if !has_wasm && has_native {
+                        hnmod_paths.push((root.clone(), p));
+                    }
                 }
             }
         }
     }
-    hnmod_paths.sort_by(|a, b| a.1.cmp(&b.1));
+    // Sort so `.hnmod` takes priority over fallback `.hmod` when both exist for the same mod id.
+    hnmod_paths.sort_by(|a, b| {
+        let a_is_hnmod = a.1.extension().is_some_and(|e| e.eq_ignore_ascii_case("hnmod"));
+        let b_is_hnmod = b.1.extension().is_some_and(|e| e.eq_ignore_ascii_case("hnmod"));
+        b_is_hnmod.cmp(&a_is_hnmod).then_with(|| a.1.cmp(&b.1))
+    });
 
     let mut discovered = BTreeMap::new();
     for (root, path) in hnmod_paths {
@@ -559,7 +604,7 @@ fn ensure_dynamic_mods_loaded(game: &Game<'_>, force: bool) {
         if let Some(mut parsed) = parsed_opt {
             if matches!(
                 parsed.id.as_str(),
-                "zoom" | "minimap" | "recipes" | "smartf3"
+                "zoom" | "recipes" | "smartf3"
             ) {
                 continue;
             }
@@ -1019,7 +1064,6 @@ pub(super) fn native_mods(game: &mut Game<'_>, mods: &mut Vec<NativeMod>) {
     #[cfg(target_os = "android")]
     {
         zoom_list::run(&mut *mods);
-        minimap_list::run(&mut *mods);
         recipes_list::run(&mut *mods);
         smartf3_list::run(&mut *mods);
     }
@@ -1045,7 +1089,6 @@ pub(super) fn native_settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut V
     #[cfg(target_os = "android")]
     {
         zoom_settings::run(&mut *game, mod_id, &mut *buttons);
-        minimap_settings::run(&mut *game, mod_id, &mut *buttons);
         recipes_settings::run(&mut *game, mod_id, &mut *buttons);
         smartf3_settings::run(&mut *game, mod_id, &mut *buttons);
     }
@@ -1062,7 +1105,10 @@ pub(super) fn native_settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut V
     };
     let on_off = |b: bool| if b { "ON" } else { "OFF" };
 
-    if m.features.contains("wrench") {
+    if m.features.contains("wrench")
+        && (m.id.to_ascii_lowercase().contains("wrench")
+            || m.title.to_ascii_lowercase().contains("wrench"))
+    {
         let item = wr_wrench_item(game.native_setting(mod_id, "item").as_deref());
         let apart = game
             .native_setting(mod_id, "take-apart")
@@ -1261,7 +1307,12 @@ pub(super) fn native_settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut V
         for (idx, lbl) in m.custom_buttons.iter().enumerate() {
             let key = format!("opt_{idx}");
             let val = setting_bool(game, mod_id, &key, true);
-            buttons.push(format!("{lbl}: {}", on_off(val)));
+            let clean_lbl = lbl
+                .strip_suffix(": ON")
+                .or_else(|| lbl.strip_suffix(": OFF"))
+                .unwrap_or(lbl)
+                .trim();
+            buttons.push(format!("{clean_lbl}: {}", on_off(val)));
         }
         return;
     }
@@ -1269,7 +1320,7 @@ pub(super) fn native_settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut V
     let enabled = setting_bool(game, mod_id, "enabled", true);
     let show_hud = setting_bool(game, mod_id, "show_hud", true);
     buttons.push(format!("{}: {}", m.title, on_off(enabled)));
-    buttons.push(format!("Show status on HUD: {}", on_off(show_hud)));
+    buttons.push(format!("Show {} status on HUD: {}", m.title, on_off(show_hud)));
 }
 
 pub(super) fn native_settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
@@ -1277,20 +1328,22 @@ pub(super) fn native_settings_click(game: &mut Game<'_>, mod_id: &str, button: u
     #[cfg(target_os = "android")]
     {
         zoom_click::run(&mut *game, mod_id, button);
-        minimap_click::run(&mut *game, mod_id, button);
         recipes_click::run(&mut *game, mod_id, button);
         smartf3_click::run(&mut *game, mod_id, button);
     }
 
-    let features_and_custom = runtime()
-        .lock()
-        .ok()
-        .and_then(|g| g.mods.get(mod_id).map(|m| (m.features.clone(), m.custom_buttons.clone())));
-    let Some((features, custom_buttons)) = features_and_custom else {
-        return;
+    let (features, custom_buttons, mod_title) = match runtime().lock() {
+        Ok(g) => match g.mods.get(mod_id) {
+            Some(m) => (m.features.clone(), m.custom_buttons.clone(), m.title.clone()),
+            None => return,
+        },
+        Err(_) => return,
     };
 
-    if features.contains("wrench") {
+    if features.contains("wrench")
+        && (mod_id.to_ascii_lowercase().contains("wrench")
+            || mod_title.to_ascii_lowercase().contains("wrench"))
+    {
         match button {
             0 => {
                 let item = wr_wrench_item(game.native_setting(mod_id, "item").as_deref());
@@ -1593,13 +1646,7 @@ pub(super) fn native_settings_click(game: &mut Game<'_>, mod_id: &str, button: u
     }
 }
 
-pub(super) fn native_minimap(game: &Game<'_>, minimap: &mut Option<NativeMinimap>) {
-    let _ = (&game, &minimap);
-    #[cfg(target_os = "android")]
-    {
-        minimap_minimap::run(game, &mut *minimap);
-    }
-}
+pub(super) fn native_minimap(_game: &Game<'_>, _minimap: &mut Option<NativeMinimap>) {}
 
 pub(super) fn native_frame(game: &mut Game<'_>, elapsed: Duration) {
     let _ = (&game, &elapsed);
@@ -2837,7 +2884,6 @@ impl Game<'_> {
 #[cfg(target_os = "android")]
 pub(super) fn reset() {
     official_zoom::reset();
-    official_minimap::reset();
     official_recipes::set_viewer(None);
     smartf3_native::reset();
 }

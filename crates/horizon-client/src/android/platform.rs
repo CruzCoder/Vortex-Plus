@@ -321,7 +321,7 @@ pub fn cache_dir() -> Option<std::path::PathBuf> {
 }
 
 pub fn open_repository() -> bool {
-    open_url("https://github.com/GoyDevv/Horizon-Android")
+    open_url("https://github.com/entitybrian69-bit/volt-plus")
 }
 /// Browse our SAF directory through the system file manager, never a private path.
 pub fn open_documents(id: &str) -> bool {
@@ -504,6 +504,10 @@ pub fn finish() {
 
 pub fn capture_mouse(capture: bool) -> bool {
     crate::native_ime::capture_mouse(capture)
+}
+
+pub fn hide_os_pointer() {
+    crate::native_ime::hide_system_pointer_now();
 }
 
 pub fn show_secret(text: &str) {

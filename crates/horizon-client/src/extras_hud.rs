@@ -22,6 +22,10 @@ impl Corners {
             self.used[i] = self.used[i].max(height);
         }
     }
+    pub fn used(&self, corner: Corner) -> f32 {
+        let i = Corner::ALL.iter().position(|c| *c == corner).unwrap_or(0);
+        self.used[i]
+    }
     /// `top_right` reserves the status effect icons' rows.
     pub fn new(width: f32, height: f32, top_right: f32) -> Self {
         Self {

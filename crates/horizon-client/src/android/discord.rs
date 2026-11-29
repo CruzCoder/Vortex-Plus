@@ -9,9 +9,8 @@ use jni::objects::{JObject, JValue};
 
 const CLASS_NAME: &str = "dev.horizon.android.DiscordPresence";
 
-/// Installs the phone's transport, once, before the game starts publishing. Automated runs
-/// stay silent, exactly like the desktop thread; the switch's own value is the game's business.
-pub fn install(automated: bool) {
+/// Registers the platform sink without binding Discord's service yet.
+pub fn register_sink(automated: bool) {
     if automated {
         return;
     }
@@ -19,9 +18,18 @@ pub fn install(automated: bool) {
         publish,
         clear,
     });
+}
+
+/// Installs the phone's transport, once, before the game starts publishing. Automated runs
+/// stay silent, exactly like the desktop thread; the switch's own value is the game's business.
+pub fn install(automated: bool) {
+    if automated {
+        return;
+    }
+    register_sink(false);
     // Bind now rather than on the first card: Discord's READY takes a moment, and the title
     // screen's card should not be the thing that pays for it.
-    let _ = crate::platform::with_context(|env, activity| {
+    if crate::platform::with_context(|env, activity| {
         let class = crate::platform::app_class(env, activity, CLASS_NAME)?;
         env.call_static_method(
             class,
@@ -30,13 +38,17 @@ pub fn install(automated: bool) {
             &[JValue::Object(activity)],
         )?;
         Ok(())
-    });
+    })
+    .is_none()
+    {
+        log::warn!("VoltDiscord install skipped or failed");
+    }
 }
 
 /// One card, as the game built it. Discord's card needs the activity, the app id is the Java
 /// side's business, and the binder call is left to the main looper there.
 fn publish(card: &str) {
-    let _ = crate::platform::with_context(|env, activity| {
+    if crate::platform::with_context(|env, activity| {
         let class = crate::platform::app_class(env, activity, CLASS_NAME)?;
         let text = JObject::from(env.new_string(card)?);
         env.call_static_method(
@@ -46,14 +58,22 @@ fn publish(card: &str) {
             &[JValue::Object(activity), JValue::Object(&text)],
         )?;
         Ok(())
-    });
+    })
+    .is_none()
+    {
+        log::warn!("VoltDiscord publish skipped or failed");
+    }
 }
 
 /// Takes the card off the profile (the switch turned off, or the game is quitting).
 fn clear() {
-    let _ = crate::platform::with_context(|env, activity| {
+    if crate::platform::with_context(|env, activity| {
         let class = crate::platform::app_class(env, activity, CLASS_NAME)?;
         env.call_static_method(class, "clear", "()V", &[])?;
         Ok(())
-    });
+    })
+    .is_none()
+    {
+        log::warn!("VoltDiscord clear skipped or failed");
+    }
 }

@@ -101,6 +101,8 @@ pub const MINIMAP_SPRITE: &str = "horizon/minimap";
 /// (`skins::SkinSlots`): skins drawn in the last frame keep theirs, and a
 /// skin past them shows the default skin until a slot frees up.
 pub const SKIN_SLOTS: usize = 128;
+/// High-definition 256x128 cape slot (`horizon/hd-cape0`) for crisp local HD capes.
+pub const HD_CAPE_SLOTS: usize = 1;
 /// Reused by the visible rows of the classic world selector.
 pub const WORLD_ICON_SLOTS: usize = 32;
 /// Atlas slots for the pack icons on the pack screen, one per icon drawn
@@ -384,6 +386,15 @@ impl HudAtlas {
         for i in 0..SKIN_SLOTS {
             images.push((format!("horizon/skin{i}"), 64, 64, vec![0; 64 * 64 * 4]));
         }
+        // High-definition cape slot (256x128) for crisp local HD/animated capes.
+        for i in 0..HD_CAPE_SLOTS {
+            images.push((
+                format!("horizon/hd-cape{i}"),
+                256,
+                128,
+                vec![0; 256 * 128 * 4],
+            ));
+        }
         for i in 0..TRIM_SLOTS {
             images.push((
                 format!("horizon/trim{i}"),
@@ -409,12 +420,36 @@ impl HudAtlas {
                 vec![0; side * side * 4],
             ));
         }
-        // The on-screen keyboard's text and corner masks (ui_theme), rasterized at run time.
+        // Custom mouse pointer sprites for Launcher & in-game virtual/physical mouse.
+        for (name, bytes) in [
+            (
+                "horizon/cursor/crimson_blade",
+                include_bytes!("../assets/cursors/crimson_blade.png").as_slice(),
+            ),
+            (
+                "horizon/cursor/diamond_sword",
+                include_bytes!("../assets/cursors/diamond_sword.png").as_slice(),
+            ),
+            (
+                "horizon/cursor/golden_apple",
+                include_bytes!("../assets/cursors/golden_apple.png").as_slice(),
+            ),
+            (
+                "horizon/cursor/flame_sword",
+                include_bytes!("../assets/cursors/flame_sword.png").as_slice(),
+            ),
+        ] {
+            if let Ok((w, h, rgba)) = decode_bytes(bytes) {
+                images.push((name.into(), w, h, rgba));
+            }
+        }
+        // The on-screen keyboard's text and corner masks (ui_theme), plus smooth preview
+        // thumbnails (`y: 1024..2048`), rasterized at run time.
         images.push((
             "horizon/ui-text".into(),
             2048,
-            1024,
-            vec![0; 2048 * 1024 * 4],
+            2048,
+            vec![0; 2048 * 2048 * 4],
         ));
     }
     /// Only the font's metrics, for a game that draws nothing (the
@@ -1020,11 +1055,16 @@ pub struct HudBatch {
     pub end_portal: EndPortalFill,
     /// `options.glintStrength` for the glint pass (`GlintAlpha`).
     pub glint_alpha: f32,
+    /// Custom glint tint `(r, g, b, mode)` where `mode > 0.5` recolors by glint luminance.
+    pub glint_color: [f32; 4],
     /// A resource pack text shader's `GameTime`: the day's fraction
     /// (`gameTime % 24000` and the partial tick, over 24000).
     pub game_time: f32,
     /// Screen's first vertex: the preceding HUD is part of its blurred background.
     pub blur_at: u32,
+    /// Android touch controls / virtual pointer / floating hub start vertex: everything
+    /// before this belongs to the game's HUD, hotbar, and menus.
+    pub controls_at: Option<u32>,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<serde_json::Value>,
 }
@@ -1047,6 +1087,8 @@ pub enum Blend {
     EndPortal,
     /// Separate full-resolution video texture, used only by the Android launcher.
     Video,
+    /// Linearly filtered HUD atlas sample (smooth preview thumbnails in the launcher).
+    Linear,
 }
 /// What a `Blend::EndPortal` fill samples: the atlas rects (u0, v0, width,
 /// height) of `end_sky.png` and `end_portal.png`, and the `GameTime` uniform.
@@ -1065,13 +1107,19 @@ pub const fn rgb(c: u32, a: u8) -> u32 {
 }
 impl HudBatch {
     /// Window.calculateScale: the largest scale keeping >= 320x240 GUI pixels,
-    /// capped by the GUI Scale option (0 = auto).
+    /// capped by the GUI Scale option (0 = auto). On Android, explicit non-Auto
+    /// scales allow smaller logical sizes so GUI scale remains customizable at
+    /// lowered resolutions.
     pub fn new(window: [u32; 2]) -> Self {
         let limit = GUI_SCALE.load(std::sync::atomic::Ordering::Relaxed);
         let mut scale = 1;
+        #[cfg(target_os = "android")]
+        let (min_w, min_h) = if limit > 0 { (80, 60) } else { (320, 240) };
+        #[cfg(not(target_os = "android"))]
+        let (min_w, min_h) = (320, 240);
         while (limit == 0 || scale < limit)
-            && window[0] / (scale + 1) >= 320
-            && window[1] / (scale + 1) >= 240
+            && window[0] / (scale + 1) >= min_w
+            && window[1] / (scale + 1) >= min_h
         {
             scale += 1;
         }
@@ -1084,8 +1132,10 @@ impl HudBatch {
             blends: Vec::new(),
             end_portal: EndPortalFill::default(),
             glint_alpha: 0.75,
+            glint_color: [1.0, 1.0, 1.0, 0.0],
             game_time: 0.0,
             blur_at: 0,
+            controls_at: None,
             inline_profiles: Vec::new(),
         }
     }
@@ -1764,9 +1814,11 @@ struct HudUniform {
     size: [f32; 4],
     /// `EndPortalFill`: the two sprites, then the game time in x.
     end_portal: [[f32; 4]; 3],
+    /// Custom glint tint `(r, g, b, mode)`.
+    glint_color: [f32; 4],
 }
 impl HudUniform {
-    fn new(size: [f32; 4], fill: EndPortalFill) -> Self {
+    fn new(size: [f32; 4], fill: EndPortalFill, glint_color: [f32; 4]) -> Self {
         Self {
             size,
             end_portal: [
@@ -1774,6 +1826,7 @@ impl HudUniform {
                 fill.sprites[1],
                 [fill.game_time, 0.0, 0.0, 0.0],
             ],
+            glint_color,
         }
     }
 }
@@ -1789,6 +1842,7 @@ pub struct HudRenderer {
     vignette_pipeline: wgpu::RenderPipeline,
     end_portal_pipeline: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
+    linear_group: wgpu::BindGroup,
     video_layout: wgpu::BindGroupLayout,
     video_sampler: wgpu::Sampler,
     video_glint_view: wgpu::TextureView,
@@ -1825,7 +1879,11 @@ impl HudRenderer {
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("HUD size"),
-            contents: bytemuck::bytes_of(&HudUniform::new([1.0; 4], EndPortalFill::default())),
+            contents: bytemuck::bytes_of(&HudUniform::new(
+                [1.0; 4],
+                EndPortalFill::default(),
+                [1.0, 1.0, 1.0, 0.0],
+            )),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2018,6 +2076,38 @@ impl HudRenderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let video_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Wallpaper linear sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let linear_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("HUD linear atlas resources"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&video_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(glint_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(glint_sampler),
+                },
+            ],
+        });
         Ok(Self {
             atlas_texture: None,
             sprite_animations: Vec::new(),
@@ -2028,13 +2118,9 @@ impl HudRenderer {
             vignette_pipeline,
             end_portal_pipeline,
             group,
+            linear_group,
             video_layout: layout,
-            video_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("Wallpaper linear sampler"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
+            video_sampler,
             video_glint_view: glint_view.clone(),
             video_glint_sampler: glint_sampler.clone(),
             video_texture: None,
@@ -2220,6 +2306,7 @@ impl HudRenderer {
                     batch.glint_alpha,
                 ],
                 batch.end_portal,
+                batch.glint_color,
             )),
         );
         if let Some(pack_text) = &self.pack_text {
@@ -2314,7 +2401,7 @@ impl HudRenderer {
                     Blend::Depth(_) => &self.depth_pipeline,
                     Blend::Vignette => &self.vignette_pipeline,
                     Blend::EndPortal => &self.end_portal_pipeline,
-                    Blend::Video => &self.pipeline,
+                    Blend::Video | Blend::Linear => &self.pipeline,
                 };
                 if *blend == Blend::Video {
                     if let Some(group) = &self.video_group {
@@ -2323,6 +2410,13 @@ impl HudRenderer {
                         pass.draw(range.clone(), 0..1);
                         pass.set_bind_group(0, &self.group, &[]);
                     }
+                    continue;
+                }
+                if *blend == Blend::Linear {
+                    pass.set_bind_group(0, &self.linear_group, &[]);
+                    pass.set_pipeline(pipeline);
+                    pass.draw(range.clone(), 0..1);
+                    pass.set_bind_group(0, &self.group, &[]);
                     continue;
                 }
                 match &self.pack_text {
@@ -3227,8 +3321,10 @@ mod tests {
                 blends: Vec::new(),
                 end_portal: EndPortalFill::default(),
                 glint_alpha: 0.75,
+                glint_color: [1.0, 1.0, 1.0, 0.0],
                 game_time: 0.0,
                 blur_at: 0,
+                controls_at: None,
                 inline_profiles: Vec::new(),
             };
             for (image_width, image_height) in [(195, 136), (176, 166), (176, 222)] {

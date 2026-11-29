@@ -268,15 +268,116 @@ impl AnimState {
     }
 }
 
+pub(crate) struct DashboardTutorial {
+    pub active: bool,
+    pub started: bool,
+    pub closing: bool,
+    pub step: usize,
+    pub alpha: f32,
+    pub card_t: f32,
+    pub card_vel: f32,
+    pub spot_rect: [f32; 4],
+    pub spot_vel: [f32; 4],
+    pub pulse_t: f32,
+    pub skip_rect: [f32; 4],
+    pub last_tick: std::time::Instant,
+}
+
+impl Default for DashboardTutorial {
+    fn default() -> Self {
+        Self {
+            active: false,
+            started: false,
+            closing: false,
+            step: 0,
+            alpha: 0.0,
+            card_t: 0.0,
+            card_vel: 0.0,
+            spot_rect: [0.0; 4],
+            spot_vel: [0.0; 4],
+            pulse_t: 0.0,
+            skip_rect: [0.0; 4],
+            last_tick: std::time::Instant::now(),
+        }
+    }
+}
+
+impl DashboardTutorial {
+    pub const STEP_COUNT: usize = 15;
+
+    pub fn is_animating(&self) -> bool {
+        self.active
+    }
+
+    pub fn start(&mut self, initial_spot: [f32; 4]) {
+        self.active = true;
+        self.started = true;
+        self.closing = false;
+        self.step = 0;
+        self.alpha = if horizon_client::ui_theme::motion::reduced_motion() { 1.0 } else { 0.02 };
+        self.card_t = if horizon_client::ui_theme::motion::reduced_motion() { 1.0 } else { 0.0 };
+        self.card_vel = 0.0;
+        self.spot_rect = initial_spot;
+        self.spot_vel = [0.0; 4];
+        self.pulse_t = 0.0;
+        self.last_tick = std::time::Instant::now();
+    }
+
+    pub fn step_motion(&mut self, target_spot: [f32; 4]) {
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f32().clamp(0.001, 0.05);
+        self.last_tick = now;
+        if horizon_client::ui_theme::motion::reduced_motion() {
+            self.spot_rect = target_spot;
+            self.spot_vel = [0.0; 4];
+            self.card_t = 1.0;
+            self.card_vel = 0.0;
+            if self.closing {
+                self.alpha = 0.0;
+                self.active = false;
+                self.closing = false;
+            } else {
+                self.alpha = 1.0;
+            }
+            return;
+        }
+        self.pulse_t = (self.pulse_t + dt) % 62.8318;
+        if self.closing {
+            self.alpha = (self.alpha - dt * 5.2).max(0.0);
+            if self.alpha <= 0.005 {
+                self.alpha = 0.0;
+                self.active = false;
+                self.closing = false;
+            }
+        } else {
+            self.alpha = (self.alpha + dt * 4.4).min(1.0);
+        }
+        self.card_t = (self.card_t + dt * 3.8).min(1.0);
+        for i in 0..4 {
+            horizon_client::ui_theme::motion::step_spring_damper(
+                &mut self.spot_rect[i],
+                &mut self.spot_vel[i],
+                target_spot[i],
+                260.0,
+                24.0,
+                dt,
+            );
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Action {
     Page(Page),
     SceneGyro(i8),
     OpenWallpapers,
     CloseWallpapers,
+    ToggleHideUi,
     DownloadWallpaper(usize),
     EquipWallpaper(usize),
     ClearWallpaper,
+    UploadCustomWallpaper,
+    UiOpacityDelta(i8),
     SettingsCat(SettingsCategory),
     Play,
     PauseInstall,
@@ -357,9 +458,12 @@ pub(super) enum Action {
     ChooseOrientation(crate::catalog::Orientation),
     ChooseRenderer(crate::catalog::RendererMode),
     ChooseProfile(u32),
+    ChooserHighlight(usize),
+    ChooserConfirm,
     Dismiss,
     Immersive,
     Cutout,
+    KeepScreenOn,
     Aspect,
     ChooseAspect(crate::display::Aspect),
     DisplayHz,
@@ -368,6 +472,7 @@ pub(super) enum Action {
     ChooseCacheBudget(u32),
     ToggleBundled(&'static str),
     WorldFiles,
+    ScreenshotFiles,
     GameFiles,
     WorkerLimit,
     ChooseWorkerLimit(u32),
@@ -375,6 +480,36 @@ pub(super) enum Action {
     GpuProfile,
     // Video settings actions (options.txt)
     RenderScaleDelta(i32),
+    // Replay Mod browser & settings
+    SetReplaysSubTab(crate::catalog::ReplaysSubTab),
+    PlayReplay(usize),
+    DeleteReplay(usize),
+    PlayRenderedReplay(usize),
+    DeleteRenderedReplay(usize),
+    OpenRawReplaysFolder,
+    OpenRenderedReplaysFolder,
+    RefreshReplays,
+    ReplayToggleAutoSp,
+    ReplayToggleAutoMp,
+    ReplayToggleRecordSelf,
+    // Inventory (World / Server / Screenshot) & CurseForge Worlds
+    SetInventorySubTab(crate::catalog::InventorySubTab),
+    RefreshWorlds,
+    PlayWorld(usize),
+    InspectWorld(usize),
+    CloseWorldInspection,
+    DeleteWorld(usize),
+    ImportWorldZip,
+    ImportWorldFolder,
+    JoinServer(usize),
+    DeleteServer(usize),
+    AddServer,
+    RefreshScreenshots,
+    ExportScreenshot(usize),
+    DeleteScreenshot(usize),
+    OpenScreenshotsFolder,
+    SearchDiscoverWorlds,
+    InstallDiscoverWorld(usize),
     RenderDistDelta(i32),
     SimDistDelta(i32),
     CycleMaxFps,
@@ -387,6 +522,7 @@ pub(super) enum Action {
     // Animation & Diagnostics Modal actions
     ToggleLauncherAnimations,
     ToggleGameAnimations,
+    ToggleDiscordPresence,
     CloseDiagnosticsSummary,
     OpenReportsFolder,
     // Experimental settings actions
@@ -410,6 +546,8 @@ pub(super) enum Action {
     ButtonScaleDelta(f32),
     ToggleControlScheme,
     SelectControlMode(horizon_client::touch::ControlStyle),
+    ActivateStudioPreset(horizon_client::touch::ControlStyle, u32),
+    DeleteStudioPreset(horizon_client::touch::ControlStyle, u32),
     CopyActivePreset,
     EditActivePresetMeta,
     ConfirmReplaceDuplicatePreset,
@@ -421,7 +559,11 @@ pub(super) enum Action {
     ToggleGyro,
     GyroSensDelta(f32),
     ToggleVirtualMouseEnabled,
+    ToggleOverlayButton,
     PointerSizeDelta(f32),
+    PointerOpacityDelta(f32),
+    SelectCursorIcon(horizon_client::touch::CursorIcon),
+    ResetMouseCustomization,
     CycleJoystickZone,
     ToggleTouchVibrate,
     ToggleAutoJump,
@@ -437,6 +579,7 @@ pub(super) enum Action {
     SelectBgSwatch(u32),
     SelectGradStartSwatch(u32),
     SelectGradEndSwatch(u32),
+    ToggleWallpaperBackground,
     ResetTheme,
     // Intro & Installed / File Manager actions
     SkipIntro,
@@ -474,6 +617,59 @@ pub(super) enum Action {
     CloseUpdateScreen,
     TriggerUpdateInstall,
     CheckForUpdates,
+    OpenOwnerGitHub,
+    OpenMusic,
+    CloseMusic,
+    MusicTab(bool),
+    MusicSearch,
+    MusicQuickQuery(&'static str),
+    MusicSelectGenre(&'static str),
+    MusicOpenSort,
+    MusicCloseSort,
+    MusicSetSort(horizon_client::internet_music::MusicSort),
+    MusicPrevPage,
+    MusicNextPage,
+    MusicDownloadResult(usize),
+    MusicOpenDownloads,
+    MusicCloseDownloads,
+    MusicClearFinishedDownloads,
+    MusicPlayResult(usize),
+    MusicPlayPlaylistTrack(usize),
+    MusicSelectPlaylist(usize),
+    MusicPlaySelectedPlaylist,
+    MusicDeleteSelectedPlaylist,
+    MusicRemoveTrackFromPlaylist(usize),
+    MusicOpenSaveResult(usize),
+    MusicOpenSavePlaylistTrack(usize),
+    OpenSkinOnline,
+    CloseSkinOnline,
+    SkinOnlineTab(bool),
+    SkinOnlineSkinCategory(super::skin_online::SkinCategory),
+    SkinOnlineCapeFilter(super::skin_online::CapeKindFilter),
+    SkinOnlineCapeSource(super::skin_online::CapeSourceFilter),
+    SkinOnlineSearch,
+    SkinOnlineRefresh,
+    SkinOnlinePage(isize),
+    SkinOnlineEquip(usize),
+    SkinOnlineToggleWavey,
+    SkinOnlineCycleFps,
+    SkinOnlineExclusivesOpen,
+    SkinOnlineExclusivesUnlockPrompt(usize),
+    SkinOnlineExclusivesSubmitPassword,
+    SkinOnlineExclusivesCancelPassword,
+    SkinOnlineExclusivesToggleShowPassword,
+    MusicCloseSave,
+    MusicAddToPlaylist(usize),
+    MusicCreatePlaylist,
+    MusicCreateAndAdd,
+    MusicTogglePause,
+    MusicNext,
+    MusicPrev,
+    MusicSeekBy(i64),
+    MusicSeekFrac(f32),
+    MusicToggleMute,
+    MusicStepVolume(f32),
+    MusicToggleDisableVanilla,
 }
 
 pub(super) fn button(
@@ -824,14 +1020,97 @@ enum SettingControl<'a> {
 fn page_icon(page: Page) -> Icon {
     match page {
         Page::Play => Icon::Play,
+        Page::Worlds | Page::Inventory => Icon::Folder,
         Page::Mods => Icon::Mods,
         Page::Packs => Icon::Packs,
+        Page::ControlsStudio => Icon::Gamepad,
         Page::Shaders => Icon::Shaders,
         Page::Compiler => Icon::Terminal,
         Page::Installed => Icon::Installed,
+        Page::Replays => Icon::Play,
         Page::Settings => Icon::Settings,
         Page::Skins => Icon::Skins,
+        Page::Music => Icon::Music,
+        Page::SkinOnline => Icon::Skins,
     }
+}
+
+fn catalog_fallback_badge(id: &str, default_icon: Icon) -> (Icon, u32, u32) {
+    use horizon_client::ui_theme::color;
+    let lower = id.to_ascii_lowercase();
+    if lower == "zoom" || lower.contains("zoom") {
+        return (
+            Icon::Search,
+            color::with_alpha(color::hex(0x6366F1, 255), 0.28),
+            color::hex(0xA5B4FC, 255),
+        );
+    }
+    if lower == "minimap" || lower.contains("map") || lower.contains("coords") {
+        return (
+            Icon::Crosshair,
+            color::with_alpha(color::hex(0x0EA5E9, 255), 0.28),
+            color::hex(0x7DD3FC, 255),
+        );
+    }
+    if lower == "recipes" || lower.contains("recipe") || lower.contains("rei") || lower.contains("emi") || lower.contains("jei") {
+        return (
+            Icon::FileText,
+            color::with_alpha(color::hex(0x6366F1, 255), 0.26),
+            color::hex(0xC4B5FD, 255),
+        );
+    }
+    if lower == "smartf3" || lower.contains("f3") || lower.contains("debug") {
+        return (
+            Icon::Terminal,
+            color::with_alpha(color::hex(0x10B981, 255), 0.26),
+            color::hex(0x6EE7B7, 255),
+        );
+    }
+    if lower.contains("wrench") || lower.contains("config") || lower.contains("tweak") || lower.contains("menu") {
+        return (
+            Icon::Gear,
+            color::with_alpha(color::hex(0xF59E0B, 255), 0.24),
+            color::hex(0xFCD34D, 255),
+        );
+    }
+    if lower.contains("fps") || lower.contains("hud") || lower.contains("sodium") || lower.contains("lithium") || lower.contains("ferrite") {
+        return (
+            Icon::Monitor,
+            color::with_alpha(color::hex(0x3B82F6, 255), 0.25),
+            color::hex(0x93C5FD, 255),
+        );
+    }
+    if lower.contains("keystroke") || lower.contains("sprint") || lower.contains("sneak") {
+        return (
+            Icon::Gamepad,
+            color::with_alpha(color::hex(0x8B5CF6, 255), 0.25),
+            color::hex(0xDDD6FE, 255),
+        );
+    }
+    if lower.contains("mouse") || lower.contains("scroll") {
+        return (
+            Icon::Mouse,
+            color::with_alpha(color::hex(0xEC4899, 255), 0.24),
+            color::hex(0xF9A8D4, 255),
+        );
+    }
+    if lower.contains("apple") || lower.contains("potion") || lower.contains("effect") || lower.contains("jade") {
+        return (
+            Icon::Flask,
+            color::with_alpha(color::hex(0x14B8A6, 255), 0.25),
+            color::hex(0x5EEAD4, 255),
+        );
+    }
+    let hash = id
+        .bytes()
+        .fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+    const PALETTE: [u32; 6] = [0x6366F1, 0x0EA5E9, 0x10B981, 0xF59E0B, 0x8B5CF6, 0xEC4899];
+    let rgb = PALETTE[(hash as usize) % PALETTE.len()];
+    (
+        default_icon,
+        color::with_alpha(color::hex(rgb, 255), 0.24),
+        color::hex(rgb, 255),
+    )
 }
 
 fn icon_action_button(
@@ -1104,38 +1383,112 @@ impl Launcher {
             self.renderer = Some(r);
             return Ok(());
         };
-        // Scope the glass palette to the launcher; game screens keep the user's theme.
+        // Restore the classic v1.0 adaptive dark-glass palette over live wallpapers by default;
+        // when the user disables live wallpapers or picks a solid/gradient theme preset, apply it.
         let saved_theme = horizon_client::ui_theme::active_theme();
-        let mut glass = saved_theme;
-        glass.is_light = false;
-        glass.surface = color::hex(0x151922, 175);
-        glass.surface_dim = color::hex(0x10151c, 155);
-        glass.surface_bright = color::hex(0x3a4251, 185);
-        glass.surface_selected = color::hex(0xaaa0c8, 155);
-        glass.border = color::hex(0xe5dbf5, 155);
-        glass.border_strong = color::hex(0xfaf5ff, 205);
-        glass.accent = color::hex(0xc7b9df, 255);
-        glass.accent_soft = color::hex(0xaaa0c8, 130);
-        glass.on_accent = color::hex(0x181321, 255);
-        glass.accent_text = color::hex(0xeee6ff, 255);
-        glass.text_primary = color::hex(0xffffff, 255);
-        glass.text_muted = color::hex(0xd9d3e5, 255);
-        if let Some([r, g, b]) = self.wallpaper_color {
-            let rgb = |r: u8, g: u8, b: u8| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
-            let dark = |v: u8| (u16::from(v) * 18 / 100 + 12).min(90) as u8;
-            let medium = |v: u8| (u16::from(v) * 55 / 100 + 50).min(215) as u8;
-            let light = |v: u8| (u16::from(v) * 50 / 100 + 128).min(245) as u8;
-            glass.surface = color::hex(rgb(dark(r), dark(g), dark(b)), 185);
-            glass.surface_dim = color::hex(rgb(dark(r), dark(g), dark(b)), 165);
-            glass.surface_bright = color::hex(rgb(medium(r), medium(g), medium(b)), 185);
-            glass.surface_selected = color::hex(rgb(medium(r), medium(g), medium(b)), 165);
-            glass.border = color::hex(rgb(light(r), light(g), light(b)), 165);
-            glass.border_strong = color::hex(rgb(light(r), light(g), light(b)), 220);
-            glass.accent = color::hex(rgb(light(r), light(g), light(b)), 255);
-            glass.accent_soft = color::hex(rgb(medium(r), medium(g), medium(b)), 145);
-            glass.accent_text = glass.accent;
-        }
-        horizon_client::ui_theme::set_active_theme(glass);
+        let launcher_theme = if self.catalog.config.use_wallpaper_background {
+            let ui_opacity = self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0);
+            let scale_a = |base: u8, min_a: u8| -> u8 {
+                ((f32::from(base) * ui_opacity).round() as u32)
+                    .clamp(u32::from(min_a), 255) as u8
+            };
+            let fg_a = ((255.0 * (0.45 + 0.55 * ui_opacity)).round() as u32).clamp(90, 255) as u8;
+            let mut glass = saved_theme;
+            glass.is_light = false;
+            glass.ui_opacity = ui_opacity;
+            glass.bg_solid = color::hex(0x151922, scale_a(235, 16));
+            glass.sidebar_bg = color::hex(0x10151c, scale_a(205, 16));
+            glass.header_bg = color::hex(0x151922, scale_a(205, 16));
+            glass.surface = color::hex(0x151922, scale_a(175, 16));
+            glass.surface_dim = color::hex(0x10151c, scale_a(155, 14));
+            glass.surface_bright = color::hex(0x3a4251, scale_a(185, 18));
+            glass.surface_selected = color::hex(0xaaa0c8, scale_a(155, 18));
+            glass.border = color::hex(0xe5dbf5, scale_a(155, 24));
+            glass.border_strong = color::hex(0xfaf5ff, scale_a(205, 42));
+            glass.accent = color::hex(0xc7b9df, fg_a);
+            glass.accent_soft = color::hex(0xaaa0c8, scale_a(130, 14));
+            glass.on_accent = color::hex(0x181321, fg_a);
+            glass.accent_text = color::hex(0xeee6ff, fg_a);
+            glass.text_primary = color::hex(0xffffff, fg_a);
+            glass.text_muted = color::hex(0xd9d3e5, fg_a);
+            if let Some([r, g, b]) = self.wallpaper_color {
+                let [ar, ag, ab] = self.wallpaper_accent.unwrap_or([r, g, b]);
+                let rgb = |r: u8, g: u8, b: u8| {
+                    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+                };
+                let mix = |a: u8, b: u8, num: u16, den: u16| -> u8 {
+                    ((u16::from(a) * (den - num) + u16::from(b) * num) / den).min(255) as u8
+                };
+                let surf = [
+                    mix(r, ar, 28, 100),
+                    mix(g, ag, 28, 100),
+                    mix(b, ab, 28, 100),
+                ];
+                let dark = |v: u8| (u16::from(v) * 18 / 100 + 11).min(78) as u8;
+                let deeper = |v: u8| (u16::from(v) * 14 / 100 + 8).min(64) as u8;
+                let medium = |v: u8| (u16::from(v) * 58 / 100 + 44).min(215) as u8;
+                let bright = |v: u8| (u16::from(v) * 58 / 100 + 108).min(250) as u8;
+                let accent_rgb_tuple = (bright(ar), bright(ag), bright(ab));
+                let accent_hex = rgb(accent_rgb_tuple.0, accent_rgb_tuple.1, accent_rgb_tuple.2);
+                let accent_luma = u16::from(accent_rgb_tuple.0) * 3
+                    + u16::from(accent_rgb_tuple.1) * 6
+                    + u16::from(accent_rgb_tuple.2);
+                let muted_hex = rgb(
+                    mix(220, accent_rgb_tuple.0, 24, 100),
+                    mix(216, accent_rgb_tuple.1, 24, 100),
+                    mix(232, accent_rgb_tuple.2, 24, 100),
+                );
+                glass.bg_solid = color::hex(
+                    rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])),
+                    scale_a(236, 16),
+                );
+                glass.sidebar_bg = color::hex(
+                    rgb(deeper(surf[0]), deeper(surf[1]), deeper(surf[2])),
+                    scale_a(212, 16),
+                );
+                glass.header_bg = color::hex(
+                    rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])),
+                    scale_a(212, 16),
+                );
+                glass.surface = color::hex(
+                    rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])),
+                    scale_a(188, 16),
+                );
+                glass.surface_dim = color::hex(
+                    rgb(deeper(surf[0]), deeper(surf[1]), deeper(surf[2])),
+                    scale_a(168, 14),
+                );
+                glass.surface_bright = color::hex(
+                    rgb(medium(ar), medium(ag), medium(ab)),
+                    scale_a(185, 18),
+                );
+                glass.surface_selected = color::hex(
+                    rgb(medium(ar), medium(ag), medium(ab)),
+                    scale_a(175, 18),
+                );
+                glass.border = color::hex(accent_hex, scale_a(165, 24));
+                glass.border_strong = color::hex(accent_hex, scale_a(225, 42));
+                glass.accent = color::hex(accent_hex, fg_a);
+                glass.accent_soft = color::hex(
+                    rgb(medium(ar), medium(ag), medium(ab)),
+                    scale_a(145, 14),
+                );
+                glass.on_accent = color::hex(
+                    if accent_luma > 1350 {
+                        0x14101C
+                    } else {
+                        0xFFFFFF
+                    },
+                    fg_a,
+                );
+                glass.accent_text = glass.accent;
+                glass.text_muted = color::hex(muted_hex, fg_a);
+            }
+            glass
+        } else {
+            self.catalog.config.theme.resolve()
+        };
+        horizon_client::ui_theme::set_active_theme(launcher_theme);
         let result = self.draw_pages_with(&mut r, &gui);
         horizon_client::ui_theme::set_active_theme(saved_theme);
         if result.is_ok() && self.anim.intro_done && !r.suspended {
@@ -1146,8 +1499,13 @@ impl Launcher {
         result
     }
 
-    /// The launcher and control editor share the selected live background.
+    /// The launcher and control editor share the selected live background or theme background.
     fn draw_scene_background(&mut self, ui: &mut Ui, w: f32, full_h: f32) {
+        if !self.catalog.config.use_wallpaper_background {
+            let theme = horizon_client::ui_theme::active_theme();
+            ui.draw_theme_background(0.0, 0.0, w, full_h, &theme);
+            return;
+        }
         let sensitivity = self.catalog.config.scene_gyro_sensitivity.min(300) as f32 / 100.0;
         let motion_ok = sensitivity > 0.0 && !horizon_client::ui_theme::motion::reduced_motion()
             && self.focused && self.control_editor.is_none();
@@ -1156,50 +1514,247 @@ impl Launcher {
             *offset = (*offset + change * 0.018).clamp(-1.0, 1.0);
             if !motion_ok { *offset = 0.0; }
         }
-        static SCENE: std::sync::OnceLock<Option<image::RgbaImage>> = std::sync::OnceLock::new();
-        let scene = SCENE.get_or_init(|| image::load_from_memory(include_bytes!("../../assets/greenhouse_poster.png"))
-            .ok().map(|image| image.to_rgba8()));
-        ui.fill(0.0, 0.0, w, full_h, color::hex(0x171822, 255));
-        if let Some(scene) = scene {
-            // Cover-fit with overscan, leaving room for generous bounded gyro parallax.
-            let scale = (w / scene.width() as f32).max(full_h / scene.height() as f32) * 1.30;
-            let sw = scene.width() as f32 * scale;
-            let sh = scene.height() as f32 * scale;
-            let dx = (sw - w) * 0.5;
-            let dy = (sh - full_h) * 0.5;
-            let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
-            let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
-            ui.scene_image(scene.width(), scene.height(), scene.as_raw(), x, y, sw, sh);
-        }
-        let index = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
-        if let Some(item) = crate::wallpapers::WALLPAPERS.get(index)
-        {
-            let [frame_w, frame_h] = self.wallpaper_frame_size;
-            let expected = frame_w as usize * frame_h as usize * 4;
-            // Keep the last uploaded frame visible across transient focus changes.
-            let frame = if self.focused && expected > 0 { crate::native_ime::wallpaper_frame(expected, &mut self.wallpaper_buffer) } else { None };
-            if let Some(bytes) = frame.as_ref() {
-                self.wallpaper_has_frame = true;
-                if let Some(sample) = crate::wallpapers::sample_color(bytes) {
-                    self.wallpaper_color = Some(match self.wallpaper_color {
-                        Some(old) => std::array::from_fn(|i| ((u16::from(old[i]) * 15 + u16::from(sample[i])) / 16) as u8),
-                        None => sample,
-                    });
+        ui.fill(0.0, 0.0, w, full_h, color::hex(0x10111a, 255));
+        if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
+            if !self.catalog.config.custom_wallpaper_is_video {
+                if let Some((pw, ph, rgba)) = &self.custom_photo_rgba {
+                    let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
+                    let sw = *pw as f32 * scale;
+                    let sh = *ph as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    let upload = if self.custom_photo_dirty {
+                        self.custom_photo_dirty = false;
+                        Some(rgba.clone())
+                    } else {
+                        None
+                    };
+                    ui.video_scene(*pw, *ph, upload, x, y, sw, sh);
+                } else if let Some((poster_rel, pw, ph, rgba)) = &self.custom_poster
+                    && poster_rel == &rel
+                {
+                    let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
+                    let sw = *pw as f32 * scale;
+                    let sh = *ph as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    let upload = if self.custom_poster_dirty {
+                        self.custom_poster_dirty = false;
+                        Some(rgba.clone())
+                    } else {
+                        None
+                    };
+                    ui.video_scene(*pw, *ph, upload, x, y, sw, sh);
+                }
+            } else {
+                let [frame_w, frame_h] = self.wallpaper_frame_size;
+                let expected = frame_w as usize * frame_h as usize * 4;
+                let frame = if self.focused && expected > 0 {
+                    crate::native_ime::wallpaper_frame(expected, &mut self.wallpaper_buffer)
+                } else {
+                    None
+                };
+                if let Some(bytes) = frame.as_ref() {
+                    self.wallpaper_has_frame = true;
+                    if self
+                        .custom_poster
+                        .as_ref()
+                        .is_none_or(|(poster_rel, _, _, _)| poster_rel != &rel)
+                        && frame_w > 0
+                        && frame_h > 0
+                    {
+                        let thumb_bytes = bytes.clone();
+                        let home = self.home.clone();
+                        let rel_bg = rel.clone();
+                        self.custom_poster = Some((
+                            rel.clone(),
+                            frame_w,
+                            frame_h,
+                            thumb_bytes.clone(),
+                        ));
+                        self.custom_poster_dirty = false;
+                        std::thread::spawn(move || {
+                            crate::wallpapers::save_custom_poster_rgba(
+                                &home,
+                                &rel_bg,
+                                frame_w,
+                                frame_h,
+                                &thumb_bytes,
+                            );
+                        });
+                    }
+                    if let Some((base, accent)) = crate::wallpapers::sample_theme_colors(bytes) {
+                        self.wallpaper_color = Some(match self.wallpaper_color {
+                            Some(old) => std::array::from_fn(|i| {
+                                ((u16::from(old[i]) * 15 + u16::from(base[i])) / 16) as u8
+                            }),
+                            None => base,
+                        });
+                        self.wallpaper_accent = Some(match self.wallpaper_accent {
+                            Some(old) => std::array::from_fn(|i| {
+                                ((u16::from(old[i]) * 15 + u16::from(accent[i])) / 16) as u8
+                            }),
+                            None => accent,
+                        });
+                    }
+                }
+                if !self.wallpaper_has_frame
+                    && let Some((poster_rel, pw, ph, rgba)) = &self.custom_poster
+                    && poster_rel == &rel
+                {
+                    let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
+                    let sw = *pw as f32 * scale;
+                    let sh = *ph as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    let upload = if self.custom_poster_dirty {
+                        self.custom_poster_dirty = false;
+                        Some(rgba.clone())
+                    } else {
+                        None
+                    };
+                    ui.video_scene(*pw, *ph, upload, x, y, sw, sh);
+                }
+                if self.wallpaper_has_frame {
+                    let [src_w, src_h] = [
+                        self.custom_video_source_size[0].max(1) as f32,
+                        self.custom_video_source_size[1].max(1) as f32,
+                    ];
+                    let scale = (w / src_w).max(full_h / src_h) * 1.30;
+                    let sw = src_w * scale;
+                    let sh = src_h * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    ui.video_scene(frame_w, frame_h, frame, x, y, sw, sh);
                 }
             }
-            if self.wallpaper_has_frame {
-                let scale = (w / item.width as f32).max(full_h / item.height as f32) * 1.30;
-                let sw = item.width as f32 * scale;
-                let sh = item.height as f32 * scale;
-                let dx = (sw - w) * 0.5;
-                let dy = (sh - full_h) * 0.5;
-                let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
-                let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
-                ui.video_scene(frame_w, frame_h, frame, x, y, sw, sh);
+        } else {
+            let index = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
+            if index == crate::wallpapers::DEFAULT_INDEX {
+                static SCENE: std::sync::OnceLock<Option<image::RgbaImage>> =
+                    std::sync::OnceLock::new();
+                let scene = SCENE.get_or_init(|| {
+                    image::load_from_memory(include_bytes!("../../assets/greenhouse_poster.png"))
+                        .ok()
+                        .map(|image| image.to_rgba8())
+                });
+                if let Some(scene) = scene {
+                    // Cover-fit with overscan, leaving room for generous bounded gyro parallax.
+                    let scale =
+                        (w / scene.width() as f32).max(full_h / scene.height() as f32) * 1.30;
+                    let sw = scene.width() as f32 * scale;
+                    let sh = scene.height() as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    ui.scene_image(scene.width(), scene.height(), scene.as_raw(), x, y, sw, sh);
+                }
+            } else {
+                if !self.wallpaper_has_frame
+                    && self.bg_poster.as_ref().is_none_or(|(idx, _, _, _)| *idx != index)
+                    && self.bg_poster_requested != Some(index)
+                {
+                    self.bg_poster_requested = Some(index);
+                    let (tx, rx) = mpsc::channel();
+                    let home_bg = self.home.clone();
+                    self.bg_poster_worker = Some(rx);
+                    std::thread::spawn(move || {
+                        if let Some((pw, ph, rgba, palette)) =
+                            crate::wallpapers::load_or_extract_poster(&home_bg, index)
+                        {
+                            let _ = tx.send((index, pw, ph, rgba, palette));
+                        }
+                    });
+                }
+                if self.wallpaper_previews.get(index).is_some_and(Option::is_none)
+                    && let Some((pw, ph, rgba, palette)) =
+                        crate::wallpapers::load_local_preview(&self.home, index)
+                {
+                    self.wallpaper_previews[index] = Some((pw, ph, rgba));
+                    self.wallpaper_preview_palettes[index] = palette;
+                    self.bg_poster_dirty = true;
+                    if self.wallpaper_color.is_none()
+                        && let Some((base, accent)) = palette
+                    {
+                        self.wallpaper_color = Some(base);
+                        self.wallpaper_accent = Some(accent);
+                    }
+                }
+                if !self.wallpaper_has_frame {
+                    let poster_slice = self
+                        .bg_poster
+                        .as_ref()
+                        .filter(|(idx, _, _, _)| *idx == index)
+                        .map(|(_, pw, ph, rgba)| (*pw, *ph, rgba))
+                        .or_else(|| {
+                            self.wallpaper_previews
+                                .get(index)
+                                .and_then(Option::as_ref)
+                                .map(|(pw, ph, rgba)| (*pw, *ph, rgba))
+                        });
+                    if let Some((pw, ph, rgba)) = poster_slice {
+                        let scale = (w / pw as f32).max(full_h / ph as f32) * 1.30;
+                        let sw = pw as f32 * scale;
+                        let sh = ph as f32 * scale;
+                        let dx = (sw - w) * 0.5;
+                        let dy = (sh - full_h) * 0.5;
+                        let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                        let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                        let upload = if self.bg_poster_dirty {
+                            self.bg_poster_dirty = false;
+                            Some(rgba.clone())
+                        } else {
+                            None
+                        };
+                        ui.video_scene(pw, ph, upload, x, y, sw, sh);
+                    }
+                }
+            }
+            if let Some(item) = crate::wallpapers::WALLPAPERS.get(index) {
+                let [frame_w, frame_h] = self.wallpaper_frame_size;
+                let expected = frame_w as usize * frame_h as usize * 4;
+                // Keep the last uploaded frame visible across transient focus changes.
+                let frame = if self.focused && expected > 0 { crate::native_ime::wallpaper_frame(expected, &mut self.wallpaper_buffer) } else { None };
+                if let Some(bytes) = frame.as_ref() {
+                    self.wallpaper_has_frame = true;
+                    if let Some((base, accent)) = crate::wallpapers::sample_theme_colors(bytes) {
+                        self.wallpaper_color = Some(match self.wallpaper_color {
+                            Some(old) => std::array::from_fn(|i| ((u16::from(old[i]) * 15 + u16::from(base[i])) / 16) as u8),
+                            None => base,
+                        });
+                        self.wallpaper_accent = Some(match self.wallpaper_accent {
+                            Some(old) => std::array::from_fn(|i| ((u16::from(old[i]) * 15 + u16::from(accent[i])) / 16) as u8),
+                            None => accent,
+                        });
+                    }
+                }
+                if self.wallpaper_has_frame {
+                    let scale = (w / item.width as f32).max(full_h / item.height as f32) * 1.30;
+                    let sw = item.width as f32 * scale;
+                    let sh = item.height as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    ui.video_scene(frame_w, frame_h, frame, x, y, sw, sh);
+                }
             }
         }
-        // A restrained veil keeps the landscape visible and the white controls readable.
-        ui.fill(0.0, 0.0, w, full_h, color::hex(0x10111d, 42));
+        // A restrained veil keeps the landscape visible and the white controls readable,
+        // scaling with UI Opacity so transparent UI shows the background vividly.
+        if !self.hide_ui {
+            let veil_a = (42.0 * self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0)).round() as u8;
+            ui.fill(0.0, 0.0, w, full_h, color::hex(0x10111d, veil_a));
+        }
 
     }
 
@@ -1208,15 +1763,17 @@ impl Launcher {
         if r.suspended {
             return Ok(());
         }
-        // The video plays in a separate activity before the native window exists.
-        if !self.anim.intro_done {
-            self.anim.intro_done = true;
-            self.anim.reveal_start = Some(std::time::Instant::now());
-            self.anim.trigger_page_transition();
-        }
-        let reveal = if horizon_client::ui_theme::motion::reduced_motion() { 1.0 }
-            else { self.anim.reveal_start.map_or(1.0, |t| (t.elapsed().as_secs_f32() / 1.6).min(1.0)) };
+        // Start the 1.6s rise-from-below reveal after the first frame actually presents so
+        // frame-0 wallpaper/atlas/GPU initialization never consumes the animation window.
+        let reveal = if horizon_client::ui_theme::motion::reduced_motion() {
+            1.0
+        } else {
+            self.anim
+                .reveal_start
+                .map_or(0.0, |t| (t.elapsed().as_secs_f32() / 1.6).min(1.0))
+        };
         custom_background_poll(&self.home);
+        self.poll_wallpaper_previews();
         self.targets.clear();
         SLIDER_TRACK_TARGETS.with(|t| t.borrow_mut().clear());
         self.list_targets.clear();
@@ -1276,7 +1833,34 @@ impl Launcher {
         let h = (full_h - 54.0).max(210.0);
         ui.h = h;
         self.draw_scene_background(&mut ui, w, full_h);
+        let top_compact = w < 596.0;
+        let hide_ui_rect = [w - 68.0, 52.0, 56.0, 24.0];
 
+        if self.hide_ui {
+            button(
+                &mut ui,
+                &mut self.targets,
+                hide_ui_rect,
+                "Show UI",
+                Action::ToggleHideUi,
+                true,
+            );
+        } else if self.catalog.page == Page::Music {
+            ui.h = full_h;
+            self.draw_music_fullscreen(&mut ui, w, full_h, ime_top_dp);
+        } else if self.catalog.page == Page::SkinOnline {
+            ui.h = full_h;
+            self.skin_online.draw(
+                &mut ui,
+                &mut self.targets,
+                &mut self.wardrobe,
+                &self.catalog.skin_online_query,
+                self.catalog.editing,
+                w,
+                full_h,
+                ime_top_dp,
+            );
+        } else {
         let account_name = self.login.profile.clone().unwrap_or_else(|| self.catalog.config.name.clone());
         // Brand and account enter first, followed by the avatar and navigation.
         ui.set_stagger_transition((reveal * 3.0).min(1.0), 0.0, 0.0);
@@ -1292,11 +1876,69 @@ impl Launcher {
         let label = ui.fit_text(Face::Medium, 11.0, &account_name, 45.0);
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
         self.targets.push((account_rect, Action::Account));
-        button(&mut ui, &mut self.targets, [w - 174.0, 12.0, 162.0, 34.0],
-            "Background images", Action::OpenWallpapers, false);
+        let discord_space = w - 378.0 - 8.0 - 218.0;
+        let discord_rect = if discord_space >= 104.0 {
+            [218.0, 11.0, discord_space.min(148.0), 34.0]
+        } else {
+            let max_disc = (w - 234.0).clamp(84.0, 136.0);
+            [118.0, 55.0, max_disc, 34.0]
+        };
+        button(&mut ui, &mut self.targets, discord_rect,
+            if top_compact { "Discord" } else { "Join our Discord" }, Action::Discord, false);
+        if top_compact {
+            let bg_w = 72.0;
+            let inv_w = 72.0;
+            let mus_w = 62.0;
+            let rx0 = (w - 12.0 - bg_w).max(216.0);
+            let rx1 = (rx0 - 6.0 - inv_w).max(140.0);
+            let rx2 = (rx1 - 6.0 - mus_w).max(74.0);
+            button(&mut ui, &mut self.targets, [rx2, 12.0, mus_w, 34.0],
+                "Music", Action::OpenMusic, false);
+            button(&mut ui, &mut self.targets, [rx1, 12.0, inv_w, 34.0],
+                "Items", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
+            button(&mut ui, &mut self.targets, [rx0, 12.0, bg_w, 34.0],
+                "Theme", Action::OpenWallpapers, false);
+        } else {
+            button(&mut ui, &mut self.targets, [w - 378.0, 12.0, 88.0, 34.0],
+                "Musics", Action::OpenMusic, false);
+            button(&mut ui, &mut self.targets, [w - 282.0, 12.0, 100.0, 34.0],
+                "Inventory", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
+            button(&mut ui, &mut self.targets, [w - 174.0, 12.0, 162.0, 34.0],
+                "Background images", Action::OpenWallpapers, false);
+        }
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
         let page = self.catalog.page;
+        if page == Page::Play {
+            button(
+                &mut ui,
+                &mut self.targets,
+                hide_ui_rect,
+                "Hide UI",
+                Action::ToggleHideUi,
+                false,
+            );
+            let so_rect = if discord_space >= 104.0 {
+                [118.0, 55.0, 106.0, 34.0]
+            } else {
+                let x0 = discord_rect[0] + discord_rect[2] + 6.0;
+                let max_right = if top_compact {
+                    hide_ui_rect[0] - 6.0
+                } else {
+                    w - 12.0
+                };
+                let avail = (max_right - x0).max(74.0);
+                [x0.min(max_right - avail), 55.0, avail.min(106.0), 34.0]
+            };
+            button(
+                &mut ui,
+                &mut self.targets,
+                so_rect,
+                "Skin Online",
+                Action::OpenSkinOnline,
+                true,
+            );
+        }
         let target_shift = if page == Page::Play { 0.0 } else { 1.0 };
         if horizon_client::ui_theme::motion::reduced_motion() {
             self.anim.scene_shift = target_shift;
@@ -1313,9 +1955,19 @@ impl Launcher {
             self.wardrobe.draw_scene(&mut ui, scene_rect);
         }
 
-        let nav_pages = [Page::Play, Page::Mods, Page::Packs, Page::Shaders,
-            Page::Installed, Page::Skins, Page::Settings];
-        let nav_w = (w - 24.0).min(660.0);
+        let nav_pages = [
+            Page::Play,
+            Page::Worlds,
+            Page::Mods,
+            Page::Packs,
+            Page::ControlsStudio,
+            Page::Shaders,
+            Page::Installed,
+            Page::Replays,
+            Page::Skins,
+            Page::Settings,
+        ];
+        let nav_w = (w - 24.0).min(760.0);
         let nav_x = (w - nav_w) * 0.5;
         let nav_y = full_h - 49.0;
         let nav_h = 42.0;
@@ -1336,7 +1988,11 @@ impl Launcher {
             if item_progress <= 0.0 { continue; }
             ui.set_stagger_transition(item_progress, x, nav_y);
             let selected = *item == page;
-            let label = match item { Page::Packs => "Packs", _ => item.name() };
+            let label = match item {
+                Page::Packs => "Packs",
+                Page::ControlsStudio => "Studio",
+                _ => item.name(),
+            };
             let icon_x = x + if nav_step < 62.0 { (nav_step - 15.0) * 0.5 } else { 10.0 };
             ui.icon(page_icon(*item), icon_x, nav_y + 13.0, 15.0, my3_text());
             if nav_step >= 62.0 {
@@ -1508,6 +2164,46 @@ impl Launcher {
                 let value = if self.catalog.config.scene_gyro_sensitivity == 0 { "Off".to_owned() }
                     else { format!("{}%", self.catalog.config.scene_gyro_sensitivity) };
                 ui.centered_fit(Face::Medium, 11.0, [gx + 35.0, gy, gyro_w - 70.0, 32.0], my3_text(), &format!("Gyroscope {value}"));
+                let nav_right = (w + nav_w) * 0.5;
+                let right_space = w - nav_right - 20.0;
+                let keep_on = self.catalog.config.screen.keep_screen_on;
+                let keep_label = if keep_on {
+                    "Keep screen on: ON"
+                } else {
+                    "Keep screen on"
+                };
+                let keep_rect = if right_space >= 92.0 {
+                    [nav_right + 8.0, full_h - 45.0, right_space.min(180.0), 34.0]
+                } else {
+                    [gx, h - 82.0, gyro_w, 32.0]
+                };
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    keep_rect,
+                    keep_label,
+                    Action::KeepScreenOn,
+                    keep_on,
+                );
+                let dp_on = self.discord_presence_enabled;
+                let dp_label = if dp_on {
+                    "Discord Rich Presence: ON"
+                } else {
+                    "Enable Discord Rich Presence"
+                };
+                let dp_rect = if right_space >= 92.0 {
+                    [gx, h - 82.0, gyro_w, 32.0]
+                } else {
+                    [gx, h - 120.0, gyro_w, 32.0]
+                };
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    dp_rect,
+                    dp_label,
+                    Action::ToggleDiscordPresence,
+                    dp_on,
+                );
             }
         } else if page == Page::Skins {
             self.wardrobe.draw(
@@ -1536,7 +2232,31 @@ impl Launcher {
                     "Resource Packs"
                 },
             );
-            if page == Page::Shaders {
+            if page == Page::Mods {
+                let bx = content_x + 72.0;
+                let bw = (content_w - 72.0).max(120.0);
+                let by = header_y - 4.0;
+                ui.rounded(bx, by, bw, 32.0, 9.0, horizon_client::hud::rgba(28, 22, 14, 195));
+                ui.border(bx, by, bw, 32.0, 9.0, horizon_client::hud::rgba(242, 184, 75, 130));
+                ui.text_clipped(
+                    Face::SemiBold,
+                    10.2,
+                    bx + 10.0,
+                    by + 3.0,
+                    bw - 20.0,
+                    horizon_client::hud::rgba(255, 220, 140, 255),
+                    "Not all mods are working and supported",
+                );
+                ui.text_clipped(
+                    Face::Regular,
+                    9.4,
+                    bx + 10.0,
+                    by + 16.5,
+                    bw - 20.0,
+                    horizon_client::hud::rgba(224, 214, 196, 235),
+                    "These are community mods and need heavy work on",
+                );
+            } else if page == Page::Shaders {
                 use crate::shader_catalog::Origin;
                 let seg_w = 104.0;
                 let group_x = content_x + content_w - seg_w * 2.0 - 3.0;
@@ -1734,20 +2454,22 @@ impl Launcher {
                     false
                 };
                 if !drawn_icon {
+                    let (badge_icon, badge_bg, badge_fg) =
+                        catalog_fallback_badge(id, fallback_icon);
                     ui.rounded(
                         content_x + 10.0,
                         y + 10.0,
                         44.0,
                         44.0,
                         12.0,
-                        my3_accent_soft(),
+                        badge_bg,
                     );
                     ui.icon(
-                        fallback_icon,
+                        badge_icon,
                         content_x + 21.0,
                         y + 21.0,
                         22.0,
-                        my3_accent(),
+                        badge_fg,
                     );
                 }
 
@@ -1828,20 +2550,22 @@ impl Launcher {
                     false
                 };
                 if !drawn_icon {
+                    let (badge_icon, badge_bg, badge_fg) =
+                        catalog_fallback_badge(&p.id, fallback_icon);
                     ui.rounded(
                         content_x + 10.0,
                         y + 10.0,
                         44.0,
                         44.0,
                         12.0,
-                        my3_accent_soft(),
+                        badge_bg,
                     );
                     ui.icon(
-                        fallback_icon,
+                        badge_icon,
                         content_x + 21.0,
                         y + 21.0,
                         22.0,
-                        my3_accent(),
+                        badge_fg,
                     );
                 }
 
@@ -1984,10 +2708,18 @@ impl Launcher {
                 my3_muted(),
                 &fitted_page_info,
             );
+        } else if page == Page::Worlds {
+            self.draw_worlds_page(&mut ui, content_x, content_w, h, compact, slide_y);
+        } else if page == Page::Inventory {
+            self.draw_inventory_page(&mut ui, content_x, content_w, h, compact, slide_y);
+        } else if page == Page::ControlsStudio {
+            self.draw_controls_studio_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else if page == Page::Compiler {
             self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else if page == Page::Installed {
             self.draw_installed(&mut ui, content_x, content_w, h, compact, slide_y);
+        } else if page == Page::Replays {
+            self.draw_replays_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else {
             self.draw_settings_page(
                 &mut ui, content_x, content_w, h, compact, slide_y, ime_top_dp,
@@ -2059,7 +2791,9 @@ impl Launcher {
             self.list_targets = chooser.navigation(ui.w);
             self.list_view = Some(chooser.viewport(ui.h));
         }
-        if let Some([top, bottom, maximum]) = self.list_view
+        } // end dashboard chrome (non-Music fullscreen)
+        if !self.hide_ui
+            && let Some([top, bottom, maximum]) = self.list_view
             && maximum > 0.0
             && bottom > top
             && self.catalog.project_modal.is_none()
@@ -2074,10 +2808,12 @@ impl Launcher {
             ui.rounded(w - 10.0, top, 4.0, height, 2.0, my3_border());
             ui.rounded(w - 10.0, y, 4.0, thumb, 2.0, my3_muted());
         }
-        if self.catalog.fm_modal.is_some() {
+        if !self.hide_ui && self.catalog.fm_modal.is_some() {
             self.draw_fm_modal(&mut ui, w, h, ime_top_dp);
         }
-        if let Some((_, ref dup_name, _)) = self.catalog.duplicate_preset_confirm.clone() {
+        if !self.hide_ui
+            && let Some((_, ref dup_name, _)) = self.catalog.duplicate_preset_confirm.clone()
+        {
             self.targets.clear();
             self.list_targets.clear();
             self.list_view = None;
@@ -2144,49 +2880,474 @@ impl Launcher {
                 false,
             );
         }
+        if let Some(result) = self
+            .custom_photo_worker
+            .as_ref()
+            .and_then(|worker| worker.try_recv().ok())
+        {
+            self.custom_photo_worker = None;
+            match result {
+                Ok((rel, pw, ph, rgba, sample)) => {
+                    if let Some((tw, th, thumb_rgba, _)) =
+                        crate::wallpapers::load_custom_poster(&self.home, &rel)
+                    {
+                        self.custom_poster = Some((rel.clone(), tw, th, thumb_rgba));
+                        self.custom_poster_dirty = true;
+                    }
+                    self.custom_photo_loaded_path = Some(rel);
+                    self.custom_photo_rgba = Some((pw, ph, rgba));
+                    self.custom_photo_dirty = true;
+                    if let Some((base, accent)) = sample {
+                        self.wallpaper_color = Some(base);
+                        self.wallpaper_accent = Some(accent);
+                    } else {
+                        self.wallpaper_color = None;
+                        self.wallpaper_accent = None;
+                    }
+                    self.wallpaper_status = "Custom photo equipped".into();
+                }
+                Err(e) => {
+                    self.wallpaper_status = e;
+                }
+            }
+        }
+        if self.awaiting_custom_wallpaper && !crate::documents::busy() {
+            self.awaiting_custom_wallpaper = false;
+            let dir = self.home.join("custom-wallpapers");
+            let mut newest: Option<(PathBuf, std::time::SystemTime)> = None;
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let hidden_cache = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(".custom_poster"));
+                    if p.is_file() && !hidden_cache && !self.custom_wallpaper_known.contains(&p) {
+                        let mtime = entry
+                            .metadata()
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        if newest.as_ref().is_none_or(|(_, t)| mtime > *t) {
+                            newest = Some((p, mtime));
+                        }
+                    }
+                }
+            }
+            if let Some((picked, _)) = newest {
+                let ext = picked
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let is_video = matches!(
+                    ext.as_str(),
+                    "mp4" | "mkv" | "webm" | "mov" | "m4v" | "3gp" | "avi"
+                );
+                let is_photo = matches!(
+                    ext.as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+                );
+                if is_video || is_photo {
+                    // Remove older custom wallpapers to keep storage tidy.
+                    if let Ok(entries) = std::fs::read_dir(&dir) {
+                        for entry in entries.flatten() {
+                            let other = entry.path();
+                            if other != picked && other.is_file() {
+                                let _ = std::fs::remove_file(other);
+                            }
+                        }
+                    }
+                    let fname = picked
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    let rel = format!("custom-wallpapers/{fname}");
+                    crate::native_ime::wallpaper_stop();
+                    self.catalog.config.custom_wallpaper_path = Some(rel);
+                    self.catalog.config.custom_wallpaper_is_video = is_video;
+                    self.catalog.config.use_wallpaper_background = true;
+                    self.wallpaper_has_frame = false;
+                    self.wallpaper_color = None;
+                    self.wallpaper_accent = None;
+                    self.custom_photo_rgba = None;
+                    self.custom_photo_loaded_path = None;
+                    self.custom_photo_dirty = false;
+                    self.custom_poster = None;
+                    self.custom_poster_dirty = true;
+                    let _ = self.catalog.config.save(&self.home);
+                    self.wallpaper_status = if is_video {
+                        format!("Custom video equipped: {fname}")
+                    } else {
+                        format!("Loading photo: {fname}...")
+                    };
+                    self.start_wallpaper();
+                } else {
+                    let _ = std::fs::remove_file(&picked);
+                    self.wallpaper_status =
+                        "Unsupported file. Pick a photo (PNG/JPG/WEBP/GIF) or video (MP4/WEBM/MKV/MOV)."
+                            .into();
+                }
+            }
+        }
         if let Some(result) = self.wallpaper_worker.as_ref().and_then(|worker| worker.try_recv().ok()) {
             self.wallpaper_worker = None;
-            self.wallpaper_status = result.unwrap_or_else(|e| format!("Download failed: {e}"));
+            self.wallpaper_downloading = None;
+            match result {
+                Ok((idx, msg)) => {
+                    if idx < self.wallpaper_downloaded.len() {
+                        self.wallpaper_downloaded[idx] = true;
+                    }
+                    let _ = self.equip_wallpaper(idx);
+                    self.wallpaper_status = msg;
+                    if idx < self.wallpaper_previews.len() && self.wallpaper_previews[idx].is_none() {
+                        let home = self.home.clone();
+                        let (tx, rx) = mpsc::channel();
+                        if self.wallpaper_preview_worker.is_none() {
+                            self.wallpaper_preview_worker = Some(rx);
+                            std::thread::spawn(move || {
+                                if let Some((w, h, rgba, palette)) =
+                                    crate::wallpapers::load_or_fetch_preview(&home, idx)
+                                {
+                                    let _ = tx.send((idx, w, h, rgba, palette));
+                                }
+                            });
+                        }
+                    }
+                    if let Some(next) = self.wallpaper_queued_download.take()
+                        && next != idx
+                    {
+                        if self.wallpaper_downloaded.get(next).copied().unwrap_or(false) {
+                            let _ = self.equip_wallpaper(next);
+                        } else {
+                            self.begin_wallpaper_download(next);
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.wallpaper_queued_download = None;
+                    self.wallpaper_status = format!("Download failed: {e}");
+                }
+            }
         }
-        if self.wallpapers_open {
+        if !self.hide_ui && self.wallpapers_open {
             self.targets.clear();
             self.list_targets.clear();
             self.list_view = None;
-            ui.fill(0.0, 0.0, w, full_h, horizon_client::hud::rgba(4, 5, 10, 220));
-            let mx = 16.0;
-            let mw = (w - 32.0).max(200.0);
-            let my = 12.0;
-            let mh = (full_h - 24.0).max(180.0);
+            let modal_scrim_a = (220.0 * self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0)).round() as u8;
+            ui.fill(0.0, 0.0, w, full_h, horizon_client::hud::rgba(4, 5, 10, modal_scrim_a));
+            let mx = 14.0;
+            let mw = (w - 28.0).max(240.0);
+            let my = 10.0;
+            let mh = (full_h - 20.0).max(200.0);
             ui.rounded(mx, my, mw, mh, 18.0, my3_surface());
             ui.border(mx, my, mw, mh, 18.0, my3_border());
-            ui.text(Face::SemiBold, 17.0, mx + 16.0, my + 12.0, my3_text(), "Background images");
-            button(&mut ui, &mut self.targets, [mx + mw - 156.0, my + 8.0, 74.0, 30.0], "Default", Action::ClearWallpaper, false);
-            button(&mut ui, &mut self.targets, [mx + mw - 76.0, my + 8.0, 64.0, 30.0], "Close", Action::CloseWallpapers, false);
-            let grid_y = my + 48.0;
-            let row_h = ((mh - 112.0) / 5.0).clamp(23.0, 42.0);
-            for (i, item) in crate::wallpapers::WALLPAPERS.iter().enumerate() {
-                let y = grid_y + i as f32 * row_h;
-                let label = format!("{}  ·  {}  ·  {:.1} MB", item.name, item.resolution, item.size as f64 / 1_000_000.0);
-                let fitted = ui.fit_text(Face::Regular, 11.0, &label, (mw - 132.0).max(50.0));
-                ui.text(Face::Regular, 11.0, mx + 16.0, y + 6.0, my3_text(), &fitted);
-                let downloaded = i == crate::wallpapers::DEFAULT_INDEX || crate::wallpapers::path(&self.home, i)
-                    .and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| m.len() == item.size);
-                let selected = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index) == i;
-                let title = if self.wallpaper_worker.is_some() { "Busy" } else if selected { "Equipped" } else if downloaded { "Equip" } else { "Download" };
-                let action = if downloaded { Action::EquipWallpaper(i) } else { Action::DownloadWallpaper(i) };
-                button(&mut ui, &mut self.targets, [mx + mw - 108.0, y, 92.0, row_h - 2.0], title, action, selected);
+            ui.text(Face::SemiBold, 16.5, mx + 16.0, my + 10.0, my3_text(), "Background images");
+            let sub_hdr = format!(
+                "{} live wallpapers · 100% resolution",
+                crate::wallpapers::WALLPAPERS.len()
+            );
+            let upload_w = if mw >= 520.0 { 148.0 } else { 104.0 };
+            let upload_lbl = if mw >= 520.0 { "Upload Photo/Video" } else { "Upload" };
+            let hdr_btn_left = mx + mw - 160.0 - upload_w;
+            let sub_max_w = (hdr_btn_left - (mx + 22.0)).max(80.0);
+            let sub_fit = ui.fit_text(Face::Regular, 9.5, &sub_hdr, sub_max_w);
+            ui.text(Face::Regular, 9.5, mx + 16.0, my + 30.0, my3_muted(), &sub_fit);
+            button(
+                &mut ui,
+                &mut self.targets,
+                [hdr_btn_left, my + 9.0, upload_w, 30.0],
+                upload_lbl,
+                Action::UploadCustomWallpaper,
+                self.catalog.config.custom_wallpaper_path.is_some(),
+            );
+            button(&mut ui, &mut self.targets, [mx + mw - 154.0, my + 9.0, 74.0, 30.0], "Default", Action::ClearWallpaper, false);
+            button(&mut ui, &mut self.targets, [mx + mw - 74.0, my + 9.0, 62.0, 30.0], "Close", Action::CloseWallpapers, false);
+            let custom_banner_h = if self.catalog.config.custom_wallpaper_path.is_some() { 24.0 } else { 0.0 };
+            if let Some(custom_rel) = &self.catalog.config.custom_wallpaper_path {
+                let kind_lbl = if self.catalog.config.custom_wallpaper_is_video { "Video" } else { "Photo" };
+                let fname = custom_rel.rsplit('/').next().unwrap_or(custom_rel);
+                let banner = ui.fit_text(
+                    Face::Medium,
+                    10.5,
+                    &format!("Custom {kind_lbl} active: {fname}"),
+                    mw - 36.0,
+                );
+                ui.text(Face::Medium, 10.5, mx + 16.0, my + 48.0, my3_accent(), &banner);
             }
+            let grid_y = my + 50.0 + custom_banner_h;
+            let footer_h = 80.0;
+            let grid_h = (mh - 50.0 - custom_banner_h - footer_h).max(72.0);
+            let grid_bottom = grid_y + grid_h;
+            let grid_x = mx + 12.0;
+            let grid_w = (mw - 28.0).max(160.0);
+            let cols = if grid_w >= 560.0 { 3usize } else { 2usize };
+            let gap = 10.0;
+            let card_w = ((grid_w - gap * (cols as f32 - 1.0)) / cols as f32).max(96.0);
+            let img_pad = 6.0;
+            let img_w = (card_w - img_pad * 2.0).max(64.0);
+            let img_h = (img_w * 9.0 / 16.0).round();
+            let card_h = img_h + 44.0;
+            let total_rows = crate::wallpapers::WALLPAPERS.len().div_ceil(cols);
+            let total_h = if total_rows == 0 {
+                0.0
+            } else {
+                total_rows as f32 * card_h + (total_rows.saturating_sub(1)) as f32 * gap
+            };
+            let max_scroll = (total_h - grid_h).max(0.0);
+            self.wallpaper_scroll = self.wallpaper_scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([grid_y, grid_bottom, max_scroll]);
+
+            let (dl_done, dl_total) = if self.wallpaper_worker.is_some() {
+                crate::wallpapers::download_progress()
+            } else {
+                (0, 0)
+            };
+            let dl_frac = if dl_total > 0 {
+                (dl_done as f32 / dl_total as f32).clamp(0.0, 0.99)
+            } else {
+                0.0
+            };
+            let dl_pct_str = if dl_total > 0 {
+                format!("{:.0}%", dl_frac * 100.0)
+            } else {
+                "...".to_owned()
+            };
+            let active_idx = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
+            let custom_active = self.catalog.config.custom_wallpaper_path.is_some();
+
+            ui.clipped([mx + 8.0, grid_y, mw - 18.0, grid_h], |ui| {
+                for (i, item) in crate::wallpapers::WALLPAPERS.iter().enumerate() {
+                    let row = i / cols;
+                    let col = i % cols;
+                    let card_x = grid_x + col as f32 * (card_w + gap);
+                    let card_y = grid_y + row as f32 * (card_h + gap) - self.wallpaper_scroll;
+                    if card_y + card_h < grid_y || card_y > grid_bottom {
+                        continue;
+                    }
+                    let downloaded = self.wallpaper_downloaded.get(i).copied().unwrap_or(false);
+                    let selected = !custom_active && active_idx == i;
+                    let is_downloading = self.wallpaper_downloading == Some(i);
+                    let is_queued = self.wallpaper_queued_download == Some(i);
+
+                    let card_bg = if selected {
+                        my3_accent_soft()
+                    } else {
+                        my3_card_bg()
+                    };
+                    let card_border = if selected || is_downloading {
+                        my3_accent()
+                    } else {
+                        my3_card_border()
+                    };
+                    ui.rounded(card_x, card_y, card_w, card_h, 13.0, card_bg);
+                    ui.border(card_x, card_y, card_w, card_h, 13.0, card_border);
+
+                    let img_x = card_x + img_pad;
+                    let img_y = card_y + img_pad;
+                    ui.rounded(img_x, img_y, img_w, img_h, 9.0, my3_surface_high());
+                    if let Some((pw, ph, rgba)) = self.wallpaper_previews.get(i).and_then(|p| p.as_ref()) {
+                        let thumb_key = format!("wp-thumb-{i}");
+                        let _ = ui.image_smooth(&thumb_key, *pw, *ph, rgba, img_x, img_y, img_w, img_h);
+                    } else {
+                        let ph_lbl = ui.fit_text(Face::Medium, 9.5, item.name, img_w - 16.0);
+                        ui.centered_fit(
+                            Face::Medium,
+                            9.5,
+                            [img_x + 8.0, img_y, img_w - 16.0, img_h],
+                            my3_muted(),
+                            &ph_lbl,
+                        );
+                    }
+
+                    // Bottom gradient scrim on thumbnail for crisp badge legibility
+                    ui.rounded(
+                        img_x,
+                        img_y + img_h - 20.0,
+                        img_w,
+                        20.0,
+                        0.0,
+                        horizon_client::hud::rgba(6, 8, 14, 135),
+                    );
+
+                    // Top-left resolution pill
+                    let res_w = (item.resolution.len() as f32 * 6.5 + 12.0).max(32.0);
+                    ui.rounded(
+                        img_x + 5.0,
+                        img_y + 5.0,
+                        res_w,
+                        16.0,
+                        8.0,
+                        horizon_client::hud::rgba(8, 10, 18, 195),
+                    );
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        8.5,
+                        [img_x + 5.0, img_y + 5.0, res_w, 16.0],
+                        horizon_client::hud::rgba(245, 245, 252, 245),
+                        item.resolution,
+                    );
+
+                    // Top-right status pill
+                    let (badge_txt, badge_bg, badge_fg) = if selected {
+                        ("Equipped".to_owned(), my3_accent(), my3_on_accent())
+                    } else if is_downloading {
+                        (dl_pct_str.clone(), my3_accent(), my3_on_accent())
+                    } else if is_queued {
+                        ("Queued".to_owned(), my3_surface_high(), my3_text())
+                    } else if downloaded {
+                        ("Saved".to_owned(), horizon_client::hud::rgba(14, 18, 28, 210), horizon_client::hud::rgba(235, 245, 255, 245))
+                    } else {
+                        (
+                            format!("{:.1} MB", item.size as f64 / 1_000_000.0),
+                            horizon_client::hud::rgba(10, 12, 20, 205),
+                            horizon_client::hud::rgba(240, 242, 255, 240),
+                        )
+                    };
+                    let badge_w = (badge_txt.len() as f32 * 5.8 + if !downloaded && !is_downloading && !is_queued && !selected { 22.0 } else { 14.0 }).clamp(42.0, img_w * 0.58);
+                    let badge_x = img_x + img_w - badge_w - 5.0;
+                    ui.rounded(badge_x, img_y + 5.0, badge_w, 16.0, 8.0, badge_bg);
+                    if !downloaded && !is_downloading && !is_queued && !selected {
+                        ui.icon(Icon::Download, badge_x + 5.0, img_y + 8.0, 10.0, badge_fg);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            8.2,
+                            [badge_x + 15.0, img_y + 5.0, badge_w - 18.0, 16.0],
+                            badge_fg,
+                            &badge_txt,
+                        );
+                    } else {
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            8.2,
+                            [badge_x + 3.0, img_y + 5.0, badge_w - 6.0, 16.0],
+                            badge_fg,
+                            &badge_txt,
+                        );
+                    }
+
+                    // Active download bar along bottom edge of thumbnail
+                    if is_downloading {
+                        ui.rounded(
+                            img_x + 4.0,
+                            img_y + img_h - 6.0,
+                            img_w - 8.0,
+                            4.0,
+                            2.0,
+                            horizon_client::hud::rgba(0, 0, 0, 160),
+                        );
+                        ui.rounded(
+                            img_x + 4.0,
+                            img_y + img_h - 6.0,
+                            ((img_w - 8.0) * dl_frac).max(6.0),
+                            4.0,
+                            2.0,
+                            my3_accent(),
+                        );
+                    }
+
+                    // Title + subtle status line
+                    let title_y = img_y + img_h + 5.0;
+                    let title = ui.fit_text(Face::SemiBold, 11.0, item.name, card_w - 14.0);
+                    ui.text(Face::SemiBold, 11.0, card_x + 7.0, title_y, my3_text(), &title);
+                    let sub_str = if selected {
+                        "Active theme & wallpaper".to_owned()
+                    } else if is_downloading {
+                        format!("Downloading {}...", dl_pct_str)
+                    } else if is_queued {
+                        "Queued to download...".to_owned()
+                    } else if downloaded {
+                        "Tap to use".to_owned()
+                    } else {
+                        format!("Tap to download · {:.1} MB", item.size as f64 / 1_000_000.0)
+                    };
+                    let sub_col = if selected || is_downloading { my3_accent() } else { my3_muted() };
+                    let sub_fit = ui.fit_text(Face::Regular, 9.0, &sub_str, card_w - 14.0);
+                    ui.text(Face::Regular, 9.0, card_x + 7.0, title_y + 16.0, sub_col, &sub_fit);
+
+                    let hit_y0 = card_y.max(grid_y);
+                    let hit_y1 = (card_y + card_h).min(grid_bottom);
+                    if hit_y1 > hit_y0 {
+                        let action = if downloaded {
+                            Action::EquipWallpaper(i)
+                        } else {
+                            Action::DownloadWallpaper(i)
+                        };
+                        self.targets.push(([card_x, hit_y0, card_w, hit_y1 - hit_y0], action));
+                    }
+                }
+            });
+
+            if max_scroll > 0.0 {
+                let thumb = (grid_h * grid_h / (grid_h + max_scroll)).max(24.0).min(grid_h);
+                let sb_y = grid_y + (grid_h - thumb) * (self.wallpaper_scroll / max_scroll).clamp(0.0, 1.0);
+                ui.rounded(mx + mw - 10.0, grid_y, 4.0, grid_h, 2.0, my3_border());
+                ui.rounded(mx + mw - 10.0, sb_y, 4.0, thumb, 2.0, my3_accent());
+            }
+
+            // Live UI Opacity slider right inside Background images modal
+            let op_y = my + mh - 74.0;
+            ui.fill(mx + 14.0, op_y - 4.0, mw - 28.0, 1.0, my3_border());
+            let op_val = self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0);
+            let op_frac = ((op_val - 0.10) / 0.90).clamp(0.0, 1.0);
+            let op_pct = format!("UI Opacity: {:.0}%", op_val * 100.0);
+            ui.text(Face::SemiBold, 11.0, mx + 16.0, op_y + 9.0, my3_text(), &op_pct);
+            let minus_r = [mx + 148.0, op_y + 2.0, 30.0, 30.0];
+            let plus_r = [mx + mw - 46.0, op_y + 2.0, 30.0, 30.0];
+            let track_x = minus_r[0] + minus_r[2] + 8.0;
+            let track_w = (plus_r[0] - track_x - 8.0).max(40.0);
+            let bar_x = track_x + 6.0;
+            let bar_w = (track_w - 12.0).max(24.0);
+            let bar_y = op_y + 14.0;
+            let is_dragging = ACTIVE_SLIDER_DRAG.with(|c| {
+                c.get().is_some_and(|(act, _, _)| matches!(act, Action::UiOpacityDelta(_)))
+            });
+            ui.m3_expressive_slider(bar_x, bar_y, bar_w, 6.0, op_frac, is_dragging);
+            SLIDER_TRACK_TARGETS.with(|t| {
+                t.borrow_mut().push(([track_x, op_y, track_w, 34.0], Action::UiOpacityDelta(-1), bar_x, bar_w));
+            });
+            button(&mut ui, &mut self.targets, minus_r, "-", Action::UiOpacityDelta(-1), false);
+            button(&mut ui, &mut self.targets, plus_r, "+", Action::UiOpacityDelta(1), true);
+
             let playback = crate::native_ime::wallpaper_status().unwrap_or_default();
-            let message = if !playback.is_empty() && self.wallpaper_worker.is_none() { &playback } else { &self.wallpaper_status };
+            let live_dl_msg = if self.wallpaper_worker.is_some() {
+                if dl_total > 0 {
+                    let pct = (dl_done as f64 / dl_total as f64 * 100.0).clamp(0.0, 99.0);
+                    Some(format!(
+                        "{}  ({:.0}%  ·  {:.1} / {:.1} MB)",
+                        self.wallpaper_status,
+                        pct,
+                        dl_done as f64 / 1_000_000.0,
+                        dl_total as f64 / 1_000_000.0
+                    ))
+                } else {
+                    Some(self.wallpaper_status.clone())
+                }
+            } else {
+                None
+            };
+            let message = if let Some(ref dl_msg) = live_dl_msg {
+                dl_msg.as_str()
+            } else if self.catalog.config.custom_wallpaper_path.is_some()
+                && !self.catalog.config.custom_wallpaper_is_video
+            {
+                &self.wallpaper_status
+            } else if !playback.is_empty() && self.wallpaper_worker.is_none() {
+                &playback
+            } else {
+                &self.wallpaper_status
+            };
             let line = ui.fit_text(Face::Regular, 10.0, message, mw - 32.0);
-            ui.text(Face::Regular, 10.0, mx + 16.0, my + mh - 34.0, my3_muted(), &line);
-            ui.text(Face::Regular, 9.0, mx + 16.0, my + mh - 19.0, my3_muted(), "Download once, then equip. Original video quality.");
+            ui.text(Face::Regular, 10.0, mx + 16.0, my + mh - 36.0, my3_muted(), &line);
+            ui.text(Face::Regular, 9.0, mx + 16.0, my + mh - 20.0, my3_muted(), "Launcher colors adapt to your active wallpaper. Tap any tile to download & use.");
         }
-        if self.diagnostics_modal_open {
+        if !self.hide_ui && self.diagnostics_modal_open {
             self.draw_diagnostics_summary_modal(&mut ui, w, h);
         }
-        self.draw_update_fullscreen_ui(&mut ui, w, h);
-        if self.exit_confirmation {
+        if !self.hide_ui {
+            self.draw_update_fullscreen_ui(&mut ui, w, h);
+        }
+        if !self.hide_ui && self.exit_confirmation {
             self.targets.clear();
             self.list_targets.clear();
             self.list_view = None;
@@ -2311,20 +3472,45 @@ impl Launcher {
                 color::with_alpha(my3_accent(), 0.78 * fade),
             );
         }
-        crate::documents::draw_ui(&mut ui);
+        if !self.hide_ui {
+            crate::documents::draw_ui(&mut ui);
+        }
         // Do not activate controls before they have finished entering.
         if reveal < 1.0 {
             self.targets.clear();
             self.list_targets.clear();
         }
+        if !self.hide_ui {
+            self.draw_dashboard_tutorial(&mut ui, w, full_h, h, reveal);
+        }
+        let pointer_density = ui.density;
         ui.finish();
+        if crate::keyboard_mouse_input() {
+            horizon_client::touch_ui::draw_pointer_styled(
+                &mut b,
+                &gui.atlas,
+                (
+                    self.cursor.0 as f32 / pointer_density,
+                    self.cursor.1 as f32 / pointer_density,
+                ),
+                self.mouse_touch.virtual_mouse_pointer_scale,
+                self.mouse_touch.virtual_mouse_opacity,
+                self.mouse_touch.virtual_mouse_cursor,
+            );
+        }
 
         let rendered = r.render(&game::loading_frame(&b));
         self.recycle_wallpaper_buffer(&mut b);
-        if !rendered? && !b.patches.is_empty() {
+        let rendered = rendered?;
+        if !rendered && !b.patches.is_empty() {
             // A suspended/lost surface skips the frame, including its glyph
             // uploads. Rebuild them next time instead of caching invisible text.
             horizon_client::ui_theme::reset_atlas();
+        }
+        if rendered && !self.anim.intro_done {
+            self.anim.intro_done = true;
+            self.anim.reveal_start = Some(std::time::Instant::now());
+            self.anim.trigger_page_transition();
         }
         Ok(())
     }
@@ -2567,6 +3753,1137 @@ impl Launcher {
             );
         }
         ui.set_clip(None);
+    }
+
+    fn draw_replays_page(
+        &mut self,
+        ui: &mut Ui,
+        content_x: f32,
+        content_w: f32,
+        h: f32,
+        compact: bool,
+        slide_y: f32,
+    ) {
+        use crate::catalog::ReplaysSubTab;
+
+        let header_y = 60.0 + slide_y;
+        ui.text(
+            Face::SemiBold,
+            19.0,
+            content_x,
+            header_y + 2.0,
+            my3_text(),
+            "Replays",
+        );
+
+        let seg_w = if compact { 92.0 } else { 112.0 };
+        let tabs = [
+            (ReplaysSubTab::Raw, "Raw Replay"),
+            (ReplaysSubTab::Rendered, "Rendered Replay"),
+        ];
+        let refresh_w = 82.0;
+        let refresh_r = [
+            content_x + content_w - refresh_w,
+            header_y,
+            refresh_w,
+            30.0,
+        ];
+        button(
+            ui,
+            &mut self.targets,
+            refresh_r,
+            "Refresh",
+            Action::RefreshReplays,
+            false,
+        );
+        let seg_start = refresh_r[0] - seg_w * 2.0 - 10.0;
+        for (i, (tab, lbl)) in tabs.into_iter().enumerate() {
+            let r = [seg_start + i as f32 * (seg_w + 3.0), header_y, seg_w, 30.0];
+            ui.m3_connected_segment(
+                r,
+                i,
+                2,
+                lbl,
+                self.catalog.replays_sub_tab == tab,
+                None,
+            );
+            self.targets.push((r, Action::SetReplaysSubTab(tab)));
+        }
+
+        match self.catalog.replays_sub_tab {
+            ReplaysSubTab::Raw => {
+                let rs = horizon_client::replay::settings();
+                let chip_y = 98.0 + slide_y;
+                let chip_gap = 6.0;
+                let open_dir_w = 96.0;
+                let cw = ((content_w - open_dir_w - chip_gap * 3.0) / 3.0).min(148.0);
+                let chips = [
+                    (
+                        if rs.auto_record_sp {
+                            "Auto SP: ON"
+                        } else {
+                            "Auto SP: OFF"
+                        },
+                        rs.auto_record_sp,
+                        Action::ReplayToggleAutoSp,
+                    ),
+                    (
+                        if rs.auto_record_mp {
+                            "Auto MP: ON"
+                        } else {
+                            "Auto MP: OFF"
+                        },
+                        rs.auto_record_mp,
+                        Action::ReplayToggleAutoMp,
+                    ),
+                    (
+                        if rs.record_self {
+                            "Self Player: ON"
+                        } else {
+                            "Self Player: OFF"
+                        },
+                        rs.record_self,
+                        Action::ReplayToggleRecordSelf,
+                    ),
+                ];
+                for (i, (label, on, act)) in chips.into_iter().enumerate() {
+                    let r = [content_x + i as f32 * (cw + chip_gap), chip_y, cw, 28.0];
+                    ui.m3_filter_chip(r, label, on, None);
+                    self.targets.push((r, act));
+                }
+                button(
+                    ui,
+                    &mut self.targets,
+                    [content_x + content_w - open_dir_w, chip_y, open_dir_w, 28.0],
+                    "Open Folder",
+                    Action::OpenRawReplaysFolder,
+                    false,
+                );
+
+                let info_y = chip_y + 34.0;
+                let info_txt = ui.fit_text(
+                    Face::Regular,
+                    10.2,
+                    &format!(
+                        "{} raw .mcpr replay(s)  •  Stored in replays/raw/",
+                        self.catalog.replays.len()
+                    ),
+                    content_w,
+                );
+                ui.text(
+                    Face::Regular,
+                    10.2,
+                    content_x,
+                    info_y,
+                    my3_muted(),
+                    &info_txt,
+                );
+
+                let list_top = info_y + 20.0;
+                let list_bottom = (h - 46.0).max(list_top + 60.0);
+                let row_h = if compact { 82.0 } else { 72.0 };
+                let row_gap = 8.0;
+                let total_h = self.catalog.replays.len() as f32 * (row_h + row_gap);
+                let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+                let replays = self.catalog.replays.clone();
+                let delete_confirm = self.catalog.replay_delete_confirm;
+                let list_targets = &mut self.list_targets;
+                ui.clipped([content_x - 2.0, list_top, content_w + 4.0, list_bottom - list_top], |ui| {
+                    if replays.is_empty() {
+                        ui.rounded(content_x, list_top + 6.0, content_w, 84.0, 14.0, my3_card_bg());
+                        ui.border(content_x, list_top + 6.0, content_w, 84.0, 14.0, my3_card_border());
+                        ui.text(
+                            Face::SemiBold,
+                            13.0,
+                            content_x + 14.0,
+                            list_top + 20.0,
+                            my3_text(),
+                            "No .mcpr raw replays recorded yet",
+                        );
+                        let hint = ui.fit_text(
+                            Face::Regular,
+                            10.8,
+                            "Enable Auto SP/MP above or start recording from Control Hub -> Replay in-game.",
+                            content_w - 28.0,
+                        );
+                        ui.text(
+                            Face::Regular,
+                            10.8,
+                            content_x + 14.0,
+                            list_top + 44.0,
+                            my3_muted(),
+                            &hint,
+                        );
+                        return;
+                    }
+                    for (i, item) in replays.iter().enumerate() {
+                        let ry = list_top + i as f32 * (row_h + row_gap) - self.catalog.scroll;
+                        if ry + row_h < list_top || ry > list_bottom {
+                            continue;
+                        }
+                        ui.rounded(content_x, ry, content_w, row_h, 13.0, my3_card_bg());
+                        ui.border(content_x, ry, content_w, row_h, 13.0, my3_card_border());
+                        let badge = if item.meta.singleplayer {
+                            "Singleplayer"
+                        } else {
+                            "Multiplayer"
+                        };
+                        let title = ui.fit_text(Face::SemiBold, 13.0, &item.display_name, content_w - 230.0);
+                        ui.text(
+                            Face::SemiBold,
+                            13.0,
+                            content_x + 14.0,
+                            ry + 11.0,
+                            my3_text(),
+                            &title,
+                        );
+                        let size_mb = item.size_bytes as f64 / 1_048_576.0;
+                        let dur = horizon_client::replay::format_duration_ms(item.meta.duration);
+                        let meta = ui.fit_text(
+                            Face::Regular,
+                            10.4,
+                            &format!(
+                                "{badge}  •  {dur}  •  {size_mb:.2} MB  •  {} KF  •  {} Mrk",
+                                item.keyframes_count, item.markers_count
+                            ),
+                            content_w - 210.0,
+                        );
+                        ui.text(
+                            Face::Regular,
+                            10.4,
+                            content_x + 14.0,
+                            ry + 33.0,
+                            my3_muted(),
+                            &meta,
+                        );
+                        let recorded_str = chrono::DateTime::from_timestamp_millis(item.meta.date as i64)
+                            .map(|dt| {
+                                dt.with_timezone(&chrono::Local)
+                                    .format("%Y-%m-%d %H:%M")
+                                    .to_string()
+                            })
+                            .unwrap_or_else(|| format!("MC {}", item.meta.mcversion));
+                        let date_line = ui.fit_text(
+                            Face::Regular,
+                            9.6,
+                            &recorded_str,
+                            content_w - 210.0,
+                        );
+                        ui.text(
+                            Face::Regular,
+                            9.6,
+                            content_x + 14.0,
+                            ry + 50.0,
+                            my3_muted(),
+                            &date_line,
+                        );
+
+                        let open_w = 104.0;
+                        let del_w = 72.0;
+                        let open_r = [
+                            content_x + content_w - open_w - del_w - 18.0,
+                            ry + (row_h - 32.0) * 0.5,
+                            open_w,
+                            32.0,
+                        ];
+                        let del_r = [
+                            content_x + content_w - del_w - 12.0,
+                            ry + (row_h - 32.0) * 0.5,
+                            del_w,
+                            32.0,
+                        ];
+                        ui.rounded(open_r[0], open_r[1], open_r[2], open_r[3], 9.0, my3_accent());
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            11.0,
+                            open_r,
+                            horizon_client::ui_theme::active_theme().on_accent,
+                            "Open Viewer",
+                        );
+                        if let Some(c) = ui.clip_rect(open_r) {
+                            self.targets.push((c, Action::PlayReplay(i)));
+                            list_targets.push((c, Action::PlayReplay(i)));
+                        }
+                        let confirming = delete_confirm == Some(i);
+                        ui.rounded(
+                            del_r[0],
+                            del_r[1],
+                            del_r[2],
+                            del_r[3],
+                            9.0,
+                            if confirming {
+                                horizon_client::hud::rgba(220, 38, 38, 220)
+                            } else {
+                                my3_surface()
+                            },
+                        );
+                        ui.border(del_r[0], del_r[1], del_r[2], del_r[3], 9.0, my3_card_border());
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.6,
+                            del_r,
+                            my3_text(),
+                            if confirming { "Confirm" } else { "Delete" },
+                        );
+                        if let Some(c) = ui.clip_rect(del_r) {
+                            self.targets.push((c, Action::DeleteReplay(i)));
+                            list_targets.push((c, Action::DeleteReplay(i)));
+                        }
+                    }
+                });
+            }
+            ReplaysSubTab::Rendered => {
+                let bar_y = 98.0 + slide_y;
+                let info_txt = ui.fit_text(
+                    Face::Regular,
+                    10.4,
+                    &format!(
+                        "{} rendered MP4(s)  •  replays/rendered/ & Movies/VoltPlus Replays",
+                        self.catalog.rendered_replays.len()
+                    ),
+                    content_w - 116.0,
+                );
+                ui.text(Face::Regular, 10.4, content_x, bar_y + 7.0, my3_muted(), &info_txt);
+                button(
+                    ui,
+                    &mut self.targets,
+                    [content_x + content_w - 106.0, bar_y, 106.0, 28.0],
+                    "Open Folder",
+                    Action::OpenRenderedReplaysFolder,
+                    false,
+                );
+
+                let list_top = bar_y + 38.0;
+                let list_bottom = (h - 46.0).max(list_top + 60.0);
+                let row_h = 68.0;
+                let row_gap = 8.0;
+                let total_h = self.catalog.rendered_replays.len() as f32 * (row_h + row_gap);
+                let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+                let rendered = self.catalog.rendered_replays.clone();
+                let del_confirm = self.catalog.rendered_replay_delete_confirm;
+                let list_targets = &mut self.list_targets;
+                ui.clipped([content_x - 2.0, list_top, content_w + 4.0, list_bottom - list_top], |ui| {
+                    if rendered.is_empty() {
+                        ui.rounded(content_x, list_top + 6.0, content_w, 84.0, 14.0, my3_card_bg());
+                        ui.border(content_x, list_top + 6.0, content_w, 84.0, 14.0, my3_card_border());
+                        ui.text(
+                            Face::SemiBold,
+                            13.0,
+                            content_x + 14.0,
+                            list_top + 20.0,
+                            my3_text(),
+                            "No rendered MP4 replays yet",
+                        );
+                        let hint = ui.fit_text(
+                            Face::Regular,
+                            10.6,
+                            "Open a Raw Replay, add 2+ Pos Keyframes, and tap Export to render an MP4.",
+                            content_w - 28.0,
+                        );
+                        ui.text(Face::Regular, 10.6, content_x + 14.0, list_top + 44.0, my3_muted(), &hint);
+                        return;
+                    }
+                    for (i, item) in rendered.iter().enumerate() {
+                        let ry = list_top + i as f32 * (row_h + row_gap) - self.catalog.scroll;
+                        if ry + row_h < list_top || ry > list_bottom {
+                            continue;
+                        }
+                        ui.rounded(content_x, ry, content_w, row_h, 13.0, my3_card_bg());
+                        ui.border(content_x, ry, content_w, row_h, 13.0, my3_card_border());
+                        let title = ui.fit_text(Face::SemiBold, 13.0, &item.display_name, content_w - 186.0);
+                        ui.text(Face::SemiBold, 13.0, content_x + 14.0, ry + 12.0, my3_text(), &title);
+                        let size_str = horizon_client::replay::format_size_bytes(item.size_bytes);
+                        let date_str = chrono::DateTime::from_timestamp(item.modified_secs as i64, 0)
+                            .map(|dt| {
+                                dt.with_timezone(&chrono::Local)
+                                    .format("%Y-%m-%d %H:%M")
+                                    .to_string()
+                            })
+                            .unwrap_or_else(|| "MP4 Video".to_owned());
+                        let meta = ui.fit_text(
+                            Face::Regular,
+                            10.4,
+                            &format!("MP4  •  {size_str}  •  {date_str}"),
+                            content_w - 186.0,
+                        );
+                        ui.text(Face::Regular, 10.4, content_x + 14.0, ry + 36.0, my3_muted(), &meta);
+
+                        let by = ry + (row_h - 32.0) * 0.5;
+                        let play_r = [content_x + content_w - 166.0, by, 80.0, 32.0];
+                        let del_r = [content_x + content_w - 80.0, by, 72.0, 32.0];
+                        ui.rounded(play_r[0], play_r[1], play_r[2], play_r[3], 9.0, my3_accent());
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            11.0,
+                            play_r,
+                            horizon_client::ui_theme::active_theme().on_accent,
+                            "Play MP4",
+                        );
+                        if let Some(c) = ui.clip_rect(play_r) {
+                            self.targets.push((c, Action::PlayRenderedReplay(i)));
+                            list_targets.push((c, Action::PlayRenderedReplay(i)));
+                        }
+                        let confirming = del_confirm == Some(i);
+                        ui.rounded(
+                            del_r[0],
+                            del_r[1],
+                            del_r[2],
+                            del_r[3],
+                            9.0,
+                            if confirming {
+                                horizon_client::hud::rgba(220, 38, 38, 220)
+                            } else {
+                                my3_surface()
+                            },
+                        );
+                        ui.border(del_r[0], del_r[1], del_r[2], del_r[3], 9.0, my3_card_border());
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.6,
+                            del_r,
+                            my3_text(),
+                            if confirming { "Confirm" } else { "Delete" },
+                        );
+                        if let Some(c) = ui.clip_rect(del_r) {
+                            self.targets.push((c, Action::DeleteRenderedReplay(i)));
+                            list_targets.push((c, Action::DeleteRenderedReplay(i)));
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    fn draw_worlds_page(
+        &mut self,
+        ui: &mut Ui,
+        content_x: f32,
+        content_w: f32,
+        h: f32,
+        compact: bool,
+        slide_y: f32,
+    ) {
+        let header_y = 60.0 + slide_y;
+        ui.text(
+            Face::SemiBold,
+            19.0,
+            content_x,
+            header_y + 2.0,
+            my3_text(),
+            "CurseForge Worlds",
+        );
+        let badge_w = if compact { 120.0 } else { 142.0 };
+        let badge_r = [content_x + content_w - badge_w, header_y + 2.0, badge_w, 26.0];
+        ui.rounded(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, my3_surface_high());
+        ui.border(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, my3_card_border());
+        ui.centered_fit(Face::SemiBold, 10.0, badge_r, my3_accent(), "CurseForge API");
+
+        let row1_y = 98.0 + slide_y;
+        let search_w = (content_w - 104.0).max(120.0);
+        let search_r = ui.text_field(
+            content_x,
+            row1_y,
+            search_w,
+            32.0,
+            "",
+            &self.catalog.world_search_query,
+            "Search CurseForge worlds & maps...",
+            self.catalog.editing == Some("world_search_query"),
+        );
+        self.targets.push((search_r, Action::Field("world_search_query")));
+        button(
+            ui,
+            &mut self.targets,
+            [content_x + search_w + 8.0, row1_y, 96.0, 32.0],
+            if self.catalog.world_discover_busy { "Loading..." } else { "Search" },
+            Action::SearchDiscoverWorlds,
+            true,
+        );
+
+        let list_top = row1_y + 42.0;
+        let list_bottom = (h - 46.0).max(list_top + 60.0);
+        let row_h = 72.0;
+        let row_gap = 8.0;
+        let total_h = self.catalog.world_discover_results.len() as f32 * (row_h + row_gap);
+        let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+        self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+        self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+        let hits = self.catalog.world_discover_results.clone();
+        let busy = self.catalog.world_discover_busy;
+        let list_targets = &mut self.list_targets;
+        ui.clipped([content_x - 2.0, list_top, content_w + 4.0, list_bottom - list_top], |ui| {
+            if hits.is_empty() {
+                ui.rounded(content_x, list_top + 6.0, content_w, 82.0, 14.0, my3_card_bg());
+                ui.border(content_x, list_top + 6.0, content_w, 82.0, 14.0, my3_card_border());
+                ui.text(Face::SemiBold, 13.0, content_x + 14.0, list_top + 20.0, my3_text(), "Browse CurseForge Worlds");
+                let hint = ui.fit_text(
+                    Face::Regular,
+                    10.5,
+                    if busy {
+                        "Loading CurseForge worlds..."
+                    } else {
+                        "Tap Search to browse & install Minecraft worlds from CurseForge into Inventory -> World."
+                    },
+                    content_w - 28.0,
+                );
+                ui.text(Face::Regular, 10.5, content_x + 14.0, list_top + 43.0, my3_muted(), &hint);
+                return;
+            }
+            for (i, proj) in hits.iter().enumerate() {
+                let ry = list_top + i as f32 * (row_h + row_gap) - self.catalog.scroll;
+                if ry + row_h < list_top || ry > list_bottom {
+                    continue;
+                }
+                ui.rounded(content_x, ry, content_w, row_h, 13.0, my3_card_bg());
+                ui.border(content_x, ry, content_w, row_h, 13.0, my3_card_border());
+
+                let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(&proj.id) {
+                    ui.image(
+                        &proj.id,
+                        *iw,
+                        *ih,
+                        rgba,
+                        content_x + 12.0,
+                        ry + 12.0,
+                        48.0,
+                        48.0,
+                    )
+                } else {
+                    false
+                };
+                if !drawn_icon {
+                    ui.rounded(
+                        content_x + 12.0,
+                        ry + 12.0,
+                        48.0,
+                        48.0,
+                        12.0,
+                        my3_accent_soft(),
+                    );
+                    ui.icon(
+                        Icon::Folder,
+                        content_x + 24.0,
+                        ry + 24.0,
+                        24.0,
+                        my3_accent(),
+                    );
+                }
+
+                let text_x = content_x + 70.0;
+                let text_max_w = (content_w - 172.0).max(80.0);
+                let title = ui.fit_text(Face::SemiBold, 13.0, &proj.title, text_max_w);
+                ui.text(Face::SemiBold, 13.0, text_x, ry + 11.0, my3_text(), &title);
+                let meta_txt = if proj.author.is_empty() {
+                    proj.summary.clone()
+                } else {
+                    format!("by {}  •  {} downloads  •  {}", proj.author, proj.downloads, proj.summary)
+                };
+                let summary = ui.fit_text(Face::Regular, 10.4, &meta_txt, text_max_w);
+                ui.text(Face::Regular, 10.4, text_x, ry + 35.0, my3_muted(), &summary);
+
+                let by = ry + (row_h - 30.0) * 0.5;
+                let ins_r = [content_x + content_w - 92.0, by, 84.0, 30.0];
+                ui.rounded(ins_r[0], ins_r[1], ins_r[2], ins_r[3], 9.0, my3_accent());
+                ui.centered_fit(
+                    Face::SemiBold,
+                    10.6,
+                    ins_r,
+                    color::hex(0x0c0e14, 255),
+                    if busy { "Wait..." } else { "Install" },
+                );
+                if !busy && let Some(c) = ui.clip_rect(ins_r) {
+                    self.targets.push((c, Action::InstallDiscoverWorld(i)));
+                    list_targets.push((c, Action::InstallDiscoverWorld(i)));
+                }
+            }
+        });
+    }
+
+    fn draw_inventory_page(
+        &mut self,
+        ui: &mut Ui,
+        content_x: f32,
+        content_w: f32,
+        h: f32,
+        compact: bool,
+        slide_y: f32,
+    ) {
+        use crate::catalog::{InventorySubTab, format_play_time, game_mode_label};
+
+        let header_y = 60.0 + slide_y;
+        if let Some(info) = self.catalog.world_inspection.clone() {
+            ui.text(
+                Face::SemiBold,
+                18.0,
+                content_x,
+                header_y + 2.0,
+                my3_text(),
+                &ui.fit_text(Face::SemiBold, 18.0, &info.name, content_w - 196.0),
+            );
+            let back_r = [content_x + content_w - 86.0, header_y, 86.0, 30.0];
+            button(ui, &mut self.targets, back_r, "Back", Action::CloseWorldInspection, false);
+            if let Some(idx) = self.catalog.worlds.iter().position(|w| w.folder == info.folder) {
+                let play_r = [content_x + content_w - 184.0, header_y, 90.0, 30.0];
+                button(ui, &mut self.targets, play_r, "Play World", Action::PlayWorld(idx), true);
+            }
+
+            let list_top = 98.0 + slide_y;
+            let list_bottom = (h - 46.0).max(list_top + 60.0);
+            let mut y_cursor = 0.0_f32;
+            let card_gap = 10.0;
+            let overview_h = if compact { 126.0 } else { 104.0 };
+            let analytics_h = if compact { 126.0 } else { 104.0 };
+            let equip_h = 108.0;
+            let inv_rows = (info.inventory.len().min(12) + 1) / 2;
+            let inv_h = (56.0 + inv_rows as f32 * 20.0).max(82.0);
+            let ender_rows = (info.ender_chest.len().min(8) + 1) / 2;
+            let ender_h = if info.ender_chest.is_empty() {
+                68.0
+            } else {
+                54.0 + ender_rows as f32 * 20.0
+            };
+            let total_h = overview_h + analytics_h + equip_h + inv_h + ender_h + card_gap * 5.0;
+            let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+            self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+            ui.clipped([content_x - 2.0, list_top, content_w + 4.0, list_bottom - list_top], |ui| {
+                // Card 1: World & Player Overview
+                let cy = list_top + y_cursor - self.catalog.scroll;
+                if cy + overview_h >= list_top && cy <= list_bottom {
+                    ui.rounded(content_x, cy, content_w, overview_h, 13.0, my3_card_bg());
+                    ui.border(content_x, cy, content_w, overview_h, 13.0, my3_card_border());
+                    ui.text(Face::SemiBold, 13.0, content_x + 14.0, cy + 11.0, my3_text(), "World & Player Overview");
+                    let mode_s = game_mode_label(info.game_mode, info.hardcore);
+                    let size_mb = info.size_bytes as f64 / 1_048_576.0;
+                    let line1 = ui.fit_text(
+                        Face::Regular,
+                        10.6,
+                        &format!(
+                            "{mode_s}  •  {}  •  Day {}  •  Difficulty: {}  •  {size_mb:.1} MB",
+                            info.dimension, info.day, info.difficulty
+                        ),
+                        content_w - 28.0,
+                    );
+                    ui.text(Face::Regular, 10.6, content_x + 14.0, cy + 34.0, my3_muted(), &line1);
+                    let hearts = (info.health / 2.0).max(0.0);
+                    let line2 = ui.fit_text(
+                        Face::Regular,
+                        10.6,
+                        &format!(
+                            "Health: {hearts:.1}/10 ♥  •  Hunger: {}/20  •  XP Level: {}  •  Commands: {}",
+                            info.food,
+                            info.xp_level,
+                            if info.allow_commands { "ON" } else { "OFF" }
+                        ),
+                        content_w - 28.0,
+                    );
+                    ui.text(Face::Regular, 10.6, content_x + 14.0, cy + 54.0, my3_text(), &line2);
+                    let line3 = ui.fit_text(
+                        Face::Regular,
+                        10.2,
+                        &format!("Seed: {}  •  Folder: saves/{}", info.seed, info.folder),
+                        content_w - 28.0,
+                    );
+                    ui.text(Face::Regular, 10.2, content_x + 14.0, cy + 74.0, my3_muted(), &line3);
+                }
+                y_cursor += overview_h + card_gap;
+
+                // Card 2: Play Analysis (stats/*.json)
+                let ay = list_top + y_cursor - self.catalog.scroll;
+                if ay + analytics_h >= list_top && ay <= list_bottom {
+                    ui.rounded(content_x, ay, content_w, analytics_h, 13.0, my3_card_bg());
+                    ui.border(content_x, ay, content_w, analytics_h, 13.0, my3_card_border());
+                    ui.text(Face::SemiBold, 13.0, content_x + 14.0, ay + 11.0, my3_text(), "Play Analysis & Session Stats");
+                    let st = &info.stats;
+                    let walked_km = st.walked_meters as f64 / 1000.0;
+                    let s1 = ui.fit_text(
+                        Face::Regular,
+                        10.8,
+                        &format!(
+                            "Play Time: {}   •   Blocks Mined: {}   •   Items Crafted: {}",
+                            format_play_time(st.play_time_secs),
+                            st.blocks_mined,
+                            st.items_crafted
+                        ),
+                        content_w - 28.0,
+                    );
+                    ui.text(Face::Regular, 10.8, content_x + 14.0, ay + 35.0, my3_text(), &s1);
+                    let s2 = ui.fit_text(
+                        Face::Regular,
+                        10.6,
+                        &format!(
+                            "Mob Kills: {}   •   Deaths: {}   •   Jumps: {}   •   Walked: {walked_km:.2} km",
+                            st.mob_kills, st.deaths, st.jumps
+                        ),
+                        content_w - 28.0,
+                    );
+                    ui.text(Face::Regular, 10.6, content_x + 14.0, ay + 57.0, my3_muted(), &s2);
+                    let s3 = ui.fit_text(
+                        Face::Regular,
+                        10.2,
+                        &format!(
+                            "Hotbar: {}/9 used   •   Inventory: {}/36 slots ({} items)   •   Ender Chest: {}/27 stacks",
+                            info.hotbar.len(), info.occupied_slots, info.total_items, info.ender_stacks
+                        ),
+                        content_w - 28.0,
+                    );
+                    ui.text(Face::Regular, 10.2, content_x + 14.0, ay + 77.0, my3_text(), &s3);
+                }
+                y_cursor += analytics_h + card_gap;
+
+                // Card 3: Equipped Armor & Offhand + Hotbar
+                let ey = list_top + y_cursor - self.catalog.scroll;
+                if ey + equip_h >= list_top && ey <= list_bottom {
+                    ui.rounded(content_x, ey, content_w, equip_h, 13.0, my3_card_bg());
+                    ui.border(content_x, ey, content_w, equip_h, 13.0, my3_card_border());
+                    ui.text(Face::SemiBold, 13.0, content_x + 14.0, ey + 11.0, my3_text(), "Equipped Gear & Hotbar");
+                    let armor_str = format!(
+                        "Head: {}  •  Chest: {}  •  Legs: {}  •  Feet: {}",
+                        info.armor[3].as_deref().unwrap_or("Empty"),
+                        info.armor[2].as_deref().unwrap_or("Empty"),
+                        info.armor[1].as_deref().unwrap_or("Empty"),
+                        info.armor[0].as_deref().unwrap_or("Empty"),
+                    );
+                    let armor_fit = ui.fit_text(Face::Regular, 10.4, &armor_str, content_w - 28.0);
+                    ui.text(Face::Regular, 10.4, content_x + 14.0, ey + 34.0, my3_muted(), &armor_fit);
+                    let off_str = format!("Offhand: {}", info.offhand.as_deref().unwrap_or("Empty"));
+                    ui.text(Face::Regular, 10.4, content_x + 14.0, ey + 54.0, my3_text(), &off_str);
+                    let hb_line = if info.hotbar.is_empty() {
+                        "Hotbar: Empty".to_owned()
+                    } else {
+                        info.hotbar
+                            .iter()
+                            .take(6)
+                            .map(|(s, name, cnt)| {
+                                if *cnt > 1 {
+                                    format!("[{}] {name} x{cnt}", s + 1)
+                                } else {
+                                    format!("[{}] {name}", s + 1)
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("  •  ")
+                    };
+                    let hb_fit = ui.fit_text(Face::Regular, 10.2, &hb_line, content_w - 28.0);
+                    ui.text(Face::Regular, 10.2, content_x + 14.0, ey + 75.0, my3_muted(), &hb_fit);
+                }
+                y_cursor += equip_h + card_gap;
+
+                // Card 4: Main Inventory Summary
+                let iy = list_top + y_cursor - self.catalog.scroll;
+                if iy + inv_h >= list_top && iy <= list_bottom {
+                    ui.rounded(content_x, iy, content_w, inv_h, 13.0, my3_card_bg());
+                    ui.border(content_x, iy, content_w, inv_h, 13.0, my3_card_border());
+                    ui.text(
+                        Face::SemiBold,
+                        13.0,
+                        content_x + 14.0,
+                        iy + 11.0,
+                        my3_text(),
+                        &format!("Inventory Breakdown ({} items across {} slots)", info.total_items, info.occupied_slots),
+                    );
+                    if info.inventory.is_empty() {
+                        ui.text(Face::Regular, 10.5, content_x + 14.0, iy + 38.0, my3_muted(), "Inventory is empty.");
+                    } else {
+                        let col_w = (content_w - 36.0) * 0.5;
+                        for (idx, (item_name, count)) in info.inventory.iter().take(12).enumerate() {
+                            let col = idx % 2;
+                            let row = idx / 2;
+                            let ix = content_x + 14.0 + col as f32 * (col_w + 8.0);
+                            let i_y = iy + 36.0 + row as f32 * 20.0;
+                            let txt = ui.fit_text(Face::Regular, 10.4, &format!("{item_name}  x{count}"), col_w);
+                            ui.text(Face::Regular, 10.4, ix, i_y, my3_text(), &txt);
+                        }
+                    }
+                }
+                y_cursor += inv_h + card_gap;
+
+                // Card 5: Ender Chest Summary
+                let cy2 = list_top + y_cursor - self.catalog.scroll;
+                if cy2 + ender_h >= list_top && cy2 <= list_bottom {
+                    ui.rounded(content_x, cy2, content_w, ender_h, 13.0, my3_card_bg());
+                    ui.border(content_x, cy2, content_w, ender_h, 13.0, my3_card_border());
+                    ui.text(
+                        Face::SemiBold,
+                        13.0,
+                        content_x + 14.0,
+                        cy2 + 11.0,
+                        my3_text(),
+                        &format!("Ender Chest ({}/27 slots)", info.ender_stacks),
+                    );
+                    if info.ender_chest.is_empty() {
+                        ui.text(Face::Regular, 10.5, content_x + 14.0, cy2 + 36.0, my3_muted(), "Ender Chest is empty.");
+                    } else {
+                        let col_w = (content_w - 36.0) * 0.5;
+                        for (idx, (item_name, count)) in info.ender_chest.iter().take(8).enumerate() {
+                            let col = idx % 2;
+                            let row = idx / 2;
+                            let ix = content_x + 14.0 + col as f32 * (col_w + 8.0);
+                            let i_y = cy2 + 36.0 + row as f32 * 20.0;
+                            let txt = ui.fit_text(Face::Regular, 10.4, &format!("{item_name}  x{count}"), col_w);
+                            ui.text(Face::Regular, 10.4, ix, i_y, my3_text(), &txt);
+                        }
+                    }
+                }
+            });
+            return;
+        }
+
+        ui.text(
+            Face::SemiBold,
+            19.0,
+            content_x,
+            header_y + 2.0,
+            my3_text(),
+            "Inventory",
+        );
+        let seg_w = if compact { 76.0 } else { 92.0 };
+        let tabs = [
+            (InventorySubTab::World, "World"),
+            (InventorySubTab::Server, "Server"),
+            (InventorySubTab::Screenshot, "Screenshot"),
+        ];
+        let seg_start = content_x + content_w - seg_w * 3.0 - 6.0;
+        for (i, (tab, lbl)) in tabs.into_iter().enumerate() {
+            let r = [seg_start + i as f32 * (seg_w + 3.0), header_y - 1.0, seg_w, 30.0];
+            ui.m3_connected_segment(
+                r,
+                i,
+                3,
+                lbl,
+                self.catalog.inventory_sub_tab == tab,
+                None,
+            );
+            self.targets.push((r, Action::SetInventorySubTab(tab)));
+        }
+
+        match self.catalog.inventory_sub_tab {
+            InventorySubTab::World => {
+                let bar_y = 98.0 + slide_y;
+                let btn_w = ((content_w - 16.0) / 3.0).min(138.0);
+                button(ui, &mut self.targets, [content_x, bar_y, btn_w, 30.0], "Refresh", Action::RefreshWorlds, false);
+                button(ui, &mut self.targets, [content_x + btn_w + 8.0, bar_y, btn_w, 30.0], "Import .zip", Action::ImportWorldZip, true);
+                button(ui, &mut self.targets, [content_x + (btn_w + 8.0) * 2.0, bar_y, btn_w, 30.0], "Import Folder", Action::ImportWorldFolder, false);
+
+                let list_top = bar_y + 40.0;
+                let list_bottom = (h - 46.0).max(list_top + 60.0);
+                let row_h = if compact { 82.0 } else { 72.0 };
+                let row_gap = 8.0;
+                let total_h = self.catalog.worlds.len() as f32 * (row_h + row_gap);
+                let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+                let worlds = self.catalog.worlds.clone();
+                let del_confirm = self.catalog.world_delete_confirm;
+                let list_targets = &mut self.list_targets;
+                ui.clipped([content_x - 2.0, list_top, content_w + 4.0, list_bottom - list_top], |ui| {
+                    if worlds.is_empty() {
+                        ui.rounded(content_x, list_top + 6.0, content_w, 84.0, 14.0, my3_card_bg());
+                        ui.border(content_x, list_top + 6.0, content_w, 84.0, 14.0, my3_card_border());
+                        ui.text(Face::SemiBold, 13.0, content_x + 14.0, list_top + 20.0, my3_text(), "No saved worlds in saves/ yet");
+                        let hint = ui.fit_text(
+                            Face::Regular,
+                            10.6,
+                            "Create a world in-game, import a .zip/.mcworld archive above, or download one from Worlds.",
+                            content_w - 28.0,
+                        );
+                        ui.text(Face::Regular, 10.6, content_x + 14.0, list_top + 44.0, my3_muted(), &hint);
+                        return;
+                    }
+                    for (i, w_item) in worlds.iter().enumerate() {
+                        let ry = list_top + i as f32 * (row_h + row_gap) - self.catalog.scroll;
+                        if ry + row_h < list_top || ry > list_bottom {
+                            continue;
+                        }
+                        ui.rounded(content_x, ry, content_w, row_h, 13.0, my3_card_bg());
+                        ui.border(content_x, ry, content_w, row_h, 13.0, my3_card_border());
+                        let btn_area = if compact { 216.0 } else { 236.0 };
+                        let title = ui.fit_text(Face::SemiBold, 13.0, &w_item.name, content_w - btn_area);
+                        ui.text(Face::SemiBold, 13.0, content_x + 14.0, ry + 11.0, my3_text(), &title);
+                        let size_mb = w_item.size_bytes as f64 / 1_048_576.0;
+                        let mode_lbl = game_mode_label(w_item.game_mode, w_item.hardcore);
+                        let status_tag = if w_item.corrupted {
+                            "Corrupted"
+                        } else if w_item.locked {
+                            "In Use"
+                        } else {
+                            mode_lbl
+                        };
+                        let meta = ui.fit_text(
+                            Face::Regular,
+                            10.4,
+                            &format!(
+                                "{status_tag}  •  Day {}  •  {}  •  {size_mb:.1} MB",
+                                w_item.day,
+                                format_play_time(w_item.play_time_secs)
+                            ),
+                            content_w - btn_area,
+                        );
+                        ui.text(Face::Regular, 10.4, content_x + 14.0, ry + 34.0, my3_muted(), &meta);
+
+                        let by = ry + (row_h - 30.0) * 0.5;
+                        let play_r = [content_x + content_w - 208.0, by, 58.0, 30.0];
+                        let ana_r = [content_x + content_w - 144.0, by, 70.0, 30.0];
+                        let del_r = [content_x + content_w - 68.0, by, 60.0, 30.0];
+                        ui.rounded(play_r[0], play_r[1], play_r[2], play_r[3], 9.0, my3_accent());
+                        ui.centered_fit(Face::SemiBold, 10.6, play_r, color::hex(0x0c0e14, 255), "Play");
+                        if let Some(c) = ui.clip_rect(play_r) {
+                            self.targets.push((c, Action::PlayWorld(i)));
+                            list_targets.push((c, Action::PlayWorld(i)));
+                        }
+                        ui.rounded(ana_r[0], ana_r[1], ana_r[2], ana_r[3], 9.0, my3_surface_high());
+                        ui.border(ana_r[0], ana_r[1], ana_r[2], ana_r[3], 9.0, my3_card_border());
+                        ui.centered_fit(Face::SemiBold, 10.2, ana_r, my3_text(), "Analyze");
+                        if let Some(c) = ui.clip_rect(ana_r) {
+                            self.targets.push((c, Action::InspectWorld(i)));
+                            list_targets.push((c, Action::InspectWorld(i)));
+                        }
+                        let confirming = del_confirm == Some(i);
+                        ui.rounded(
+                            del_r[0],
+                            del_r[1],
+                            del_r[2],
+                            del_r[3],
+                            9.0,
+                            if confirming {
+                                horizon_client::hud::rgba(220, 38, 38, 220)
+                            } else {
+                                my3_surface()
+                            },
+                        );
+                        ui.border(del_r[0], del_r[1], del_r[2], del_r[3], 9.0, my3_card_border());
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.2,
+                            del_r,
+                            my3_text(),
+                            if confirming { "Confirm" } else { "Delete" },
+                        );
+                        if let Some(c) = ui.clip_rect(del_r) {
+                            self.targets.push((c, Action::DeleteWorld(i)));
+                            list_targets.push((c, Action::DeleteWorld(i)));
+                        }
+                    }
+                });
+            }
+            InventorySubTab::Server => {
+                let row1_y = 98.0 + slide_y;
+                let add_btn_w = 78.0;
+                let fields_w = (content_w - add_btn_w - 14.0).max(160.0);
+                let name_w = fields_w * 0.42;
+                let ip_w = fields_w - name_w - 6.0;
+                let name_r = ui.text_field(
+                    content_x,
+                    row1_y,
+                    name_w,
+                    32.0,
+                    "",
+                    &self.catalog.add_server_name,
+                    "Server name...",
+                    self.catalog.editing == Some("add_server_name"),
+                );
+                self.targets.push((name_r, Action::Field("add_server_name")));
+                let ip_r = ui.text_field(
+                    content_x + name_w + 6.0,
+                    row1_y,
+                    ip_w,
+                    32.0,
+                    "",
+                    &self.catalog.add_server_ip,
+                    "Address (play.example.net)...",
+                    self.catalog.editing == Some("add_server_ip"),
+                );
+                self.targets.push((ip_r, Action::Field("add_server_ip")));
+                button(
+                    ui,
+                    &mut self.targets,
+                    [content_x + fields_w + 12.0, row1_y, add_btn_w, 32.0],
+                    "+ Add",
+                    Action::AddServer,
+                    true,
+                );
+
+                let list_top = row1_y + 42.0;
+                let list_bottom = (h - 46.0).max(list_top + 60.0);
+                let row_h = 66.0;
+                let row_gap = 8.0;
+                let total_h = self.catalog.servers.len() as f32 * (row_h + row_gap);
+                let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+                let servers = self.catalog.servers.clone();
+                let del_confirm = self.catalog.server_delete_confirm;
+                let list_targets = &mut self.list_targets;
+                ui.clipped([content_x - 2.0, list_top, content_w + 4.0, list_bottom - list_top], |ui| {
+                    if servers.is_empty() {
+                        ui.rounded(content_x, list_top + 6.0, content_w, 76.0, 14.0, my3_card_bg());
+                        ui.border(content_x, list_top + 6.0, content_w, 76.0, 14.0, my3_card_border());
+                        ui.text(Face::SemiBold, 13.0, content_x + 14.0, list_top + 20.0, my3_text(), "No saved multiplayer servers");
+                        ui.text(Face::Regular, 10.6, content_x + 14.0, list_top + 42.0, my3_muted(), "Add a server above — it saves directly to servers.dat.");
+                        return;
+                    }
+                    for (i, srv) in servers.iter().enumerate() {
+                        let ry = list_top + i as f32 * (row_h + row_gap) - self.catalog.scroll;
+                        if ry + row_h < list_top || ry > list_bottom {
+                            continue;
+                        }
+                        ui.rounded(content_x, ry, content_w, row_h, 13.0, my3_card_bg());
+                        ui.border(content_x, ry, content_w, row_h, 13.0, my3_card_border());
+                        let title = ui.fit_text(Face::SemiBold, 13.0, &srv.name, content_w - 156.0);
+                        ui.text(Face::SemiBold, 13.0, content_x + 14.0, ry + 11.0, my3_text(), &title);
+                        let ip_txt = ui.fit_text(Face::Regular, 10.5, &srv.ip, content_w - 156.0);
+                        ui.text(Face::Regular, 10.5, content_x + 14.0, ry + 34.0, my3_muted(), &ip_txt);
+
+                        let by = ry + (row_h - 30.0) * 0.5;
+                        let join_r = [content_x + content_w - 140.0, by, 64.0, 30.0];
+                        let del_r = [content_x + content_w - 70.0, by, 62.0, 30.0];
+                        ui.rounded(join_r[0], join_r[1], join_r[2], join_r[3], 9.0, my3_accent());
+                        ui.centered_fit(Face::SemiBold, 10.6, join_r, color::hex(0x0c0e14, 255), "Join");
+                        if let Some(c) = ui.clip_rect(join_r) {
+                            self.targets.push((c, Action::JoinServer(i)));
+                            list_targets.push((c, Action::JoinServer(i)));
+                        }
+                        let confirming = del_confirm == Some(i);
+                        ui.rounded(
+                            del_r[0],
+                            del_r[1],
+                            del_r[2],
+                            del_r[3],
+                            9.0,
+                            if confirming {
+                                horizon_client::hud::rgba(220, 38, 38, 220)
+                            } else {
+                                my3_surface()
+                            },
+                        );
+                        ui.border(del_r[0], del_r[1], del_r[2], del_r[3], 9.0, my3_card_border());
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.2,
+                            del_r,
+                            my3_text(),
+                            if confirming { "Confirm" } else { "Delete" },
+                        );
+                        if let Some(c) = ui.clip_rect(del_r) {
+                            self.targets.push((c, Action::DeleteServer(i)));
+                            list_targets.push((c, Action::DeleteServer(i)));
+                        }
+                    }
+                });
+            }
+            InventorySubTab::Screenshot => {
+                let bar_y = 98.0 + slide_y;
+                let btn_w = ((content_w - 8.0) / 2.0).min(156.0);
+                button(
+                    ui,
+                    &mut self.targets,
+                    [content_x, bar_y, btn_w, 30.0],
+                    "Refresh",
+                    Action::RefreshScreenshots,
+                    false,
+                );
+                button(
+                    ui,
+                    &mut self.targets,
+                    [content_x + btn_w + 8.0, bar_y, btn_w, 30.0],
+                    "Open Folder",
+                    Action::OpenScreenshotsFolder,
+                    false,
+                );
+
+                let list_top = bar_y + 40.0;
+                let list_bottom = (h - 46.0).max(list_top + 60.0);
+                let row_h = 68.0;
+                let row_gap = 8.0;
+                let total_h = self.catalog.screenshots.len() as f32 * (row_h + row_gap);
+                let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+                let shots = self.catalog.screenshots.clone();
+                let del_confirm = self.catalog.screenshot_delete_confirm;
+                let list_targets = &mut self.list_targets;
+                ui.clipped([content_x - 2.0, list_top, content_w + 4.0, list_bottom - list_top], |ui| {
+                    if shots.is_empty() {
+                        ui.rounded(content_x, list_top + 6.0, content_w, 80.0, 14.0, my3_card_bg());
+                        ui.border(content_x, list_top + 6.0, content_w, 80.0, 14.0, my3_card_border());
+                        ui.text(Face::SemiBold, 13.0, content_x + 14.0, list_top + 20.0, my3_text(), "No screenshots captured yet");
+                        ui.text(Face::Regular, 10.5, content_x + 14.0, list_top + 43.0, my3_muted(), "In-game screenshots from screenshots/ will appear here.");
+                        return;
+                    }
+                    for (i, shot) in shots.iter().enumerate() {
+                        let ry = list_top + i as f32 * (row_h + row_gap) - self.catalog.scroll;
+                        if ry + row_h < list_top || ry > list_bottom {
+                            continue;
+                        }
+                        ui.rounded(content_x, ry, content_w, row_h, 13.0, my3_card_bg());
+                        ui.border(content_x, ry, content_w, row_h, 13.0, my3_card_border());
+                        let title = ui.fit_text(Face::SemiBold, 13.0, &shot.file_name, content_w - 178.0);
+                        ui.text(Face::SemiBold, 13.0, content_x + 14.0, ry + 11.0, my3_text(), &title);
+                        let size_str = horizon_client::replay::format_size_bytes(shot.size_bytes);
+                        let date_str = chrono::DateTime::from_timestamp(shot.modified_secs as i64, 0)
+                            .map(|dt| {
+                                dt.with_timezone(&chrono::Local)
+                                    .format("%Y-%m-%d %H:%M")
+                                    .to_string()
+                            })
+                            .unwrap_or_else(|| "Screenshot".to_owned());
+                        let meta = ui.fit_text(
+                            Face::Regular,
+                            10.4,
+                            &format!("{size_str}  •  {date_str}"),
+                            content_w - 178.0,
+                        );
+                        ui.text(Face::Regular, 10.4, content_x + 14.0, ry + 34.0, my3_muted(), &meta);
+
+                        let by = ry + (row_h - 30.0) * 0.5;
+                        let exp_r = [content_x + content_w - 156.0, by, 76.0, 30.0];
+                        let del_r = [content_x + content_w - 74.0, by, 66.0, 30.0];
+                        ui.rounded(exp_r[0], exp_r[1], exp_r[2], exp_r[3], 9.0, my3_accent());
+                        ui.centered_fit(Face::SemiBold, 10.6, exp_r, color::hex(0x0c0e14, 255), "Export");
+                        if let Some(c) = ui.clip_rect(exp_r) {
+                            self.targets.push((c, Action::ExportScreenshot(i)));
+                            list_targets.push((c, Action::ExportScreenshot(i)));
+                        }
+                        let confirming = del_confirm == Some(i);
+                        ui.rounded(
+                            del_r[0],
+                            del_r[1],
+                            del_r[2],
+                            del_r[3],
+                            9.0,
+                            if confirming {
+                                horizon_client::hud::rgba(220, 38, 38, 220)
+                            } else {
+                                my3_surface()
+                            },
+                        );
+                        ui.border(del_r[0], del_r[1], del_r[2], del_r[3], 9.0, my3_card_border());
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.2,
+                            del_r,
+                            my3_text(),
+                            if confirming { "Confirm" } else { "Delete" },
+                        );
+                        if let Some(c) = ui.clip_rect(del_r) {
+                            self.targets.push((c, Action::DeleteScreenshot(i)));
+                            list_targets.push((c, Action::DeleteScreenshot(i)));
+                        }
+                    }
+                });
+            }
+        }
     }
 
     fn draw_installed(
@@ -3396,6 +5713,1042 @@ impl Launcher {
         ui.set_clip(None);
     }
 
+    fn draw_music_fullscreen(
+        &mut self,
+        ui: &mut Ui,
+        w: f32,
+        full_h: f32,
+        ime_top_dp: Option<f32>,
+    ) {
+        use horizon_client::internet_music::{
+            self, format_bytes, format_duration, format_ms, MusicSort,
+        };
+
+        if !self.catalog.music_fetched_initial
+            && !self.catalog.music_searching
+            && self.catalog.music_results.is_empty()
+        {
+            self.catalog.search_music(&self.home);
+        }
+
+        let snap = internet_music::snapshot();
+        let playlists = internet_music::playlists();
+        let downloads = internet_music::active_downloads();
+        let active_dl_count = downloads.iter().filter(|d| !d.done).count();
+        let vanilla_off = internet_music::is_vanilla_music_disabled();
+
+        let pad = 16.0;
+        let inner_w = (w - pad * 2.0).max(240.0);
+
+        // Fullscreen Material You 3 panel backdrop
+        ui.rounded(8.0, 8.0, w - 16.0, full_h - 16.0, 20.0, my3_surface());
+        ui.stroke_rounded(8.0, 8.0, w - 16.0, full_h - 16.0, 20.0, 1.0, my3_border());
+
+        // Top Header Bar
+        button(
+            ui,
+            &mut self.targets,
+            [pad + 4.0, 16.0, 76.0, 32.0],
+            "Back",
+            Action::CloseMusic,
+            false,
+        );
+        ui.rounded(pad + 88.0, 18.0, 28.0, 28.0, 8.0, my3_accent_soft());
+        ui.icon(Icon::Music, pad + 94.0, 24.0, 16.0, my3_accent());
+        ui.text(Face::SemiBold, 17.5, pad + 124.0, 16.0, my3_text(), "Musics");
+
+        let status_line = if self.catalog.music_status.is_empty() {
+            "Stream & download songs"
+        } else {
+            &self.catalog.music_status
+        };
+        let status_fit = ui.fit_text(Face::Regular, 10.5, status_line, (inner_w - 540.0).max(60.0));
+        if inner_w >= 640.0 {
+            ui.text(
+                Face::Regular,
+                10.5,
+                pad + 124.0,
+                36.0,
+                my3_muted(),
+                &status_fit,
+            );
+        }
+
+        // Top-right Mode Tabs (Discover | Playlists), Downloads, & Vanilla Music Toggle
+        let vanilla_lbl = if vanilla_off {
+            "MC Music: Off"
+        } else {
+            "MC Music: On"
+        };
+        let dl_lbl = if active_dl_count > 0 {
+            format!("Downloads ({active_dl_count})")
+        } else if !downloads.is_empty() {
+            format!("Downloads ({})", downloads.len())
+        } else {
+            "Downloads".to_owned()
+        };
+        let vanilla_w = 104.0;
+        let dl_w = 106.0;
+        let tab_w = 88.0;
+        let right_block_w = vanilla_w + dl_w + tab_w * 2.0 + 18.0;
+        let tabs_x = (w - pad - right_block_w - 4.0).max(pad + 195.0);
+        button(
+            ui,
+            &mut self.targets,
+            [tabs_x, 16.0, tab_w, 32.0],
+            "Discover",
+            Action::MusicTab(false),
+            !self.catalog.music_tab_playlists,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [tabs_x + tab_w + 6.0, 16.0, tab_w, 32.0],
+            "Playlists",
+            Action::MusicTab(true),
+            self.catalog.music_tab_playlists,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [tabs_x + tab_w * 2.0 + 12.0, 16.0, dl_w, 32.0],
+            &dl_lbl,
+            Action::MusicOpenDownloads,
+            active_dl_count > 0,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [tabs_x + tab_w * 2.0 + dl_w + 18.0, 16.0, vanilla_w, 32.0],
+            vanilla_lbl,
+            Action::MusicToggleDisableVanilla,
+            vanilla_off,
+        );
+
+        let player_bar_h = 64.0;
+        let player_y = full_h - player_bar_h - 12.0;
+
+        if !self.catalog.music_tab_playlists {
+            // Search Row + Sort By Button
+            let search_y = 58.0;
+            let sort_btn_w = 128.0;
+            let search_btn_w = 92.0;
+            let field_w = (inner_w - search_btn_w - sort_btn_w - 24.0).max(120.0);
+            let field_rect = ui.text_field(
+                pad + 4.0,
+                search_y,
+                field_w,
+                36.0,
+                "",
+                &self.catalog.music_query,
+                "Search songs, artists, or paste https:// audio URL...",
+                self.catalog.editing == Some("music_query"),
+            );
+            self.targets.push((field_rect, Action::Field("music_query")));
+            button(
+                ui,
+                &mut self.targets,
+                [pad + 4.0 + field_w + 8.0, search_y, search_btn_w, 36.0],
+                if self.catalog.music_searching {
+                    "Searching..."
+                } else {
+                    "Search"
+                },
+                Action::MusicSearch,
+                true,
+            );
+            let sort_lbl = format!("Sort: {}", self.catalog.music_sort.label());
+            button(
+                ui,
+                &mut self.targets,
+                [pad + 4.0 + field_w + search_btn_w + 16.0, search_y, sort_btn_w, 36.0],
+                &sort_lbl,
+                Action::MusicOpenSort,
+                false,
+            );
+
+            // Quick Genre / Trending Chips (independent from search query text)
+            let chip_y = 102.0;
+            let chips = ["Trending", "Lo-Fi", "Chill", "Synthwave", "Electronic", "Ambient"];
+            let chip_gap = 6.0;
+            let chip_w = ((inner_w - 8.0 - chip_gap * (chips.len() as f32 - 1.0)) / chips.len() as f32)
+                .clamp(68.0, 112.0);
+            for (ci, chip) in chips.iter().enumerate() {
+                let cx = pad + 4.0 + ci as f32 * (chip_w + chip_gap);
+                if cx + chip_w > w - pad {
+                    break;
+                }
+                let active = if *chip == "Trending" {
+                    self.catalog.music_genre.is_none()
+                } else {
+                    self.catalog
+                        .music_genre
+                        .as_deref()
+                        .is_some_and(|g| g.eq_ignore_ascii_case(chip))
+                };
+                button(
+                    ui,
+                    &mut self.targets,
+                    [cx, chip_y, chip_w, 28.0],
+                    chip,
+                    Action::MusicSelectGenre(chip),
+                    active,
+                );
+            }
+
+            // Song Results List + Bottom-Middle Pagination Bar
+            let pager_h = 34.0;
+            let pager_y = player_y - pager_h - 6.0;
+            let top = 138.0;
+            let bottom = (pager_y - 6.0).max(top + 60.0);
+            let row_h = 68.0;
+            let total_h = self.catalog.music_results.len() as f32 * row_h;
+            let max_scroll = (total_h - (bottom - top)).max(0.0);
+            self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([top, bottom, max_scroll]);
+
+            ui.set_clip(Some([pad, top, inner_w, (bottom - top).max(1.0)]));
+            if self.catalog.music_results.is_empty() {
+                let msg = if self.catalog.music_searching {
+                    "Searching internet music..."
+                } else {
+                    "Search for a song above or tap a genre chip to browse music."
+                };
+                ui.text(Face::Regular, 13.0, pad + 12.0, top + 20.0, my3_muted(), msg);
+            }
+            for (idx, track) in self.catalog.music_results.iter().enumerate() {
+                let y = top + idx as f32 * row_h - self.catalog.scroll;
+                if y + 60.0 < top || y > bottom {
+                    continue;
+                }
+                let row_x = pad + 4.0;
+                let row_w = (inner_w - 16.0).max(200.0);
+                let is_playing_this = snap.has_track() && snap.current_url == track.stream_url;
+                let is_downloaded = internet_music::is_track_downloaded(track);
+                let is_downloading = downloads.iter().any(|d| d.id == track.id && !d.done);
+                ui.rounded(
+                    row_x,
+                    y,
+                    row_w,
+                    60.0,
+                    14.0,
+                    if is_playing_this {
+                        my3_accent_soft()
+                    } else {
+                        my3_card_bg()
+                    },
+                );
+                ui.border(
+                    row_x,
+                    y,
+                    row_w,
+                    60.0,
+                    14.0,
+                    if is_playing_this {
+                        my3_accent()
+                    } else {
+                        my3_card_border()
+                    },
+                );
+
+                // Song cover icon
+                let drawn = if let Some((iw, ih, rgba)) = self.catalog.music_icons.get(&track.id) {
+                    ui.image(&track.id, *iw, *ih, rgba, row_x + 8.0, y + 8.0, 44.0, 44.0)
+                } else {
+                    false
+                };
+                if !drawn {
+                    ui.rounded(row_x + 8.0, y + 8.0, 44.0, 44.0, 10.0, my3_accent_soft());
+                    ui.icon(Icon::Music, row_x + 19.0, y + 19.0, 22.0, my3_accent());
+                }
+
+                // "+" Save-to-Playlist button directly beside the song logo/icon
+                let plus_rect = [row_x + 58.0, y + 13.0, 34.0, 34.0];
+                ui.rounded(
+                    plus_rect[0],
+                    plus_rect[1],
+                    plus_rect[2],
+                    plus_rect[3],
+                    10.0,
+                    my3_surface(),
+                );
+                ui.border(
+                    plus_rect[0],
+                    plus_rect[1],
+                    plus_rect[2],
+                    plus_rect[3],
+                    10.0,
+                    my3_border(),
+                );
+                ui.icon(
+                    Icon::Plus,
+                    plus_rect[0] + 9.0,
+                    plus_rect[1] + 9.0,
+                    16.0,
+                    my3_text(),
+                );
+                self.list_targets
+                    .push((plus_rect, Action::MusicOpenSaveResult(idx)));
+                if let Some(c) = ui.clip_rect(plus_rect) {
+                    self.targets.push((c, Action::MusicOpenSaveResult(idx)));
+                }
+
+                // Download song button right beside "+"
+                let dl_rect = [row_x + 96.0, y + 13.0, 34.0, 34.0];
+                ui.rounded(
+                    dl_rect[0],
+                    dl_rect[1],
+                    dl_rect[2],
+                    dl_rect[3],
+                    10.0,
+                    if is_downloaded || is_downloading {
+                        my3_accent_soft()
+                    } else {
+                        my3_surface()
+                    },
+                );
+                ui.border(
+                    dl_rect[0],
+                    dl_rect[1],
+                    dl_rect[2],
+                    dl_rect[3],
+                    10.0,
+                    if is_downloaded || is_downloading {
+                        my3_accent()
+                    } else {
+                        my3_border()
+                    },
+                );
+                ui.icon(
+                    if is_downloaded {
+                        Icon::Check
+                    } else {
+                        Icon::Download
+                    },
+                    dl_rect[0] + 9.0,
+                    dl_rect[1] + 9.0,
+                    16.0,
+                    if is_downloaded || is_downloading {
+                        my3_accent()
+                    } else {
+                        my3_text()
+                    },
+                );
+                self.list_targets
+                    .push((dl_rect, Action::MusicDownloadResult(idx)));
+                if let Some(c) = ui.clip_rect(dl_rect) {
+                    self.targets.push((c, Action::MusicDownloadResult(idx)));
+                }
+
+                // Play button on right + duration badge
+                let play_rect = [row_x + row_w - 94.0, y + 12.0, 84.0, 36.0];
+                let dur_str = if track.duration_secs > 0 {
+                    format_duration(track.duration_secs)
+                } else {
+                    "Stream".to_owned()
+                };
+                let dur_w = 52.0;
+                let dur_x = play_rect[0] - dur_w - 8.0;
+                ui.rounded(dur_x, y + 17.0, dur_w, 26.0, 8.0, my3_surface());
+                ui.centered_fit(
+                    Face::Medium,
+                    11.0,
+                    [dur_x, y + 17.0, dur_w, 26.0],
+                    my3_muted(),
+                    &dur_str,
+                );
+
+                let text_x = row_x + 138.0;
+                let text_max = (dur_x - text_x - 8.0).max(80.0);
+                let title_fit = ui.fit_text(Face::SemiBold, 14.5, &track.title, text_max);
+                let sub = if is_downloading {
+                    format!("{} • Downloading...", track.artist)
+                } else if is_downloaded {
+                    format!("{} • Downloaded", track.artist)
+                } else {
+                    format!("{} • {}", track.artist, track.source)
+                };
+                let sub_fit = ui.fit_text(Face::Regular, 12.0, &sub, text_max);
+                ui.text(Face::SemiBold, 14.5, text_x, y + 10.0, my3_text(), &title_fit);
+                ui.text(Face::Regular, 12.0, text_x, y + 31.0, my3_muted(), &sub_fit);
+
+                let card_tap = [text_x, y, (dur_x + dur_w - text_x).max(40.0), 60.0];
+                self.list_targets
+                    .push((card_tap, Action::MusicPlayResult(idx)));
+                if let Some(c) = ui.clip_rect(card_tap) {
+                    self.targets.push((c, Action::MusicPlayResult(idx)));
+                }
+                self.list_targets
+                    .push((play_rect, Action::MusicPlayResult(idx)));
+                if let Some(c) = ui.clip_rect(play_rect) {
+                    let lbl = if is_playing_this && snap.playing {
+                        "Playing"
+                    } else {
+                        "Play"
+                    };
+                    button(
+                        ui,
+                        &mut self.targets,
+                        play_rect,
+                        lbl,
+                        Action::MusicPlayResult(idx),
+                        is_playing_this,
+                    );
+                    let _ = c;
+                }
+            }
+            ui.set_clip(None);
+
+            // Bottom-middle Search Pagination (Previous | Page N | Next)
+            let prev_w = 104.0;
+            let page_w = 90.0;
+            let next_w = 104.0;
+            let pager_total = prev_w + page_w + next_w + 16.0;
+            let pager_x = (w - pager_total) * 0.5;
+            if self.catalog.music_page > 0 {
+                button(
+                    ui,
+                    &mut self.targets,
+                    [pager_x, pager_y, prev_w, 30.0],
+                    "Previous",
+                    Action::MusicPrevPage,
+                    false,
+                );
+            } else {
+                ui.rounded(pager_x, pager_y, prev_w, 30.0, 10.0, my3_card_bg());
+                ui.centered_fit(
+                    Face::Medium,
+                    11.5,
+                    [pager_x, pager_y, prev_w, 30.0],
+                    my3_muted(),
+                    "Previous",
+                );
+            }
+            ui.rounded(pager_x + prev_w + 8.0, pager_y, page_w, 30.0, 10.0, my3_surface());
+            ui.border(pager_x + prev_w + 8.0, pager_y, page_w, 30.0, 10.0, my3_border());
+            ui.centered_fit(
+                Face::SemiBold,
+                11.5,
+                [pager_x + prev_w + 8.0, pager_y, page_w, 30.0],
+                my3_text(),
+                &format!("Page {}", self.catalog.music_page + 1),
+            );
+            if self.catalog.music_has_next {
+                button(
+                    ui,
+                    &mut self.targets,
+                    [pager_x + prev_w + page_w + 16.0, pager_y, next_w, 30.0],
+                    "Next",
+                    Action::MusicNextPage,
+                    true,
+                );
+            } else {
+                ui.rounded(
+                    pager_x + prev_w + page_w + 16.0,
+                    pager_y,
+                    next_w,
+                    30.0,
+                    10.0,
+                    my3_card_bg(),
+                );
+                ui.centered_fit(
+                    Face::Medium,
+                    11.5,
+                    [pager_x + prev_w + page_w + 16.0, pager_y, next_w, 30.0],
+                    my3_muted(),
+                    "Next",
+                );
+            }
+        } else {
+            // Playlists View (includes Downloaded & Exported Music's offline playlists)
+            let selected_name = self
+                .catalog
+                .music_selected_playlist
+                .clone()
+                .filter(|n| playlists.iter().any(|p| p.name == *n))
+                .or_else(|| playlists.first().map(|p| p.name.clone()))
+                .unwrap_or_else(|| "Favorites".to_owned());
+            let is_virtual = internet_music::is_virtual_playlist(&selected_name);
+
+            // Create New Playlist Row
+            let new_y = 58.0;
+            let create_w = 132.0;
+            let field_w = (inner_w - create_w - 16.0).max(120.0);
+            let np_rect = ui.text_field(
+                pad + 4.0,
+                new_y,
+                field_w,
+                34.0,
+                "",
+                &self.catalog.music_new_playlist_name,
+                "New playlist name...",
+                self.catalog.editing == Some("music_new_playlist"),
+            );
+            self.targets
+                .push((np_rect, Action::Field("music_new_playlist")));
+            button(
+                ui,
+                &mut self.targets,
+                [pad + 4.0 + field_w + 8.0, new_y, create_w, 34.0],
+                "+ Create Playlist",
+                Action::MusicCreatePlaylist,
+                true,
+            );
+
+            // Wrapping Playlist Selector Chips so Downloaded & Exported Music's are always visible
+            let mut px = pad + 4.0;
+            let mut py = 100.0;
+            let chips_right = w - pad - (if is_virtual { 112.0 } else { 190.0 });
+            for (pi, pl) in playlists.iter().enumerate() {
+                let chip_lbl = format!("{} ({})", pl.name, pl.tracks.len());
+                let cw = (chip_lbl.len() as f32 * 7.2 + 22.0).clamp(96.0, 200.0);
+                if px + cw > chips_right && px > pad + 4.0 {
+                    px = pad + 4.0;
+                    py += 34.0;
+                }
+                let active = pl.name == selected_name;
+                button(
+                    ui,
+                    &mut self.targets,
+                    [px, py, cw, 28.0],
+                    &chip_lbl,
+                    Action::MusicSelectPlaylist(pi),
+                    active,
+                );
+                px += cw + 6.0;
+            }
+            button(
+                ui,
+                &mut self.targets,
+                [
+                    w - pad - (if is_virtual { 106.0 } else { 184.0 }),
+                    100.0,
+                    102.0,
+                    30.0,
+                ],
+                "Play All",
+                Action::MusicPlaySelectedPlaylist,
+                true,
+            );
+            if !is_virtual {
+                button(
+                    ui,
+                    &mut self.targets,
+                    [w - pad - 76.0, 100.0, 72.0, 30.0],
+                    "Delete",
+                    Action::MusicDeleteSelectedPlaylist,
+                    false,
+                );
+            }
+
+            let tracks = playlists
+                .iter()
+                .find(|p| p.name == selected_name)
+                .map(|p| p.tracks.clone())
+                .unwrap_or_default();
+
+            let top = (py + 36.0).max(138.0);
+            let bottom = (player_y - 8.0).max(top + 60.0);
+            let row_h = 68.0;
+            let total_h = tracks.len() as f32 * row_h;
+            let max_scroll = (total_h - (bottom - top)).max(0.0);
+            self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([top, bottom, max_scroll]);
+
+            ui.set_clip(Some([pad, top, inner_w, (bottom - top).max(1.0)]));
+            if tracks.is_empty() {
+                let empty_msg = if selected_name == internet_music::DOWNLOADED_PLAYLIST_NAME {
+                    "No downloaded songs yet. Tap the Download icon beside any song in Discover."
+                } else if selected_name == internet_music::EXPORTED_PLAYLIST_NAME {
+                    "Put .mp3 / .ogg / .m4a / .wav / .flac files in the musics folder (File Manager -> Musics) to play offline!"
+                } else {
+                    "This playlist is empty. Go to Discover and tap + next to any song to add it!"
+                };
+                ui.text(Face::Regular, 12.5, pad + 12.0, top + 20.0, my3_muted(), empty_msg);
+            }
+            for (idx, track) in tracks.iter().enumerate() {
+                let y = top + idx as f32 * row_h - self.catalog.scroll;
+                if y + 60.0 < top || y > bottom {
+                    continue;
+                }
+                let row_x = pad + 4.0;
+                let row_w = (inner_w - 16.0).max(200.0);
+                let is_playing_this = snap.has_track() && snap.current_url == track.stream_url;
+                ui.rounded(
+                    row_x,
+                    y,
+                    row_w,
+                    60.0,
+                    14.0,
+                    if is_playing_this {
+                        my3_accent_soft()
+                    } else {
+                        my3_card_bg()
+                    },
+                );
+                ui.border(row_x, y, row_w, 60.0, 14.0, my3_card_border());
+
+                let drawn = if let Some((iw, ih, rgba)) = self.catalog.music_icons.get(&track.id) {
+                    ui.image(&track.id, *iw, *ih, rgba, row_x + 8.0, y + 8.0, 44.0, 44.0)
+                } else {
+                    false
+                };
+                if !drawn {
+                    ui.rounded(row_x + 8.0, y + 8.0, 44.0, 44.0, 10.0, my3_accent_soft());
+                    ui.icon(Icon::Music, row_x + 19.0, y + 19.0, 22.0, my3_accent());
+                }
+
+                let plus_rect = [row_x + 58.0, y + 13.0, 34.0, 34.0];
+                ui.rounded(
+                    plus_rect[0],
+                    plus_rect[1],
+                    plus_rect[2],
+                    plus_rect[3],
+                    10.0,
+                    my3_surface(),
+                );
+                ui.border(
+                    plus_rect[0],
+                    plus_rect[1],
+                    plus_rect[2],
+                    plus_rect[3],
+                    10.0,
+                    my3_border(),
+                );
+                ui.icon(
+                    Icon::Plus,
+                    plus_rect[0] + 9.0,
+                    plus_rect[1] + 9.0,
+                    16.0,
+                    my3_text(),
+                );
+                self.list_targets
+                    .push((plus_rect, Action::MusicOpenSavePlaylistTrack(idx)));
+                if let Some(_c) = ui.clip_rect(plus_rect) {
+                    self.targets
+                        .push((plus_rect, Action::MusicOpenSavePlaylistTrack(idx)));
+                }
+
+                let rem_rect = [row_x + row_w - 78.0, y + 13.0, 68.0, 34.0];
+                let play_rect = [rem_rect[0] - 82.0, y + 13.0, 74.0, 34.0];
+                let dur_str = if track.duration_secs > 0 {
+                    format_duration(track.duration_secs)
+                } else if !track.stream_url.starts_with("https://") {
+                    "Offline".to_owned()
+                } else {
+                    "Stream".to_owned()
+                };
+                let dur_x = play_rect[0] - 58.0;
+                ui.rounded(dur_x, y + 17.0, 50.0, 26.0, 8.0, my3_surface());
+                ui.centered_fit(
+                    Face::Medium,
+                    11.0,
+                    [dur_x, y + 17.0, 50.0, 26.0],
+                    my3_muted(),
+                    &dur_str,
+                );
+
+                let text_x = row_x + 100.0;
+                let text_max = (dur_x - text_x - 8.0).max(80.0);
+                let title_fit = ui.fit_text(Face::SemiBold, 14.5, &track.title, text_max);
+                let sub_fit = ui.fit_text(Face::Regular, 12.0, &track.artist, text_max);
+                ui.text(Face::SemiBold, 14.5, text_x, y + 10.0, my3_text(), &title_fit);
+                ui.text(Face::Regular, 12.0, text_x, y + 31.0, my3_muted(), &sub_fit);
+
+                if ui.clip_rect(play_rect).is_some() {
+                    button(
+                        ui,
+                        &mut self.targets,
+                        play_rect,
+                        if is_playing_this && snap.playing {
+                            "Playing"
+                        } else {
+                            "Play"
+                        },
+                        Action::MusicPlayPlaylistTrack(idx),
+                        is_playing_this,
+                    );
+                }
+                if ui.clip_rect(rem_rect).is_some() {
+                    button(
+                        ui,
+                        &mut self.targets,
+                        rem_rect,
+                        if is_virtual { "Delete" } else { "Remove" },
+                        Action::MusicRemoveTrackFromPlaylist(idx),
+                        false,
+                    );
+                }
+            }
+            ui.set_clip(None);
+        }
+
+        // Bottom Now-Playing Player Bar
+        ui.rounded(pad + 4.0, player_y, inner_w - 8.0, player_bar_h, 16.0, my3_card_bg());
+        ui.border(pad + 4.0, player_y, inner_w - 8.0, player_bar_h, 16.0, my3_accent());
+
+        let info_x = pad + 16.0;
+        let now_title = if snap.has_track() {
+            snap.current_title.as_str()
+        } else {
+            "No song playing"
+        };
+        let now_sub = if snap.has_track() {
+            if !snap.status.is_empty() {
+                snap.status.clone()
+            } else if snap.buffering {
+                "Buffering audio stream...".to_owned()
+            } else if !snap.active_playlist.is_empty() {
+                format!("{} • Playlist: {}", snap.current_artist, snap.active_playlist)
+            } else {
+                snap.current_artist.clone()
+            }
+        } else {
+            "Tap any song above to start listening".to_owned()
+        };
+        let controls_w = 398.0;
+        let info_max = (inner_w - controls_w - 28.0).max(90.0);
+        let nt_fit = ui.fit_text(Face::SemiBold, 13.5, now_title, info_max);
+        let ns_fit = ui.fit_text(Face::Regular, 11.0, &now_sub, info_max);
+        ui.text(Face::SemiBold, 13.5, info_x, player_y + 8.0, my3_text(), &nt_fit);
+        ui.text(Face::Regular, 11.0, info_x, player_y + 27.0, my3_muted(), &ns_fit);
+
+        // Interactive Seek Bar inside Now-Playing Bar
+        let seek_x = info_x;
+        let seek_w = (info_max - 4.0).max(80.0);
+        let seek_y = player_y + 46.0;
+        let frac = if snap.duration_ms > 0 {
+            (snap.position_ms as f32 / snap.duration_ms as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        ui.rounded(seek_x, seek_y, seek_w, 6.0, 3.0, my3_surface());
+        if frac > 0.0 {
+            ui.rounded(seek_x, seek_y, (seek_w * frac).max(6.0), 6.0, 3.0, my3_accent());
+        }
+        for seg in 0..8 {
+            let sw = seek_w / 8.0;
+            let sx = seek_x + seg as f32 * sw;
+            self.targets.push((
+                [sx, seek_y - 6.0, sw, 18.0],
+                Action::MusicSeekFrac((seg as f32 + 0.5) / 8.0),
+            ));
+        }
+
+        // Transport + Volume Buttons on Right
+        let ctrl_x = (w - pad - controls_w - 8.0).max(info_x + info_max + 8.0);
+        let time_lbl = if snap.duration_ms > 0 {
+            format!("{} / {}", format_ms(snap.position_ms), format_ms(snap.duration_ms))
+        } else {
+            format_ms(snap.position_ms)
+        };
+        ui.text(Face::Medium, 10.5, ctrl_x, player_y + 6.0, my3_muted(), &time_lbl);
+
+        let by = player_y + 24.0;
+        button(ui, &mut self.targets, [ctrl_x, by, 52.0, 32.0], "Prev", Action::MusicPrev, false);
+        button(
+            ui,
+            &mut self.targets,
+            [ctrl_x + 56.0, by, 68.0, 32.0],
+            if snap.playing { "Pause" } else { "Play" },
+            Action::MusicTogglePause,
+            true,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [ctrl_x + 128.0, by, 58.0, 32.0],
+            "+10s",
+            Action::MusicSeekBy(10_000),
+            false,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [ctrl_x + 190.0, by, 52.0, 32.0],
+            "Next",
+            Action::MusicNext,
+            false,
+        );
+        let vol_lbl = if snap.muted {
+            "Muted".to_owned()
+        } else {
+            format!("Vol {}%", (snap.volume * 100.0).round() as i32)
+        };
+        button(
+            ui,
+            &mut self.targets,
+            [ctrl_x + 248.0, by, 72.0, 32.0],
+            &vol_lbl,
+            Action::MusicToggleMute,
+            snap.muted,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [ctrl_x + 324.0, by, 32.0, 32.0],
+            "-",
+            Action::MusicStepVolume(-0.15),
+            false,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [ctrl_x + 360.0, by, 32.0, 32.0],
+            "+",
+            Action::MusicStepVolume(0.15),
+            false,
+        );
+
+        // Sort By Modal
+        if self.catalog.music_sort_modal {
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
+            let mw = (w - 36.0).clamp(280.0, 360.0);
+            let mh = 278.0;
+            let mx = (w - mw) * 0.5;
+            let my = ((full_h - mh) * 0.5).max(12.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+            ui.text(Face::SemiBold, 16.5, mx + 18.0, my + 16.0, my3_text(), "Sort Songs By");
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseSort,
+                false,
+            );
+            for (si, sort_opt) in MusicSort::ALL.iter().enumerate() {
+                let ry = my + 58.0 + si as f32 * 48.0;
+                let selected = self.catalog.music_sort == *sort_opt;
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + 18.0, ry, mw - 36.0, 40.0],
+                    sort_opt.label(),
+                    Action::MusicSetSort(*sort_opt),
+                    selected,
+                );
+            }
+        } else if self.catalog.music_downloads_modal {
+            // Concurrent Song Downloads Progress Modal
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
+            let mw = (w - 36.0).clamp(320.0, 480.0);
+            let mh = (full_h - 36.0).clamp(240.0, 390.0);
+            let mx = (w - mw) * 0.5;
+            let my = ((full_h - mh) * 0.5).max(12.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+            ui.text(
+                Face::SemiBold,
+                16.5,
+                mx + 18.0,
+                my + 16.0,
+                my3_text(),
+                "Song Downloads",
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseDownloads,
+                false,
+            );
+            if downloads.iter().any(|d| d.done) {
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + mw - 196.0, my + 12.0, 102.0, 30.0],
+                    "Clear Done",
+                    Action::MusicClearFinishedDownloads,
+                    false,
+                );
+            }
+            if downloads.is_empty() {
+                ui.text(
+                    Face::Regular,
+                    12.5,
+                    mx + 18.0,
+                    my + 68.0,
+                    my3_muted(),
+                    "No active or recent song downloads. Tap the Download icon on any song!",
+                );
+            } else {
+                let mut dy = my + 56.0;
+                for dl in downloads.iter().rev() {
+                    if dy + 54.0 > my + mh - 14.0 {
+                        break;
+                    }
+                    ui.rounded(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_bg());
+                    ui.border(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_border());
+                    let title_fit = ui.fit_text(Face::SemiBold, 12.5, &dl.title, mw - 160.0);
+                    ui.text(Face::SemiBold, 12.5, mx + 26.0, dy + 6.0, my3_text(), &title_fit);
+                    let status_txt = if let Some(err) = &dl.error {
+                        format!("Failed: {err}")
+                    } else if dl.done {
+                        format!("Saved ({})", format_bytes(dl.downloaded_bytes))
+                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
+                        format!(
+                            "{} / {}",
+                            format_bytes(dl.downloaded_bytes),
+                            format_bytes(tot)
+                        )
+                    } else {
+                        format!("{}...", format_bytes(dl.downloaded_bytes))
+                    };
+                    let st_fit = ui.fit_text(Face::Regular, 10.5, &status_txt, 140.0);
+                    ui.text(
+                        Face::Regular,
+                        10.5,
+                        mx + mw - 156.0,
+                        dy + 7.0,
+                        my3_muted(),
+                        &st_fit,
+                    );
+                    let prog_w = mw - 52.0;
+                    let frac = if dl.done && dl.error.is_none() {
+                        1.0
+                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
+                        (dl.downloaded_bytes as f32 / tot as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.35
+                    };
+                    ui.rounded(mx + 26.0, dy + 31.0, prog_w, 6.0, 3.0, my3_surface());
+                    ui.rounded(
+                        mx + 26.0,
+                        dy + 31.0,
+                        (prog_w * frac).max(6.0),
+                        6.0,
+                        3.0,
+                        my3_accent(),
+                    );
+                    dy += 54.0;
+                }
+            }
+        } else if let Some(track) = self.catalog.music_save_modal.clone() {
+            // Save-to-Playlist Modal Window (opened by tapping "+" beside a song's icon)
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(
+                0.0,
+                0.0,
+                w,
+                full_h,
+                0.0,
+                horizon_client::hud::rgba(6, 5, 12, 195),
+            );
+            let mw = (w - 36.0).clamp(320.0, 480.0);
+            let mh = (full_h - 32.0).clamp(260.0, 390.0);
+            let mx = (w - mw) * 0.5;
+            let max_my = ime_top_dp.map_or(full_h - mh - 12.0, |t| (t - mh - 10.0).max(10.0));
+            let my = ((full_h - mh) * 0.5).min(max_my).max(10.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+
+            ui.text(
+                Face::SemiBold,
+                16.5,
+                mx + 18.0,
+                my + 16.0,
+                my3_text(),
+                "Save Song to Playlist",
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseSave,
+                false,
+            );
+
+            let t_fit = ui.fit_text(Face::Medium, 13.0, &track.title, mw - 36.0);
+            let a_fit = ui.fit_text(
+                Face::Regular,
+                11.0,
+                &format!("{} • {}", track.artist, format_duration(track.duration_secs)),
+                mw - 36.0,
+            );
+            ui.text(Face::Medium, 13.0, mx + 18.0, my + 46.0, my3_accent(), &t_fit);
+            ui.text(Face::Regular, 11.0, mx + 18.0, my + 64.0, my3_muted(), &a_fit);
+
+            // User playlist choices (exclude virtual Downloaded / Exported Music's)
+            let list_y = my + 90.0;
+            let list_h = (mh - 196.0).max(76.0);
+            let row_step = 42.0;
+            let mut row_idx = 0usize;
+            for (pi, pl) in playlists.iter().enumerate() {
+                if internet_music::is_virtual_playlist(&pl.name) {
+                    continue;
+                }
+                let ry = list_y + row_idx as f32 * row_step;
+                if ry + 36.0 > list_y + list_h {
+                    break;
+                }
+                row_idx += 1;
+                let already = pl
+                    .tracks
+                    .iter()
+                    .any(|t| t.id == track.id || t.stream_url == track.stream_url);
+                let label = if already {
+                    format!("{} ({}) • Saved", pl.name, pl.tracks.len())
+                } else {
+                    format!("{} ({})", pl.name, pl.tracks.len())
+                };
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + 18.0, ry, mw - 36.0, 36.0],
+                    &label,
+                    Action::MusicAddToPlaylist(pi),
+                    already,
+                );
+            }
+
+            // Create New Playlist + Add
+            let create_label_y = my + mh - 94.0;
+            ui.text(
+                Face::Medium,
+                12.0,
+                mx + 18.0,
+                create_label_y,
+                my3_text(),
+                "Or create a new playlist:",
+            );
+            let input_y = my + mh - 70.0;
+            let btn_w = 122.0;
+            let inp_w = (mw - 44.0 - btn_w).max(120.0);
+            let new_pl_rect = ui.text_field(
+                mx + 18.0,
+                input_y,
+                inp_w,
+                36.0,
+                "",
+                &self.catalog.music_new_playlist_name,
+                "Playlist name...",
+                self.catalog.editing == Some("music_new_playlist"),
+            );
+            self.targets
+                .push((new_pl_rect, Action::Field("music_new_playlist")));
+            button(
+                ui,
+                &mut self.targets,
+                [mx + 24.0 + inp_w, input_y, btn_w, 36.0],
+                "Create & Save",
+                Action::MusicCreateAndAdd,
+                true,
+            );
+        }
+    }
+
     /// Modal dialogs for the Integrated Mini File Manager:
     /// - Mandatory Delete Confirmation (`FmModal::ConfirmDelete`)
     /// - Rename with `Ui::text_field` & path-traversal validation (`FmModal::Rename`)
@@ -3700,15 +7053,15 @@ impl Launcher {
         let (info, is_downloading, is_downloaded) = match &status {
             crate::updater::UpdateStatus::Available(info) => (Some(info.clone()), false, false),
             crate::updater::UpdateStatus::Downloading { .. } => {
-                let info = self.catalog.update_info.clone();
+                let info = self.catalog.update_info.clone().or_else(crate::updater::last_release_info);
                 (info, true, false)
             }
             crate::updater::UpdateStatus::Downloaded { .. } => {
-                let info = self.catalog.update_info.clone();
+                let info = self.catalog.update_info.clone().or_else(crate::updater::last_release_info);
                 (info, false, true)
             }
             crate::updater::UpdateStatus::Error(_) => {
-                let info = self.catalog.update_info.clone();
+                let info = self.catalog.update_info.clone().or_else(crate::updater::last_release_info);
                 (info, false, false)
             }
             _ => (None, false, false),
@@ -3716,14 +7069,20 @@ impl Launcher {
 
         if let Some(ref i) = info {
             self.catalog.update_info = Some(i.clone());
-            if !self.catalog.update_ui_open && status != crate::updater::UpdateStatus::Dismissed {
+            if !self.catalog.update_ui_open
+                && status != crate::updater::UpdateStatus::Dismissed
+                && crate::updater::should_auto_prompt()
+            {
                 self.catalog.update_ui_open = true;
+                crate::updater::mark_auto_prompt_shown();
             }
         }
 
         if !self.catalog.update_ui_open {
             return;
         }
+
+        crate::updater::mark_auto_prompt_shown();
 
         let Some(info) = self.catalog.update_info.clone() else {
             return;
@@ -3793,7 +7152,11 @@ impl Launcher {
             my3_text(),
             "Volt Plus Update",
         );
-        let badge_text = format!("v1.0.0  →  v{}", info.version);
+        let badge_text = format!(
+            "v{}  →  v{}",
+            crate::updater::installed_version_name(),
+            info.version
+        );
         let badge_w = ui.measure(Face::SemiBold, 11.0, &badge_text) + 16.0;
         let badge_r = [title_x, head_y + 24.0, badge_w, 20.0];
         ui.rounded(
@@ -3949,7 +7312,7 @@ impl Launcher {
         } else if is_downloaded {
             ("Install Now", Action::TriggerUpdateInstall, true)
         } else {
-            ("Update & Install", Action::TriggerUpdateInstall, true)
+            ("Download Update", Action::TriggerUpdateInstall, true)
         };
 
         button(
@@ -4482,6 +7845,239 @@ impl Launcher {
         );
     }
 
+    fn draw_controls_studio_page(
+        &mut self,
+        ui: &mut Ui,
+        content_x: f32,
+        content_w: f32,
+        h: f32,
+        compact: bool,
+        slide_y: f32,
+    ) {
+        use horizon_client::touch::{ControlStyle, Settings as TouchSettings};
+
+        let header_y = 62.0 + slide_y;
+        ui.text(
+            Face::SemiBold,
+            19.5,
+            content_x,
+            header_y,
+            my3_text(),
+            "Controls Studio",
+        );
+        ui.text(
+            Face::Regular,
+            11.0,
+            content_x,
+            header_y + 23.0,
+            my3_muted(),
+            "Import custom control layouts (Pojav, Zalith, FCL, MCPE, Horizon) or customize HUD controls",
+        );
+
+        let game_home = self.catalog.config.game_home(&self.home);
+        let touch_cfg = TouchSettings::load_from(&game_home.join("horizon-touch.json"));
+        let active_style = touch_cfg.control_style;
+
+        // Mode selector strip (MCPE vs GoyControl)
+        let mode_y = header_y + 44.0;
+        let mode_w = (content_w - 10.0) * 0.5;
+        for (i, (label, style)) in [
+            ("MCPE Classic", ControlStyle::Mcpe),
+            ("GoyControl / Java", ControlStyle::GoyControl),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rx = content_x + i as f32 * (mode_w + 10.0);
+            let rect = [rx, mode_y, mode_w, 34.0];
+            let selected = active_style == style;
+            ui.rounded(
+                rx,
+                mode_y,
+                mode_w,
+                34.0,
+                14.0,
+                if selected { my3_accent_soft() } else { my3_card_bg() },
+            );
+            ui.border(
+                rx,
+                mode_y,
+                mode_w,
+                34.0,
+                14.0,
+                if selected { my3_accent() } else { my3_card_border() },
+            );
+            ui.centered_fit(
+                Face::SemiBold,
+                12.0,
+                rect,
+                if selected { my3_text() } else { my3_muted() },
+                label,
+            );
+            self.targets.push((rect, Action::SelectControlMode(style)));
+        }
+
+        // Studio toolbar buttons
+        let bar_y = mode_y + 42.0;
+        let btn_specs = [
+            ("Import Custom Control", Action::ImportControlProfile, true),
+            ("Layout Editor", Action::OpenControlEditor, true),
+            ("Export JSON", Action::ExportControlProfile, false),
+            ("Duplicate", Action::CopyActivePreset, false),
+        ];
+        let cols = if compact { 2 } else { 4 };
+        let gap = 8.0;
+        let btn_w = (content_w - gap * (cols as f32 - 1.0)) / cols as f32;
+        for (idx, (label, act, primary)) in btn_specs.into_iter().enumerate() {
+            let col = idx % cols;
+            let row = idx / cols;
+            let bx = content_x + col as f32 * (btn_w + gap);
+            let by = bar_y + row as f32 * 36.0;
+            button(ui, &mut self.targets, [bx, by, btn_w, 30.0], label, act, primary);
+        }
+
+        let list_top = bar_y + if compact { 78.0 } else { 40.0 };
+        let list_bottom = h - 42.0;
+        let mut entries = Vec::new();
+        for style in [ControlStyle::GoyControl, ControlStyle::Mcpe] {
+            for (idx, meta) in TouchSettings::list_presets(&game_home, style)
+                .into_iter()
+                .enumerate()
+            {
+                entries.push((style, idx, meta));
+            }
+        }
+        let step_y = 64.0;
+        let max_scroll =
+            (entries.len() as f32 * step_y - (list_bottom - list_top)).max(0.0);
+        self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+        self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+        ui.set_clip(Some([
+            content_x - 2.0,
+            list_top,
+            content_w + 4.0,
+            (list_bottom - list_top).max(1.0),
+        ]));
+        for (row_i, (style, idx, meta)) in entries.into_iter().enumerate() {
+            let ry = list_top + row_i as f32 * step_y - self.catalog.scroll;
+            if ry + 58.0 < list_top || ry > list_bottom {
+                continue;
+            }
+            let active = active_style == style && touch_cfg.preset_id == meta.id;
+            let card = [content_x, ry, content_w, 56.0];
+            ui.rounded(
+                card[0],
+                card[1],
+                card[2],
+                card[3],
+                14.0,
+                if active { my3_surface_high() } else { my3_card_bg() },
+            );
+            ui.border(
+                card[0],
+                card[1],
+                card[2],
+                card[3],
+                14.0,
+                if active { my3_accent() } else { my3_card_border() },
+            );
+            let badge_w = 88.0;
+            let badge_x = content_x + 12.0;
+            let badge_y = ry + 16.0;
+            ui.rounded(
+                badge_x,
+                badge_y,
+                badge_w,
+                24.0,
+                10.0,
+                if active { my3_accent_soft() } else { my3_surface() },
+            );
+            ui.centered_fit(
+                Face::SemiBold,
+                9.5,
+                [badge_x + 4.0, badge_y, badge_w - 8.0, 24.0],
+                my3_text(),
+                if style == ControlStyle::GoyControl {
+                    "GOYCONTROL"
+                } else {
+                    "MCPE"
+                },
+            );
+            let text_x = badge_x + badge_w + 12.0;
+            let btns_reserve = if meta.is_default { 134.0 } else { 216.0 };
+            let text_w = (content_w - badge_w - btns_reserve).max(70.0);
+            let title = ui.fit_text(Face::SemiBold, 13.5, &meta.name, text_w);
+            let desc = ui.fit_text(Face::Regular, 10.5, &meta.description, text_w);
+            ui.text(Face::SemiBold, 13.5, text_x, ry + 10.0, my3_text(), &title);
+            ui.text(Face::Regular, 10.5, text_x, ry + 30.0, my3_muted(), &desc);
+
+            let act_rect = [content_x + content_w - 94.0, ry + 13.0, 82.0, 30.0];
+            let action = Action::ActivateStudioPreset(style, idx as u32);
+            if !meta.is_default {
+                let del_rect = [content_x + content_w - 178.0, ry + 13.0, 76.0, 30.0];
+                let del_action = Action::DeleteStudioPreset(style, idx as u32);
+                ui.rounded(
+                    del_rect[0],
+                    del_rect[1],
+                    del_rect[2],
+                    del_rect[3],
+                    15.0,
+                    0xff4a_2028,
+                );
+                ui.border(
+                    del_rect[0],
+                    del_rect[1],
+                    del_rect[2],
+                    del_rect[3],
+                    15.0,
+                    0xffb8_4a58,
+                );
+                ui.centered_fit(
+                    Face::SemiBold,
+                    11.0,
+                    del_rect,
+                    0xffff_d7dc,
+                    "Delete",
+                );
+                if let Some(clipped) = ui.clip_rect(del_rect) {
+                    self.targets.push((clipped, del_action.clone()));
+                }
+                self.list_targets.push((del_rect, del_action));
+            }
+            ui.rounded(
+                act_rect[0],
+                act_rect[1],
+                act_rect[2],
+                act_rect[3],
+                15.0,
+                if active { my3_accent() } else { my3_surface_high() },
+            );
+            ui.centered_fit(
+                Face::SemiBold,
+                11.0,
+                act_rect,
+                if active { 0xff1b_1327 } else { my3_text() },
+                if active { "Active" } else { "Use" },
+            );
+            let card_use_rect = if meta.is_default {
+                card
+            } else {
+                [card[0], card[1], (content_w - 184.0).max(40.0), card[3]]
+            };
+            if let Some(clipped) = ui.clip_rect(card_use_rect) {
+                self.targets.push((clipped, action.clone()));
+            }
+            if !meta.is_default
+                && let Some(clipped) = ui.clip_rect(act_rect)
+            {
+                self.targets.push((clipped, action.clone()));
+            }
+            self.list_targets.push((act_rect, action));
+        }
+        ui.set_clip(None);
+    }
+
     /// Revamped Settings tab matching `45062.jpg` with 2-column MY3 category cards
     /// and dedicated sub-pages for Video, Launcher, Controls, Experimental, and Diagnostics.
     #[allow(clippy::too_many_arguments)]
@@ -4506,7 +8102,7 @@ impl Launcher {
                 "Settings",
             );
 
-            let cards: [(Icon, &str, &str, Action); 6] = [
+            let cards: [(Icon, &str, &str, Action); 9] = [
                 (
                     Icon::Monitor,
                     "Video Settings",
@@ -4516,7 +8112,7 @@ impl Launcher {
                 (
                     Icon::Gear,
                     "Launcher Settings",
-                    "Theme customization, profiles, DPI scale & preferences",
+                    "Theme customization, Discord Rich Presence, profiles & preferences",
                     Action::SettingsCat(SettingsCategory::Launcher),
                 ),
                 (
@@ -4524,6 +8120,18 @@ impl Launcher {
                     "Controls",
                     "HUD touch layout, buttons, sensitivity and profiles",
                     Action::SettingsCat(SettingsCategory::Controls),
+                ),
+                (
+                    Icon::Mouse,
+                    "Mouse Customization",
+                    "Cursor icon, pointer size, opacity & virtual mouse",
+                    Action::SettingsCat(SettingsCategory::Mouse),
+                ),
+                (
+                    Icon::Gamepad,
+                    "Controls Studio",
+                    "Import custom controls, edit HUD & switch presets",
+                    Action::Page(Page::ControlsStudio),
                 ),
                 (
                     Icon::Flask,
@@ -4543,24 +8151,62 @@ impl Launcher {
                     "Microsoft and Xbox sign-in",
                     Action::Account,
                 ),
+                (
+                    Icon::HorizonLogo,
+                    "About",
+                    "Check for updates, launcher owner & GitHub",
+                    Action::SettingsCat(SettingsCategory::About),
+                ),
             ];
 
             let grid_top = 98.0 + slide_y;
+            let list_bottom = h - 34.0;
             let gap_x = 14.0;
-            let gap_y = 12.0;
-            let cols = if compact { 1 } else { 2 };
-            let card_w = if cols == 2 {
-                (content_w - gap_x) * 0.5
+            let gap_y = 10.0;
+            let rows = if compact { 9 } else { 5 };
+            let card_h = if compact {
+                ((list_bottom - grid_top - gap_y * 8.0) / 9.0).clamp(48.0, 62.0)
             } else {
-                content_w
+                ((list_bottom - grid_top - gap_y * 4.0) / 5.0).clamp(50.0, 68.0)
             };
-            let card_h = ((h - grid_top - 52.0 - gap_y * 2.0) / 3.0).clamp(68.0, 92.0);
+            let total_h = rows as f32 * card_h + (rows - 1) as f32 * gap_y;
+            let max_scroll = (total_h - (list_bottom - grid_top)).max(0.0);
+            self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([grid_top, list_bottom, max_scroll]);
+
+            ui.set_clip(Some([
+                content_x - 2.0,
+                grid_top,
+                content_w + 4.0,
+                (list_bottom - grid_top).max(1.0),
+            ]));
 
             for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
-                let col = idx % cols;
-                let row = idx / cols;
-                let cx = content_x + col as f32 * (card_w + gap_x);
-                let cy = grid_top + row as f32 * (card_h + gap_y);
+                let (cx, cy, card_w) = if compact {
+                    (
+                        content_x,
+                        grid_top + idx as f32 * (card_h + gap_y) - self.catalog.scroll,
+                        content_w,
+                    )
+                } else if idx == 8 {
+                    (
+                        content_x,
+                        grid_top + 4.0 * (card_h + gap_y) - self.catalog.scroll,
+                        content_w,
+                    )
+                } else {
+                    let col = idx % 2;
+                    let row = idx / 2;
+                    let w2 = (content_w - gap_x) * 0.5;
+                    (
+                        content_x + col as f32 * (w2 + gap_x),
+                        grid_top + row as f32 * (card_h + gap_y) - self.catalog.scroll,
+                        w2,
+                    )
+                };
+                if cy + card_h < grid_top || cy > list_bottom {
+                    continue;
+                }
                 let rect = [cx, cy, card_w, card_h];
 
                 ui.rounded(cx, cy, card_w, card_h, 16.0, my3_card_bg());
@@ -4609,6 +8255,7 @@ impl Launcher {
                 self.list_targets.push((rect, action));
                 self.targets.push((rect, action));
             }
+            ui.set_clip(None);
             return;
         }
 
@@ -4651,6 +8298,7 @@ impl Launcher {
         let opts = horizon_client::settings::Settings::load(&game_home.join("options.txt"));
         let touch_cfg =
             horizon_client::touch::Settings::load_from(&game_home.join("horizon-touch.json"));
+        self.mouse_touch = touch_cfg.clone();
 
         match cat {
             SettingsCategory::Video => {
@@ -4692,7 +8340,7 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 17] = [
+                let rows: [(&str, &str, SettingControl<'_>); 18] = [
                     (
                         "DISPLAY, RESOLUTION & RENDERER PIPELINE",
                         "Hardware GPU backend, 3D resolution scale, refresh rate & display geometry",
@@ -4747,6 +8395,11 @@ impl Launcher {
                         "Avoid camera cutout / notch",
                         "Inset HUD away from punch-hole cameras and curved display edges",
                         SettingControl::Toggle(c.screen.avoid_cutout, Action::Cutout),
+                    ),
+                    (
+                        "Keep screen from turning off",
+                        "Prevent the display from sleeping while Volt Plus is open",
+                        SettingControl::Toggle(c.screen.keep_screen_on, Action::KeepScreenOn),
                     ),
                     (
                         "IN-GAME GRAPHICS, DISTANCES & MOTION",
@@ -4840,16 +8493,16 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 10;
+                let count = 12;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 if self.catalog.editing == Some("server")
                     && let Some(ime_y) = ime_top_dp
                 {
-                    let server_y = list_top + 8.0 * step_y - self.catalog.scroll;
+                    let server_y = list_top + 9.0 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + 8.0 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + 9.0 * step_y + card_h - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
@@ -4876,7 +8529,7 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 10] = [
+                let rows: [(&str, &str, SettingControl<'_>); 12] = [
                     (
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
@@ -4894,6 +8547,14 @@ impl Launcher {
                         "Disable In-Game Animations",
                         "Turn off animated block textures, chunk fade, view bobbing & HUD animations in-game",
                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
+                    ),
+                    (
+                        "Enable Discord Rich Presence",
+                        "Show detailed Volt+ status on Discord (mode, server, dimension, players, biome & health)",
+                        SettingControl::Toggle(
+                            opts.extras.discord_presence,
+                            Action::ToggleDiscordPresence,
+                        ),
                     ),
                     (
                         "PROFILES, WORKER THREADS & STORAGE",
@@ -4933,8 +8594,13 @@ impl Launcher {
                     ),
                     (
                         "Open game & world folders",
-                        "Manage saves, resource packs and mods in Android Files",
+                        "Manage saves, resource packs, mods and screenshots in Android Files",
                         SettingControl::Button("Open Files", Action::GameFiles, false),
+                    ),
+                    (
+                        "Screenshots directory",
+                        "Open the screenshots folder in Android Files",
+                        SettingControl::Button("Screenshots", Action::ScreenshotFiles, false),
                     ),
                 ];
 
@@ -4974,18 +8640,18 @@ impl Launcher {
                 let theme_cfg = self.catalog.config.theme.clone();
                 let resolved = theme_cfg.resolve();
                 let total_h = if theme_cfg.background_mode == BackgroundMode::Gradient {
-                    740.0
+                    812.0
                 } else {
-                    630.0
+                    702.0
                 };
                 let extra_ime = if ime_top_dp.is_some() { 200.0 } else { 0.0 };
                 let max_scroll = (total_h + extra_ime - (list_bottom - list_top)).max(0.0);
                 if let Some(ime_y) = ime_top_dp {
                     let target_row_y = match self.catalog.editing {
-                        Some("theme_accent") => Some(list_top + 370.0),
-                        Some("theme_bg" | "theme_surface") => Some(list_top + 454.0),
+                        Some("theme_accent") => Some(list_top + 438.0),
+                        Some("theme_bg" | "theme_surface") => Some(list_top + 522.0),
                         Some("theme_grad_start" | "theme_grad_mid" | "theme_grad_end") => {
-                            Some(list_top + 582.0)
+                            Some(list_top + 650.0)
                         }
                         _ => None,
                     };
@@ -5051,7 +8717,11 @@ impl Launcher {
                         "{} • {} • {}",
                         theme_cfg.preset.label(),
                         if resolved.is_light { "Light" } else { "Dark" },
-                        theme_cfg.background_mode.label()
+                        if self.catalog.config.use_wallpaper_background {
+                            "Live Wallpaper"
+                        } else {
+                            theme_cfg.background_mode.label()
+                        }
                     );
                     let fit_pt =
                         ui.fit_text(Face::SemiBold, 13.5, &p_title, (inner_w - 190.0).max(80.0));
@@ -5100,7 +8770,7 @@ impl Launcher {
                 }
                 cy += prev_h + 14.0;
 
-                // 2. Appearance Mode (Dark vs Light) & Background Mode (Solid, Gradient, Horizon, Nightly, Custom GIF)
+                // 2. Appearance Mode (Dark vs Light) + Live Wallpaper Toggle / Picker
                 if cy + 44.0 >= list_top && cy <= list_bottom {
                     let half = (content_w - 10.0) * 0.5;
                     let quarter = (half - 6.0) * 0.5;
@@ -5123,35 +8793,63 @@ impl Launcher {
                         self.list_targets
                             .push((r, Action::SetThemeAppearance(mode)));
                     }
+                    let wp_toggle_r = [content_x + half + 10.0, cy, quarter, 38.0];
+                    let wp_lbl = if self.catalog.config.use_wallpaper_background {
+                        "Live BG: On"
+                    } else {
+                        "Live BG: Off"
+                    };
+                    button(
+                        ui,
+                        &mut self.targets,
+                        wp_toggle_r,
+                        wp_lbl,
+                        Action::ToggleWallpaperBackground,
+                        self.catalog.config.use_wallpaper_background,
+                    );
+                    self.list_targets
+                        .push((wp_toggle_r, Action::ToggleWallpaperBackground));
+                    let wp_pick_r = [content_x + half + 10.0 + quarter + 6.0, cy, quarter, 38.0];
+                    button(
+                        ui,
+                        &mut self.targets,
+                        wp_pick_r,
+                        "Wallpapers",
+                        Action::OpenWallpapers,
+                        false,
+                    );
+                    self.list_targets.push((wp_pick_r, Action::OpenWallpapers));
                 }
                 cy += 50.0;
                 if cy + 44.0 >= list_top && cy <= list_bottom {
                     let fifth = (content_w - 24.0) / 5.0;
+                    let theme_bg_active = !self.catalog.config.use_wallpaper_background;
                     for (i, (lbl, bmode, active)) in [
                         (
                             "Solid BG",
                             BackgroundMode::Solid,
-                            theme_cfg.background_mode == BackgroundMode::Solid,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Solid,
                         ),
                         (
                             "Gradient BG",
                             BackgroundMode::Gradient,
-                            theme_cfg.background_mode == BackgroundMode::Gradient,
+                            theme_bg_active
+                                && theme_cfg.background_mode == BackgroundMode::Gradient,
                         ),
                         (
                             "Horizon BG",
                             BackgroundMode::Horizon,
-                            theme_cfg.background_mode == BackgroundMode::Horizon,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Horizon,
                         ),
                         (
                             "Nightly BG",
                             BackgroundMode::Nightly,
-                            theme_cfg.background_mode == BackgroundMode::Nightly,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Nightly,
                         ),
                         (
                             "Custom GIF",
                             BackgroundMode::Custom,
-                            theme_cfg.background_mode == BackgroundMode::Custom,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Custom,
                         ),
                     ]
                     .into_iter()
@@ -5171,6 +8869,32 @@ impl Launcher {
                     }
                 }
                 cy += 50.0;
+
+                // 2b. Global UI Opacity Control
+                if cy + 62.0 >= list_top && cy <= list_bottom {
+                    let op_val = theme_cfg.ui_opacity.clamp(0.10, 1.0);
+                    let op_frac = ((op_val - 0.10) / 0.90).clamp(0.0, 1.0);
+                    let op_str = format!("{:.0}%", op_val * 100.0);
+                    draw_setting_card(
+                        ui,
+                        &mut self.targets,
+                        &mut self.list_targets,
+                        &mut self.anim,
+                        content_x,
+                        cy,
+                        content_w,
+                        58.0,
+                        "UI Opacity",
+                        "Adjust transparency across the entire UI interface layout",
+                        SettingControl::Slider {
+                            value_label: &op_str,
+                            fraction: op_frac,
+                            minus_action: Action::UiOpacityDelta(-1),
+                            plus_action: Action::UiOpacityDelta(1),
+                        },
+                    );
+                }
+                cy += 68.0;
 
                 // 3. Preset Themes Grid (8 Presets: 2 rows x 4 columns on wide, or 4 rows x 2 columns on compact)
                 ui.text(
@@ -5621,9 +9345,9 @@ impl Launcher {
                         SettingControl::Button(&preset_label, Action::ControlProfileChooser, false),
                     ),
                     (
-                        "Import Controls from File Manager",
-                        "Pick a control .json file; auto-detects MCPE or GoyControl and saves to its folder",
-                        SettingControl::Button("Import Controls", Action::ImportControlProfile, true),
+                        "Import Custom Control from File Manager",
+                        "Pick a control .json file (Pojav, Zalith, FCL, MCPE, or GoyControl); auto-detects and activates",
+                        SettingControl::Button("Import Custom Control", Action::ImportControlProfile, true),
                     ),
                     (
                         "Export Active Control Preset",
@@ -5763,6 +9487,14 @@ impl Launcher {
                         SettingControl::Toggle(
                             touch_cfg.virtual_mouse_enabled,
                             Action::ToggleVirtualMouseEnabled,
+                        ),
+                    ),
+                    (
+                        "Show V+ Overlay Button",
+                        "Display the floating V+ Control Hub button in menus and when controls are hidden",
+                        SettingControl::Toggle(
+                            !touch_cfg.overlay_hidden,
+                            Action::ToggleOverlayButton,
                         ),
                     ),
                     (
@@ -6027,6 +9759,222 @@ impl Launcher {
                 }
                 ui.set_clip(None);
             }
+            SettingsCategory::Mouse => {
+                use horizon_client::touch::CursorIcon;
+
+                let preview_h = 84.0;
+                let rows_start = preview_h + 14.0;
+                let slider_count = 4;
+                let picker_hdr_y = rows_start + slider_count as f32 * step_y + 8.0;
+                let cols = if compact { 2 } else { 3 };
+                let picker_rows = CursorIcon::ALL.len().div_ceil(cols);
+                let picker_card_h = 66.0;
+                let picker_gap = 10.0;
+                let total_h = picker_hdr_y
+                    + 28.0
+                    + picker_rows as f32 * (picker_card_h + picker_gap)
+                    + 12.0;
+                let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+                ui.set_clip(Some([
+                    content_x - 2.0,
+                    list_top,
+                    content_w + 4.0,
+                    (list_bottom - list_top).max(1.0),
+                ]));
+
+                let py = list_top - self.catalog.scroll;
+                if py + preview_h >= list_top && py <= list_bottom {
+                    ui.rounded(content_x, py, content_w, preview_h, 18.0, my3_surface());
+                    ui.border(content_x, py, content_w, preview_h, 18.0, my3_accent());
+
+                    let box_s = 60.0;
+                    let box_x = content_x + 12.0;
+                    let box_y = py + (preview_h - box_s) * 0.5;
+                    ui.rounded(box_x, box_y, box_s, box_s, 14.0, my3_surface_high());
+                    ui.border(box_x, box_y, box_s, box_s, 14.0, my3_card_border());
+                    ui.cursor_preview(
+                        box_x,
+                        box_y,
+                        box_s,
+                        touch_cfg.virtual_mouse_cursor,
+                        touch_cfg.virtual_mouse_pointer_scale,
+                        touch_cfg.virtual_mouse_opacity,
+                    );
+
+                    let reset_w = 112.0;
+                    let reset_r = [
+                        content_x + content_w - reset_w - 14.0,
+                        py + (preview_h - 36.0) * 0.5,
+                        reset_w,
+                        36.0,
+                    ];
+                    let text_x = box_x + box_s + 14.0;
+                    let text_max = (reset_r[0] - text_x - 12.0).max(60.0);
+                    let title_str = format!("Active Cursor: {}", touch_cfg.virtual_mouse_cursor.label());
+                    let fitted_title = ui.fit_text(Face::SemiBold, 15.0, &title_str, text_max);
+                    ui.text(Face::SemiBold, 15.0, text_x, py + 17.0, my3_text(), &fitted_title);
+
+                    let stats = format!(
+                        "Size {:.0}%  •  Opacity {:.0}%  •  Sensitivity {:.0}%",
+                        touch_cfg.virtual_mouse_pointer_scale * 100.0,
+                        touch_cfg.virtual_mouse_opacity * 100.0,
+                        opts.sensitivity * 100.0,
+                    );
+                    let fitted_stats = ui.fit_text(Face::Regular, 12.0, &stats, text_max);
+                    ui.text(Face::Regular, 12.0, text_x, py + 43.0, my3_muted(), &fitted_stats);
+
+                    button(
+                        ui,
+                        &mut self.targets,
+                        reset_r,
+                        "Reset Default",
+                        Action::ResetMouseCustomization,
+                        false,
+                    );
+                    self.list_targets.push((reset_r, Action::ResetMouseCustomization));
+                }
+
+                let size_lbl = format!("{:.0}%", touch_cfg.virtual_mouse_pointer_scale * 100.0);
+                let size_frac =
+                    ((touch_cfg.virtual_mouse_pointer_scale - 0.50) / 1.50).clamp(0.0, 1.0);
+                let op_lbl = format!("{:.0}%", touch_cfg.virtual_mouse_opacity * 100.0);
+                let op_frac = ((touch_cfg.virtual_mouse_opacity - 0.15) / 0.85).clamp(0.0, 1.0);
+                let sens_lbl = format!("{:.0}%", opts.sensitivity * 100.0);
+                let sens_frac = ((opts.sensitivity - 0.05) / 0.95).clamp(0.0, 1.0);
+
+                let rows: [(&str, &str, SettingControl<'_>); 4] = [
+                    (
+                        "Cursor Size",
+                        "Scale of both the physical mouse pointer and virtual menu cursor (50% - 200%)",
+                        SettingControl::Slider {
+                            value_label: &size_lbl,
+                            fraction: size_frac,
+                            minus_action: Action::PointerSizeDelta(-0.10),
+                            plus_action: Action::PointerSizeDelta(0.10),
+                        },
+                    ),
+                    (
+                        "Cursor Opacity",
+                        "Transparency of the in-game & launcher custom cursor (15% - 100%)",
+                        SettingControl::Slider {
+                            value_label: &op_lbl,
+                            fraction: op_frac,
+                            minus_action: Action::PointerOpacityDelta(-0.05),
+                            plus_action: Action::PointerOpacityDelta(0.05),
+                        },
+                    ),
+                    (
+                        "Mouse Look Sensitivity",
+                        "Camera turn speed for physical mouse and trackpad input",
+                        SettingControl::Slider {
+                            value_label: &sens_lbl,
+                            fraction: sens_frac,
+                            minus_action: Action::MouseSensDelta(-0.05),
+                            plus_action: Action::MouseSensDelta(0.05),
+                        },
+                    ),
+                    (
+                        "Virtual Mouse in Touch Menus",
+                        "Show draggable on-screen cursor when using touch controls in menus",
+                        SettingControl::Toggle(
+                            touch_cfg.virtual_mouse_enabled,
+                            Action::ToggleVirtualMouseEnabled,
+                        ),
+                    ),
+                ];
+
+                for (i, (title, sub, ctrl)) in rows.into_iter().enumerate() {
+                    let y = list_top + rows_start + i as f32 * step_y - self.catalog.scroll;
+                    if y + card_h < list_top || y > list_bottom {
+                        continue;
+                    }
+                    draw_setting_card(
+                        ui,
+                        &mut self.targets,
+                        &mut self.list_targets,
+                        &mut self.anim,
+                        content_x,
+                        y,
+                        content_w,
+                        card_h,
+                        title,
+                        sub,
+                        ctrl,
+                    );
+                }
+
+                let hdr_y = list_top + picker_hdr_y - self.catalog.scroll;
+                if hdr_y + 24.0 >= list_top && hdr_y <= list_bottom {
+                    ui.text(
+                        Face::SemiBold,
+                        12.5,
+                        content_x + 4.0,
+                        hdr_y + 4.0,
+                        my3_accent(),
+                        "CURSOR ICON",
+                    );
+                }
+
+                let grid_y0 = list_top + picker_hdr_y + 28.0 - self.catalog.scroll;
+                let gap_x = 12.0;
+                let tile_w = (content_w - gap_x * (cols as f32 - 1.0)) / cols as f32;
+                for (idx, &icon) in CursorIcon::ALL.iter().enumerate() {
+                    let col = idx % cols;
+                    let row = idx / cols;
+                    let tx = content_x + col as f32 * (tile_w + gap_x);
+                    let ty = grid_y0 + row as f32 * (picker_card_h + picker_gap);
+                    if ty + picker_card_h < list_top || ty > list_bottom {
+                        continue;
+                    }
+                    let selected = touch_cfg.virtual_mouse_cursor == icon;
+                    let rect = [tx, ty, tile_w, picker_card_h];
+                    ui.rounded(
+                        tx,
+                        ty,
+                        tile_w,
+                        picker_card_h,
+                        16.0,
+                        if selected { my3_accent_soft() } else { my3_card_bg() },
+                    );
+                    ui.border(
+                        tx,
+                        ty,
+                        tile_w,
+                        picker_card_h,
+                        16.0,
+                        if selected { my3_accent() } else { my3_card_border() },
+                    );
+                    let p_box = 44.0;
+                    let p_x = tx + 11.0;
+                    let p_y = ty + (picker_card_h - p_box) * 0.5;
+                    ui.rounded(p_x, p_y, p_box, p_box, 11.0, my3_surface_high());
+                    ui.cursor_preview(p_x, p_y, p_box, icon, 1.0, 1.0);
+
+                    let lx = p_x + p_box + 10.0;
+                    let lmax = (tile_w - p_box - 28.0).max(40.0);
+                    let fitted_lbl = ui.fit_text(Face::SemiBold, 13.5, icon.label(), lmax);
+                    ui.text(Face::SemiBold, 13.5, lx, ty + 14.0, my3_text(), &fitted_lbl);
+                    let sub_lbl = if selected { "Active" } else { "Tap to equip" };
+                    ui.text(
+                        Face::Regular,
+                        11.5,
+                        lx,
+                        ty + 36.0,
+                        if selected { my3_accent() } else { my3_muted() },
+                        sub_lbl,
+                    );
+
+                    if let Some(c) = ui.clip_rect(rect) {
+                        self.targets.push((c, Action::SelectCursorIcon(icon)));
+                    }
+                    self.list_targets.push((rect, Action::SelectCursorIcon(icon)));
+                }
+
+                ui.set_clip(None);
+            }
             SettingsCategory::Experimental => {
                 let c = &self.catalog.config;
                 let count = 9;
@@ -6204,6 +10152,258 @@ impl Launcher {
                 }
                 ui.set_clip(None);
             }
+            SettingsCategory::About => {
+                static OWNER_AVATAR: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> =
+                    std::sync::OnceLock::new();
+                let avatar = OWNER_AVATAR.get_or_init(|| {
+                    let img = image::load_from_memory(include_bytes!(
+                        "../../assets/owner_avatar.jpg"
+                    ))
+                    .ok()?
+                    .to_rgba8();
+                    Some((img.width(), img.height(), img.into_raw()))
+                });
+
+                self.catalog.scroll = 0.0;
+                self.list_view = None;
+
+                let installed_ver = crate::updater::installed_version_name();
+                let status = crate::updater::get_status();
+
+                // Option 1: Check for updates / Download & Install directly in the launcher
+                let update_card_h = if matches!(status, crate::updater::UpdateStatus::Downloading { .. }) {
+                    112.0
+                } else {
+                    94.0
+                };
+                let uc_y = list_top;
+                ui.rounded(content_x, uc_y, content_w, update_card_h, 16.0, my3_card_bg());
+                ui.border(content_x, uc_y, content_w, update_card_h, 16.0, my3_card_border());
+
+                ui.rounded(content_x + 18.0, uc_y + 18.0, 44.0, 44.0, 12.0, my3_accent_soft());
+                ui.icon(Icon::Download, content_x + 29.0, uc_y + 29.0, 22.0, my3_accent());
+
+                let (btn_lbl, btn_act, btn_enabled) = match &status {
+                    crate::updater::UpdateStatus::Checking => {
+                        ("Checking...", Action::CheckForUpdates, false)
+                    }
+                    crate::updater::UpdateStatus::Available(_) => {
+                        ("Download Update", Action::TriggerUpdateInstall, true)
+                    }
+                    crate::updater::UpdateStatus::Downloading { .. } => {
+                        ("Downloading...", Action::TriggerUpdateInstall, false)
+                    }
+                    crate::updater::UpdateStatus::Downloaded { .. } => {
+                        ("Install Now", Action::TriggerUpdateInstall, true)
+                    }
+                    crate::updater::UpdateStatus::Error(_) => {
+                        if crate::updater::last_downloaded_path().is_some() {
+                            ("Install Now", Action::TriggerUpdateInstall, true)
+                        } else if crate::updater::last_release_info().is_some() {
+                            ("Retry", Action::TriggerUpdateInstall, true)
+                        } else {
+                            ("Retry", Action::CheckForUpdates, true)
+                        }
+                    }
+                    crate::updater::UpdateStatus::Idle | crate::updater::UpdateStatus::Dismissed => {
+                        if crate::updater::last_release_info().is_some() {
+                            ("Download Update", Action::TriggerUpdateInstall, true)
+                        } else {
+                            ("Check for Updates", Action::CheckForUpdates, true)
+                        }
+                    }
+                };
+
+                let btn_w = if compact { 126.0 } else { 156.0 };
+                let btn_h = 36.0;
+                let btn_x = content_x + content_w - btn_w - 16.0;
+                let btn_y = uc_y + (update_card_h - btn_h) * 0.5;
+                let text_x = content_x + 74.0;
+                let text_max = (btn_x - text_x - 14.0).max(80.0);
+
+                ui.text(
+                    Face::SemiBold,
+                    15.5,
+                    text_x,
+                    uc_y + 18.0,
+                    my3_text(),
+                    &ui.fit_text(
+                        Face::SemiBold,
+                        15.5,
+                        &format!("Check for Updates  •  v{installed_ver}"),
+                        text_max,
+                    ),
+                );
+
+                let (sub_text, sub_color) = match &status {
+                    crate::updater::UpdateStatus::Checking => (
+                        "Checking GitHub Releases for the latest Volt Plus update...".to_owned(),
+                        my3_muted(),
+                    ),
+                    crate::updater::UpdateStatus::Available(info) => (
+                        format!(
+                            "Update available: v{} ({:.1} MB)",
+                            info.version,
+                            info.size_bytes as f64 / 1_048_576.0
+                        ),
+                        my3_accent(),
+                    ),
+                    crate::updater::UpdateStatus::Downloading {
+                        progress,
+                        downloaded,
+                        total,
+                    } => (
+                        if *total > 0 {
+                            format!(
+                                "Downloading update... {:.0}% ({:.1} / {:.1} MB)",
+                                progress * 100.0,
+                                *downloaded as f64 / 1_048_576.0,
+                                *total as f64 / 1_048_576.0
+                            )
+                        } else {
+                            format!(
+                                "Downloading update... {:.1} MB",
+                                *downloaded as f64 / 1_048_576.0
+                            )
+                        },
+                        my3_accent(),
+                    ),
+                    crate::updater::UpdateStatus::Downloaded { version, .. } => (
+                        format!("Volt Plus v{version} downloaded — tap Install Now"),
+                        my3_accent(),
+                    ),
+                    crate::updater::UpdateStatus::Error(err) => (
+                        err.clone(),
+                        horizon_client::hud::rgba(239, 68, 68, 255),
+                    ),
+                    crate::updater::UpdateStatus::Idle | crate::updater::UpdateStatus::Dismissed => {
+                        if let Some(info) = crate::updater::last_release_info() {
+                            (
+                                format!(
+                                    "Update available: v{} ({:.1} MB)",
+                                    info.version,
+                                    info.size_bytes as f64 / 1_048_576.0
+                                ),
+                                my3_accent(),
+                            )
+                        } else if crate::updater::last_check_up_to_date() {
+                            (
+                                format!("You're on the latest version (v{installed_ver})."),
+                                my3_accent(),
+                            )
+                        } else {
+                            (
+                                "Check for new releases and install updates directly here".to_owned(),
+                                my3_muted(),
+                            )
+                        }
+                    }
+                };
+                ui.text(
+                    Face::Regular,
+                    12.5,
+                    text_x,
+                    uc_y + 42.0,
+                    sub_color,
+                    &ui.fit_text(Face::Regular, 12.5, &sub_text, text_max),
+                );
+
+                if let crate::updater::UpdateStatus::Downloading { progress, .. } = &status {
+                    let bar_y = uc_y + 74.0;
+                    let bar_w = text_max;
+                    ui.rounded(text_x, bar_y, bar_w, 7.0, 3.5, my3_surface_high());
+                    ui.rounded(
+                        text_x,
+                        bar_y,
+                        (bar_w * progress.clamp(0.04, 1.0)).max(7.0),
+                        7.0,
+                        3.5,
+                        my3_accent(),
+                    );
+                }
+
+                button(
+                    ui,
+                    &mut self.targets,
+                    [btn_x, btn_y, btn_w, btn_h],
+                    btn_lbl,
+                    btn_act,
+                    btn_enabled,
+                );
+
+                // Option 2: Launcher Owner card with picture, bio line, and GitHub link beside it
+                let owner_y = uc_y + update_card_h + 14.0;
+                let owner_h = if compact { 122.0 } else { 112.0 };
+                ui.rounded(content_x, owner_y, content_w, owner_h, 16.0, my3_card_bg());
+                ui.border(content_x, owner_y, content_w, owner_h, 16.0, my3_card_border());
+
+                let pic_size = if compact { 68.0 } else { 76.0 };
+                let pic_x = content_x + 16.0;
+                let pic_y = owner_y + (owner_h - pic_size) * 0.5;
+                ui.rounded(pic_x, pic_y, pic_size, pic_size, 14.0, my3_surface_high());
+                if let Some((ow, oh, rgba)) = avatar.as_ref() {
+                    let _ = ui.image_smooth(
+                        "owner-avatar",
+                        *ow,
+                        *oh,
+                        rgba,
+                        pic_x,
+                        pic_y,
+                        pic_size,
+                        pic_size,
+                    );
+                }
+                ui.border(pic_x, pic_y, pic_size, pic_size, 14.0, my3_accent());
+
+                let gh_w = if compact { 114.0 } else { 142.0 };
+                let gh_h = 38.0;
+                let gh_x = content_x + content_w - gh_w - 16.0;
+                let gh_y = owner_y + (owner_h - gh_h) * 0.5;
+
+                let otext_x = pic_x + pic_size + 16.0;
+                let otext_max = (gh_x - otext_x - 14.0).max(80.0);
+                let oblock_y = owner_y + (owner_h - 62.0) * 0.5;
+
+                ui.text(
+                    Face::SemiBold,
+                    16.0,
+                    otext_x,
+                    oblock_y,
+                    my3_text(),
+                    &ui.fit_text(Face::SemiBold, 16.0, "Launcher Owner", otext_max),
+                );
+                ui.text(
+                    Face::Medium,
+                    13.0,
+                    otext_x,
+                    oblock_y + 22.0,
+                    my3_accent(),
+                    &ui.fit_text(
+                        Face::Medium,
+                        13.0,
+                        "Launcher owner who does it all",
+                        otext_max,
+                    ),
+                );
+                ui.text(
+                    Face::Regular,
+                    11.5,
+                    otext_x,
+                    oblock_y + 44.0,
+                    my3_muted(),
+                    &ui.fit_text(
+                        Face::Regular,
+                        11.5,
+                        crate::updater::OWNER_GITHUB_URL,
+                        otext_max,
+                    ),
+                );
+
+                let gh_rect = [gh_x, gh_y, gh_w, gh_h];
+                ui.rounded(gh_x, gh_y, gh_w, gh_h, 12.0, my3_accent());
+                ui.centered_fit(Face::SemiBold, 13.0, gh_rect, my3_on_accent(), "GitHub");
+                self.targets.push((gh_rect, Action::OpenOwnerGitHub));
+            }
             // Not reachable from the category grid yet.
             SettingsCategory::Overview | SettingsCategory::Account => {}
         }
@@ -6225,6 +10425,10 @@ impl Launcher {
             ],
             |([x, y, w, h], _)| [x + w / 2.0, y + h / 2.0],
         );
+        if self.tutorial.active && !self.tutorial.closing {
+            self.handle_tutorial_tap(p[0], p[1]);
+            return Ok(());
+        }
         let action = self
             .targets
             .iter()
@@ -6271,6 +10475,17 @@ impl Launcher {
             });
             audio.play_button_click();
         }
+        let action = match action {
+            Some(Action::ChooserHighlight(idx)) => self
+                .chooser
+                .as_mut()
+                .and_then(|chooser| chooser.highlight_or_confirm(idx)),
+            Some(Action::ChooserConfirm) => self
+                .chooser
+                .as_ref()
+                .and_then(|chooser| chooser.confirmed_action()),
+            other => other,
+        };
         match action {
             Some(Action::PauseInstall) => {
                 let next = !self.install_paused.load(Ordering::Relaxed);
@@ -6329,7 +10544,9 @@ impl Launcher {
                         summary: (*desc).to_owned(),
                         author: "Horizon Built-in".into(),
                         downloads: 0,
-                        icon: None,
+                        icon: Some(format!(
+                            "https://horizon-rust.github.io/horizon-mods/icons/{id}.png"
+                        )),
                         page: String::new(),
                         kind: crate::browser::Kind::Mod,
                         license: "MIT / Apache-2.0".into(),
@@ -6377,7 +10594,6 @@ impl Launcher {
                 let scale = crate::display::RenderScale::new(next_pct);
                 self.catalog.config.render_scale = scale;
                 let _ = self.catalog.config.save(&self.home);
-                crate::display::set_scale(scale);
                 self.modify_game_settings(|s| {
                     s.horizon.resolution_scale = next_pct;
                 });
@@ -6572,6 +10788,42 @@ impl Launcher {
                     style.label(),
                     touch.preset_name
                 );
+            }
+            Some(Action::ActivateStudioPreset(style, idx)) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                let mut touch = horizon_client::touch::Settings::load_from(
+                    &game_home.join("horizon-touch.json"),
+                );
+                let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
+                if let Some(meta) = presets.get(idx as usize) {
+                    touch.select_preset(&game_home, style, &meta.id);
+                    self.catalog.status = format!(
+                        "Activated {} preset '{}'.",
+                        style.label(),
+                        meta.name
+                    );
+                }
+            }
+            Some(Action::DeleteStudioPreset(style, idx)) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                let mut touch = horizon_client::touch::Settings::load_from(
+                    &game_home.join("horizon-touch.json"),
+                );
+                let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
+                if let Some(meta) = presets.get(idx as usize) {
+                    match touch.delete_preset(&game_home, style, &meta.id) {
+                        Ok(()) => {
+                            self.catalog.status = format!(
+                                "Deleted {} preset '{}'.",
+                                style.label(),
+                                meta.name
+                            );
+                        }
+                        Err(e) => {
+                            self.catalog.status = format!("Could not delete preset: {e}");
+                        }
+                    }
+                }
             }
             Some(Action::OpenControlEditor) => {
                 let game_home = self.catalog.config.game_home(&self.home);
@@ -6826,10 +11078,49 @@ impl Launcher {
                     t.virtual_mouse_enabled = !t.virtual_mouse_enabled;
                 });
             }
+            Some(Action::ToggleOverlayButton) => {
+                self.modify_touch_settings(|t| {
+                    t.overlay_hidden = !t.overlay_hidden;
+                    t.overlay_hide_in_menus = false;
+                    t.overlay_show_in_gameplay = false;
+                    if !t.overlay_hidden {
+                        if t.overlay_opacity < 0.35 || !t.overlay_opacity.is_finite() {
+                            t.overlay_opacity = 1.0;
+                        }
+                        if !t.floating_menu_pos[0].is_finite()
+                            || !t.floating_menu_pos[1].is_finite()
+                            || t.floating_menu_pos[0] < 0.0
+                            || t.floating_menu_pos[0] > 0.95
+                            || t.floating_menu_pos[1] < 0.0
+                            || t.floating_menu_pos[1] > 0.95
+                        {
+                            t.floating_menu_pos = [0.02, 0.03];
+                        }
+                    }
+                });
+            }
             Some(Action::PointerSizeDelta(delta)) => {
                 self.modify_touch_settings(|t| {
                     t.virtual_mouse_pointer_scale =
                         (t.virtual_mouse_pointer_scale + delta).clamp(0.50, 2.00);
+                });
+            }
+            Some(Action::PointerOpacityDelta(delta)) => {
+                self.modify_touch_settings(|t| {
+                    t.virtual_mouse_opacity =
+                        (t.virtual_mouse_opacity + delta).clamp(0.15, 1.00);
+                });
+            }
+            Some(Action::SelectCursorIcon(icon)) => {
+                self.modify_touch_settings(|t| {
+                    t.virtual_mouse_cursor = icon;
+                });
+            }
+            Some(Action::ResetMouseCustomization) => {
+                self.modify_touch_settings(|t| {
+                    t.virtual_mouse_cursor = horizon_client::touch::CursorIcon::Default;
+                    t.virtual_mouse_pointer_scale = 1.0;
+                    t.virtual_mouse_opacity = 1.0;
                 });
             }
             Some(Action::CycleJoystickZone) => {
@@ -6856,6 +11147,17 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.configure_screen();
             }
+            Some(Action::KeepScreenOn) => {
+                self.catalog.config.screen.keep_screen_on ^= true;
+                self.catalog.config.save(&self.home)?;
+                self.configure_screen();
+                self.catalog.status = if self.catalog.config.screen.keep_screen_on {
+                    "Keep screen on enabled: display stays awake."
+                } else {
+                    "Keep screen on disabled."
+                }
+                .into();
+            }
             Some(Action::Aspect) => self.open_chooser(chooser::Kind::Aspect),
             Some(Action::ChooseAspect(aspect)) => {
                 self.catalog.config.screen.aspect = aspect;
@@ -6875,8 +11177,14 @@ impl Launcher {
             }
             Some(Action::GameFiles) => {
                 self.catalog.status = if crate::platform::open_documents(crate::document_store::ROOT) {
-                    "Game files opened. Worlds, mods, packs, shaders and reports are available here."
+                    "Game files opened. Worlds, mods, packs, shaders, screenshots and reports are available here."
                 } else { "Open system Files > Volt Plus." }.into();
+            }
+            Some(Action::ScreenshotFiles) => {
+                let id = crate::document_store::folder_id(self.catalog.config.profile, "screenshots");
+                self.catalog.status = if crate::platform::open_documents(&id) {
+                    "Screenshots directory opened in Android Files."
+                } else { "Open system Files > Volt Plus > Screenshots." }.into();
             }
             Some(Action::WorldFiles) => {
                 let id = crate::document_store::folder_id(self.catalog.config.profile, "worlds");
@@ -6981,7 +11289,7 @@ impl Launcher {
                 .into();
             }
             Some(Action::Discord) => {
-                self.catalog.status = if crate::platform::open_url("https://discord.gg/CjyWBu2mC7")
+                self.catalog.status = if crate::platform::open_url("https://discord.gg/pSVVJ7PbrJ")
                 {
                     "Discord opened in browser."
                 } else {
@@ -7133,14 +11441,262 @@ impl Launcher {
                 self.catalog.scroll = 0.0;
                 self.error = None;
                 self.catalog.offset = 0;
+                if page == Page::Worlds {
+                    if self.catalog.world_discover_results.is_empty()
+                        && !self.catalog.world_discover_busy
+                    {
+                        self.catalog.search_discover_worlds();
+                    }
+                } else if page == Page::Inventory {
+                    self.catalog.refresh_worlds(&self.home);
+                    self.catalog.refresh_screenshots(&self.home);
+                } else if page == Page::Replays {
+                    self.catalog.refresh_replays(&self.home);
+                }
                 self.catalog.browse(&self.home);
+                self.sync_discord_presence();
+            }
+            Some(Action::SetInventorySubTab(tab)) => {
+                self.catalog.inventory_sub_tab = tab;
+                self.catalog.scroll = 0.0;
+                self.catalog.world_inspection = None;
+                self.catalog.world_delete_confirm = None;
+                self.catalog.server_delete_confirm = None;
+                self.catalog.screenshot_delete_confirm = None;
+                if tab == crate::catalog::InventorySubTab::World {
+                    self.catalog.refresh_worlds(&self.home);
+                } else if tab == crate::catalog::InventorySubTab::Screenshot {
+                    self.catalog.refresh_screenshots(&self.home);
+                }
+            }
+            Some(Action::RefreshScreenshots) => {
+                self.catalog.refresh_screenshots(&self.home);
+                self.catalog.status = format!(
+                    "Found {} screenshot(s).",
+                    self.catalog.screenshots.len()
+                );
+            }
+            Some(Action::ExportScreenshot(idx)) => {
+                self.catalog.export_screenshot(idx);
+            }
+            Some(Action::DeleteScreenshot(idx)) => {
+                if self.catalog.screenshot_delete_confirm == Some(idx) {
+                    self.catalog.delete_screenshot(&self.home, idx);
+                } else {
+                    self.catalog.screenshot_delete_confirm = Some(idx);
+                    self.catalog.status = "Tap Delete again to remove this screenshot.".into();
+                }
+            }
+            Some(Action::OpenScreenshotsFolder) => {
+                let doc = crate::document_store::folder_id(
+                    self.catalog.config.profile,
+                    "screenshots",
+                );
+                if !crate::platform::open_documents(&doc) {
+                    self.catalog.page = Page::Installed;
+                    self.catalog.installed_sub_tab =
+                        crate::catalog::InstalledSubTab::FileManager;
+                    self.catalog.fm_navigate(&self.home, "screenshots".into());
+                }
+            }
+            Some(Action::RefreshWorlds) => {
+                self.catalog.refresh_worlds(&self.home);
+                self.catalog.status = format!(
+                    "Found {} world(s) and {} server(s).",
+                    self.catalog.worlds.len(),
+                    self.catalog.servers.len()
+                );
+            }
+            Some(Action::PlayWorld(idx)) => {
+                if let Some(w) = self.catalog.worlds.get(idx) {
+                    self.pending_world = Some(w.folder.clone());
+                    self.action(events)?;
+                }
+            }
+            Some(Action::InspectWorld(idx)) => {
+                self.catalog.scroll = 0.0;
+                self.catalog.inspect_world(&self.home, idx);
+            }
+            Some(Action::CloseWorldInspection) => {
+                self.catalog.world_inspection = None;
+                self.catalog.scroll = 0.0;
+            }
+            Some(Action::DeleteWorld(idx)) => {
+                if self.catalog.world_delete_confirm == Some(idx) {
+                    self.catalog.delete_world(&self.home, idx);
+                    self.catalog.world_delete_confirm = None;
+                } else {
+                    self.catalog.world_delete_confirm = Some(idx);
+                    self.catalog.status = "Tap Delete again to permanently remove this world.".into();
+                }
+            }
+            Some(Action::ImportWorldZip) => {
+                crate::platform::hide();
+                let saves = self.catalog.config.game_home(&self.home).join("saves");
+                let _ = std::fs::create_dir_all(&saves);
+                if let Err(e) = crate::documents::begin_into_dir(saves) {
+                    self.catalog.status = e;
+                }
+            }
+            Some(Action::ImportWorldFolder) => {
+                crate::platform::hide();
+                let saves = self.catalog.config.game_home(&self.home).join("saves");
+                let _ = std::fs::create_dir_all(&saves);
+                if let Err(e) = crate::documents::begin_folder_into_dir(saves) {
+                    self.catalog.status = e;
+                }
+            }
+            Some(Action::JoinServer(idx)) => {
+                if let Some(srv) = self.catalog.servers.get(idx) {
+                    self.pending_server = Some(srv.ip.clone());
+                    self.action(events)?;
+                }
+            }
+            Some(Action::DeleteServer(idx)) => {
+                if self.catalog.server_delete_confirm == Some(idx) {
+                    self.catalog.delete_server(&self.home, idx);
+                } else {
+                    self.catalog.server_delete_confirm = Some(idx);
+                    self.catalog.status = "Tap Delete again to remove this server.".into();
+                }
+            }
+            Some(Action::AddServer) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.add_server(&self.home);
+            }
+            Some(Action::SearchDiscoverWorlds) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.search_discover_worlds();
+            }
+            Some(Action::InstallDiscoverWorld(idx)) => {
+                if !self.catalog.world_discover_busy {
+                    self.catalog.install_discover_world(&self.home, idx);
+                }
             }
             Some(Action::Play) => self.action(events)?,
+            Some(Action::SetReplaysSubTab(tab)) => {
+                self.catalog.replays_sub_tab = tab;
+                self.catalog.scroll = 0.0;
+                self.catalog.replay_delete_confirm = None;
+                self.catalog.rendered_replay_delete_confirm = None;
+                self.catalog.refresh_replays(&self.home);
+            }
+            Some(Action::RefreshReplays) => {
+                self.catalog.refresh_replays(&self.home);
+                self.catalog.status = format!(
+                    "Found {} raw replay(s) and {} rendered MP4(s).",
+                    self.catalog.replays.len(),
+                    self.catalog.rendered_replays.len()
+                );
+            }
+            Some(Action::OpenRawReplaysFolder) => {
+                let doc = crate::document_store::folder_id(
+                    self.catalog.config.profile,
+                    "raw_replays",
+                );
+                if !crate::platform::open_documents(&doc) {
+                    self.catalog.page = Page::Installed;
+                    self.catalog.installed_sub_tab =
+                        crate::catalog::InstalledSubTab::FileManager;
+                    self.catalog.fm_navigate(&self.home, "replays/raw".into());
+                }
+            }
+            Some(Action::OpenRenderedReplaysFolder) => {
+                let doc = crate::document_store::folder_id(
+                    self.catalog.config.profile,
+                    "rendered_replays",
+                );
+                if !crate::platform::open_documents(&doc) {
+                    self.catalog.page = Page::Installed;
+                    self.catalog.installed_sub_tab =
+                        crate::catalog::InstalledSubTab::FileManager;
+                    self.catalog
+                        .fm_navigate(&self.home, "replays/rendered".into());
+                }
+            }
+            Some(Action::PlayRenderedReplay(idx)) => {
+                if let Some(item) = self.catalog.rendered_replays.get(idx) {
+                    let profile = self.catalog.config.profile;
+                    let note = crate::screen_record::play_rendered_replay(profile, &item.file_name);
+                    if !note.is_empty() {
+                        self.catalog.status = note;
+                    }
+                }
+            }
+            Some(Action::DeleteRenderedReplay(idx)) => {
+                if self.catalog.rendered_replay_delete_confirm == Some(idx) {
+                    if let Some(item) = self.catalog.rendered_replays.get(idx) {
+                        let name = item.display_name.clone();
+                        match horizon_client::replay::delete_rendered_replay(&item.path) {
+                            Ok(()) => {
+                                self.catalog.refresh_replays(&self.home);
+                                self.catalog.status = format!("Deleted rendered replay: {name}");
+                            }
+                            Err(err) => {
+                                self.error = Some(format!("Delete failed: {err}"));
+                            }
+                        }
+                    }
+                    self.catalog.rendered_replay_delete_confirm = None;
+                } else {
+                    self.catalog.rendered_replay_delete_confirm = Some(idx);
+                    self.catalog.status =
+                        "Tap Delete again to confirm removing this rendered MP4.".into();
+                }
+            }
+            Some(Action::PlayReplay(idx)) => {
+                if let Some(item) = self.catalog.replays.get(idx) {
+                    self.pending_replay = Some(item.path.clone());
+                    self.action(events)?;
+                }
+            }
+            Some(Action::DeleteReplay(idx)) => {
+                if self.catalog.replay_delete_confirm == Some(idx) {
+                    if let Some(item) = self.catalog.replays.get(idx) {
+                        let name = item.display_name.clone();
+                        match horizon_client::replay::delete_replay(&item.path) {
+                            Ok(()) => {
+                                self.catalog.refresh_replays(&self.home);
+                                self.catalog.status = format!("Deleted replay: {name}");
+                            }
+                            Err(err) => {
+                                self.error = Some(format!("Delete failed: {err}"));
+                            }
+                        }
+                    }
+                    self.catalog.replay_delete_confirm = None;
+                } else {
+                    self.catalog.replay_delete_confirm = Some(idx);
+                    self.catalog.status = "Tap Delete again to confirm removing this .mcpr file.".into();
+                }
+            }
+            Some(Action::ReplayToggleAutoSp) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                horizon_client::replay::update_settings(&game_home, |s| {
+                    s.auto_record_sp = !s.auto_record_sp
+                });
+            }
+            Some(Action::ReplayToggleAutoMp) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                horizon_client::replay::update_settings(&game_home, |s| {
+                    s.auto_record_mp = !s.auto_record_mp
+                });
+            }
+            Some(Action::ReplayToggleRecordSelf) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                horizon_client::replay::update_settings(&game_home, |s| {
+                    s.record_self = !s.record_self
+                });
+            }
             Some(Action::WardrobeKind(cape)) => {
                 self.wardrobe.set_tab(cape);
                 self.catalog.scroll = 0.0;
             }
-            Some(Action::WardrobeSelect(index)) => self.wardrobe.select(index),
+            Some(Action::WardrobeSelect(index)) => self
+                .wardrobe
+                .select_and_sync(index, &self.catalog.config.microsoft_client_id),
             Some(Action::WardrobeImport) => self.wardrobe.import(),
             Some(Action::WardrobeCloud) => self
                 .wardrobe
@@ -7154,7 +11710,9 @@ impl Launcher {
                 Some(wardrobe::CloudAction::Cape(index)),
             ),
             Some(Action::WardrobeUseCloud) => self.wardrobe.use_cloud(),
-            Some(Action::WardrobeModel) => self.wardrobe.model(),
+            Some(Action::WardrobeModel) => self
+                .wardrobe
+                .model_and_sync(&self.catalog.config.microsoft_client_id),
             Some(Action::WardrobeRotate(direction)) => {
                 self.wardrobe.camera.rotate(-direction as f32 * 25.0, 0.0);
                 self.wardrobe.preview();
@@ -7165,7 +11723,9 @@ impl Launcher {
                     .zoom(if inward { 1.15 } else { 1.0 / 1.15 });
                 self.wardrobe.preview();
             }
-            Some(Action::WardrobeHideCape) => self.wardrobe.hide_cape(),
+            Some(Action::WardrobeHideCape) => self
+                .wardrobe
+                .hide_cape_and_sync(&self.catalog.config.microsoft_client_id),
             Some(Action::Search) => {
                 crate::platform::hide();
                 self.catalog.offset = 0;
@@ -7213,6 +11773,13 @@ impl Launcher {
                     "installed_search" => &self.catalog.installed_query,
                     "compiler_query" => &self.catalog.compiler_query,
                     "fm_rename" | "fm_new_folder" => &self.catalog.fm_input_text,
+                    "add_server_name" => &self.catalog.add_server_name,
+                    "add_server_ip" => &self.catalog.add_server_ip,
+                    "world_search_query" => &self.catalog.world_search_query,
+                    "music_query" => &self.catalog.music_query,
+                    "skin_online_search" => &self.catalog.skin_online_query,
+                    "exclusives_pw" => &self.skin_online.password_input,
+                    "music_new_playlist" => &self.catalog.music_new_playlist_name,
                     _ => &self.catalog.query,
                 };
                 crate::platform::show(initial);
@@ -7253,6 +11820,7 @@ impl Launcher {
                     if self.catalog.offset + crate::catalog::CATALOG_PAGE_SIZE < total {
                         self.catalog.offset += crate::catalog::CATALOG_PAGE_SIZE;
                         self.catalog.scroll = 0.0;
+                        self.catalog.fetch_icons(&self.home);
                     }
                 } else if self.catalog.results.len() >= crate::catalog::CATALOG_PAGE_SIZE {
                     self.catalog.offset += crate::catalog::CATALOG_PAGE_SIZE;
@@ -7270,40 +11838,122 @@ impl Launcher {
                                 == crate::shader_catalog::Origin::Horizon);
                     if !is_horizon_paged {
                         self.catalog.search(&self.home);
+                    } else {
+                        self.catalog.fetch_icons(&self.home);
                     }
                 }
             }
             Some(Action::EquipWallpaper(i)) => {
-                if self.wallpaper_worker.is_none() && let Some(item) = crate::wallpapers::WALLPAPERS.get(i)
-                    && let Some(path) = crate::wallpapers::path(&self.home, i)
-                    && (i == crate::wallpapers::DEFAULT_INDEX || std::fs::metadata(path).is_ok_and(|m| m.len() == item.size))
+                if self.wallpaper_downloaded.get(i).copied().unwrap_or(false)
+                    || crate::wallpapers::is_downloaded(&self.home, i)
                 {
-                    self.catalog.config.wallpaper_index = Some(i);
-                    self.wallpaper_has_frame = false;
-                    self.catalog.config.save(&self.home)?;
-                    self.wallpaper_color = None;
-                    self.wallpaper_status = format!("Equipped {}", item.name);
-                    self.start_wallpaper();
+                    if i < self.wallpaper_downloaded.len() {
+                        self.wallpaper_downloaded[i] = true;
+                    }
+                    self.equip_wallpaper(i)?;
+                } else {
+                    if i < self.wallpaper_downloaded.len() {
+                        self.wallpaper_downloaded[i] = false;
+                    }
+                    if self.wallpaper_worker.is_none() {
+                        self.begin_wallpaper_download(i);
+                    } else if self.wallpaper_downloading != Some(i) {
+                        self.wallpaper_queued_download = Some(i);
+                        self.wallpaper_status = format!(
+                            "Queued {} after current download...",
+                            crate::wallpapers::WALLPAPERS[i].name
+                        );
+                    }
                 }
             }
             Some(Action::ClearWallpaper) => {
                 crate::native_ime::wallpaper_stop();
+                self.catalog.config.custom_wallpaper_path = None;
+                self.catalog.config.custom_wallpaper_is_video = false;
+                self.custom_photo_rgba = None;
+                self.custom_photo_loaded_path = None;
+                self.custom_photo_dirty = false;
+                self.custom_poster = None;
+                self.custom_poster_dirty = false;
+                self.bg_poster = None;
+                self.bg_poster_dirty = true;
+                self.bg_poster_requested = None;
+                self.bg_poster_worker = None;
                 self.catalog.config.wallpaper_index = None;
+                self.catalog.config.use_wallpaper_background = true;
                 self.catalog.config.save(&self.home)?;
                 self.wallpaper_has_frame = false;
-                self.wallpaper_color = None;
+                self.wallpaper_queued_download = None;
+                if let Some((base, accent)) =
+                    self.wallpaper_preview_palettes[crate::wallpapers::DEFAULT_INDEX]
+                {
+                    self.wallpaper_color = Some(base);
+                    self.wallpaper_accent = Some(accent);
+                } else {
+                    self.wallpaper_color = None;
+                    self.wallpaper_accent = None;
+                }
                 self.wallpaper_status = "Peaceful greenhouse selected".into();
                 self.start_wallpaper();
             }
-            Some(Action::OpenWallpapers) => { self.wallpapers_open = true; }
-            Some(Action::CloseWallpapers) => { self.wallpapers_open = false; }
+            Some(Action::UploadCustomWallpaper) => {
+                let dir = self.home.join("custom-wallpapers");
+                let _ = std::fs::create_dir_all(&dir);
+                self.custom_wallpaper_known.clear();
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_file() {
+                            self.custom_wallpaper_known.insert(p);
+                        }
+                    }
+                }
+                match crate::documents::begin_into_dir(dir) {
+                    Ok(()) => {
+                        self.awaiting_custom_wallpaper = true;
+                        self.wallpaper_status = "Choose a photo or video in Android Files...".into();
+                    }
+                    Err(e) => {
+                        self.awaiting_custom_wallpaper = false;
+                        self.wallpaper_status = e;
+                    }
+                }
+            }
+            Some(Action::UiOpacityDelta(delta)) => {
+                let cur = self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0);
+                let next = (cur + f32::from(delta) * 0.05).clamp(0.10, 1.0);
+                let rounded = (next * 100.0).round() / 100.0;
+                self.catalog.config.theme.ui_opacity = rounded;
+                self.catalog.config.theme.sanitize();
+                let resolved = self.catalog.config.theme.resolve();
+                horizon_client::ui_theme::set_active_theme(resolved);
+                self.catalog.config.save(&self.home)?;
+            }
+            Some(Action::OpenWallpapers) => {
+                self.wallpapers_open = true;
+                self.refresh_wallpaper_downloads();
+                self.ensure_wallpaper_previews();
+            }
+            Some(Action::CloseWallpapers) => {
+                self.wallpapers_open = false;
+            }
+            Some(Action::ToggleHideUi) => {
+                self.hide_ui = !self.hide_ui;
+            }
             Some(Action::DownloadWallpaper(i)) => {
-                if self.wallpaper_worker.is_none() && i < crate::wallpapers::WALLPAPERS.len() {
-                    let home = self.home.clone();
-                    let (sender, receiver) = std::sync::mpsc::channel();
-                    self.wallpaper_worker = Some(receiver);
-                    self.wallpaper_status = format!("Downloading {}...", crate::wallpapers::WALLPAPERS[i].name);
-                    std::thread::spawn(move || { let _ = sender.send(crate::wallpapers::download(&home, i)); });
+                if i < crate::wallpapers::WALLPAPERS.len() {
+                    if crate::wallpapers::is_downloaded(&self.home, i) {
+                        self.wallpaper_downloaded[i] = true;
+                        self.equip_wallpaper(i)?;
+                    } else if self.wallpaper_worker.is_none() {
+                        self.begin_wallpaper_download(i);
+                    } else if self.wallpaper_downloading != Some(i) {
+                        self.wallpaper_queued_download = Some(i);
+                        self.wallpaper_status = format!(
+                            "Queued {} after current download...",
+                            crate::wallpapers::WALLPAPERS[i].name
+                        );
+                    }
                 }
             }
             Some(Action::SceneGyro(direction)) => {
@@ -7315,10 +11965,16 @@ impl Launcher {
             Some(Action::Renderer) => self.open_chooser(chooser::Kind::Renderer),
             Some(Action::RenderScale) => self.open_chooser(chooser::Kind::RenderScale),
             Some(Action::ChooseRenderScale(scale)) => {
+                let pct = scale.percent();
                 self.catalog.config.render_scale = scale;
                 self.catalog.config.save(&self.home)?;
                 self.chooser = None;
-                crate::display::set_scale(scale);
+                self.modify_game_settings(|s| {
+                    s.horizon.resolution_scale = pct;
+                });
+                self.modify_touch_settings(|ts| {
+                    ts.resolution_scale_percent = pct;
+                });
             }
             Some(Action::Orientation) => self.open_chooser(chooser::Kind::Orientation),
             Some(Action::InputHost) => self.open_chooser(chooser::Kind::InputHost),
@@ -7350,8 +12006,15 @@ impl Launcher {
                 self.catalog.config.profile = profile;
                 self.catalog.config.save(&self.home)?;
                 self.catalog.refresh(&self.home);
+                self.discord_presence_enabled = horizon_client::settings::Settings::load(
+                    &self.catalog.config.game_home(&self.home).join("options.txt"),
+                )
+                .extras
+                .discord_presence;
+                self.sync_discord_presence();
                 self.chooser = None;
             }
+            Some(Action::ChooserHighlight(_)) | Some(Action::ChooserConfirm) => {}
             Some(Action::Dismiss) => {
                 self.exit_confirmation = false;
                 self.chooser = None;
@@ -7410,6 +12073,28 @@ impl Launcher {
                 }
                 .into();
             }
+            Some(Action::ToggleDiscordPresence) => {
+                let mut next = false;
+                self.modify_game_settings(|s| {
+                    s.extras.discord_presence = !s.extras.discord_presence;
+                    next = s.extras.discord_presence;
+                });
+                self.discord_presence_enabled = next;
+                if next {
+                    crate::discord_presence_android::install(false);
+                    horizon_client::discord_presence::start(true, false);
+                    self.sync_discord_presence();
+                    self.catalog.status =
+                        "Discord Rich Presence enabled (shows live status & server on Discord)."
+                            .into();
+                } else {
+                    horizon_client::discord_presence::set(
+                        horizon_client::discord_presence::Status::Off,
+                    );
+                    horizon_client::discord_presence::stop();
+                    self.catalog.status = "Discord Rich Presence disabled.".into();
+                }
+            }
             Some(Action::ExportDiagnostics) if self.diagnostic_export.is_none() => {
                 let home = self.home.clone();
                 let (sender, receiver) = mpsc::channel();
@@ -7445,6 +12130,9 @@ impl Launcher {
             }
             Some(Action::SelectThemePreset(preset)) => {
                 self.catalog.config.theme.apply_preset(preset);
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
@@ -7465,8 +12153,12 @@ impl Launcher {
                 self.catalog.status = format!("Switched to {}.", appearance.label());
             }
             Some(Action::SetThemeBackgroundMode(mode)) => {
-                let was_custom = self.catalog.config.theme.background_mode
-                    == horizon_client::ui_theme::BackgroundMode::Custom;
+                let was_custom = !self.catalog.config.use_wallpaper_background
+                    && self.catalog.config.theme.background_mode
+                        == horizon_client::ui_theme::BackgroundMode::Custom;
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.background_mode = mode;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
@@ -7489,6 +12181,9 @@ impl Launcher {
                 }
             }
             Some(Action::SetGradientDirection(dir)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.gradient_direction = dir;
                 self.catalog.config.theme.background_mode =
                     horizon_client::ui_theme::BackgroundMode::Gradient;
@@ -7498,6 +12193,9 @@ impl Launcher {
                 self.catalog.status = format!("Gradient direction set to {}.", dir.label());
             }
             Some(Action::ToggleGradientThreeStops) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.use_three_stops =
                     !self.catalog.config.theme.use_three_stops;
                 self.catalog.config.theme.background_mode =
@@ -7507,6 +12205,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::StepGradientMidPos(dir)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 let cur = self.catalog.config.theme.gradient_mid_pos;
                 let next = if dir >= 0 {
                     if cur < 0.35 {
@@ -7537,6 +12238,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::SelectBgSwatch(rgb)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.custom_bg_hex =
                     horizon_client::ui_theme::format_hex_color(rgb);
                 self.catalog.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
@@ -7547,6 +12251,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::SelectGradStartSwatch(rgb)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.gradient_start_hex =
                     horizon_client::ui_theme::format_hex_color(rgb);
                 self.catalog.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
@@ -7557,6 +12264,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::SelectGradEndSwatch(rgb)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.gradient_end_hex =
                     horizon_client::ui_theme::format_hex_color(rgb);
                 self.catalog.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
@@ -7566,13 +12276,32 @@ impl Launcher {
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
             }
+            Some(Action::ToggleWallpaperBackground) => {
+                self.catalog.config.use_wallpaper_background =
+                    !self.catalog.config.use_wallpaper_background;
+                self.anim.trigger_theme_pulse();
+                self.catalog.config.save(&self.home)?;
+                if self.catalog.config.use_wallpaper_background {
+                    self.start_wallpaper();
+                    self.catalog.status = "Live wallpaper background enabled.".into();
+                } else {
+                    crate::native_ime::wallpaper_stop();
+                    self.wallpaper_has_frame = false;
+                    self.catalog.status = format!(
+                        "Using {} theme background.",
+                        self.catalog.config.theme.background_mode.label()
+                    );
+                }
+            }
             Some(Action::ResetTheme) => {
                 self.catalog.config.theme =
                     horizon_client::ui_theme::LauncherThemeConfig::default();
+                self.catalog.config.use_wallpaper_background = true;
+                self.start_wallpaper();
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = "Theme reset to Horizon default (Obsidian Violet).".into();
+                self.catalog.status = "Theme reset to classic adaptive glass over live wallpaper.".into();
             }
             Some(Action::SkipIntro) => {
                 self.anim.intro_done = true;
@@ -7925,24 +12654,461 @@ impl Launcher {
                         crate::updater::trigger_install(&path);
                     }
                     crate::updater::UpdateStatus::Error(_) => {
-                        if let Some(info) = self.catalog.update_info.clone() {
+                        if let Some(apk) = crate::updater::last_downloaded_path() {
+                            crate::updater::trigger_install(&apk);
+                        } else if let Some(info) = self
+                            .catalog
+                            .update_info
+                            .clone()
+                            .or_else(crate::updater::last_release_info)
+                        {
+                            crate::updater::download_and_install_in_background(
+                                info,
+                                self.home.clone(),
+                            );
+                        } else {
+                            crate::updater::check_manual_in_background();
+                        }
+                    }
+                    _ => {
+                        if let Some(info) = self
+                            .catalog
+                            .update_info
+                            .clone()
+                            .or_else(crate::updater::last_release_info)
+                        {
                             crate::updater::download_and_install_in_background(
                                 info,
                                 self.home.clone(),
                             );
                         }
                     }
-                    _ => {}
+                }
+                if !matches!(crate::updater::get_status(), crate::updater::UpdateStatus::Error(_)) {
+                    self.catalog.update_ui_open = false;
+                    self.catalog.status = "Opened official update download in your browser.".into();
                 }
             }
             Some(Action::CheckForUpdates) => {
                 self.catalog.status = "Checking for updates...".into();
-                crate::updater::check_in_background();
+                crate::updater::check_manual_in_background();
+            }
+            Some(Action::OpenOwnerGitHub) => {
+                if !crate::platform::open_url(crate::updater::OWNER_GITHUB_URL) {
+                    self.catalog.status = "Could not open GitHub link on this device.".into();
+                }
             }
             Some(Action::FmCloseModal) => {
                 self.catalog.fm_modal = None;
                 self.catalog.editing = None;
                 crate::platform::hide();
+            }
+            Some(Action::OpenMusic) => {
+                if self.catalog.page != Page::Music {
+                    self.catalog.music_return_page = self.catalog.page;
+                }
+                self.catalog.page = Page::Music;
+                self.catalog.scroll = 0.0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.sync_discord_presence();
+                if !self.catalog.music_fetched_initial {
+                    self.catalog.search_music(&self.home);
+                }
+            }
+            Some(Action::CloseMusic) => {
+                self.catalog.music_save_modal = None;
+                self.catalog.music_sort_modal = false;
+                self.catalog.music_downloads_modal = false;
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.page = self.catalog.music_return_page;
+                self.catalog.scroll = 0.0;
+                self.anim.trigger_page_transition();
+                self.sync_discord_presence();
+            }
+            Some(Action::OpenSkinOnline) => {
+                self.login.hide();
+                if self.catalog.page != Page::SkinOnline {
+                    self.catalog.skin_online_return_page = self.catalog.page;
+                }
+                self.catalog.page = Page::SkinOnline;
+                self.catalog.scroll = 0.0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.refresh_wardrobe_account();
+                self.skin_online.open_initial();
+                self.sync_discord_presence();
+            }
+            Some(Action::CloseSkinOnline) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.page = self.catalog.skin_online_return_page;
+                self.catalog.scroll = 0.0;
+                self.anim.trigger_page_transition();
+                self.sync_discord_presence();
+            }
+            Some(Action::SkinOnlineTab(capes)) => {
+                let tab = if capes {
+                    super::skin_online::Tab::Capes
+                } else {
+                    super::skin_online::Tab::Skins
+                };
+                self.skin_online.set_tab(tab, &self.catalog.skin_online_query);
+                if capes && (self.wardrobe.camera.yaw < 70.0 || self.wardrobe.camera.yaw > 290.0) {
+                    self.wardrobe.camera.yaw = 155.0;
+                    self.wardrobe.camera.pitch = -6.0;
+                    self.wardrobe.preview();
+                } else if !capes && self.wardrobe.camera.yaw >= 90.0 && self.wardrobe.camera.yaw <= 270.0 {
+                    self.wardrobe.camera.yaw = 335.0;
+                    self.wardrobe.camera.pitch = -8.0;
+                    self.wardrobe.preview();
+                }
+            }
+            Some(Action::SkinOnlineSkinCategory(cat)) => {
+                self.skin_online.skin_cat = cat;
+                self.skin_online.page = 1;
+                self.skin_online.scroll = 0.0;
+                self.skin_online.fetch_current(self.catalog.skin_online_query.clone());
+            }
+            Some(Action::SkinOnlineCapeFilter(filter)) => {
+                self.skin_online.cape_filter = filter;
+                self.skin_online.scroll = 0.0;
+            }
+            Some(Action::SkinOnlineCapeSource(source)) => {
+                self.skin_online.cape_source = source;
+                self.skin_online.scroll = 0.0;
+            }
+            Some(Action::SkinOnlineSearch) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.skin_online.search(self.catalog.skin_online_query.clone());
+            }
+            Some(Action::SkinOnlineRefresh) => {
+                self.skin_online.fetch_current(self.catalog.skin_online_query.clone());
+            }
+            Some(Action::SkinOnlinePage(delta)) => {
+                self.skin_online.next_page(delta, &self.catalog.skin_online_query);
+            }
+            Some(Action::SkinOnlineEquip(index)) => {
+                let client_id = self.catalog.config.microsoft_client_id.clone();
+                self.skin_online.equip_item(index, &mut self.wardrobe, &client_id);
+            }
+            Some(Action::SkinOnlineToggleWavey) => {
+                self.wardrobe.toggle_wavey_capes();
+            }
+            Some(Action::SkinOnlineCycleFps) => {
+                self.wardrobe.cycle_cape_fps();
+            }
+            Some(Action::SkinOnlineExclusivesOpen) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                if self.skin_online.open_exclusives() {
+                    if self.wardrobe.camera.yaw < 70.0 || self.wardrobe.camera.yaw > 290.0 {
+                        self.wardrobe.camera.yaw = 155.0;
+                        self.wardrobe.camera.pitch = -6.0;
+                        self.wardrobe.preview();
+                    }
+                }
+            }
+            Some(Action::SkinOnlineExclusivesUnlockPrompt(idx)) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.skin_online.open_cape_password_prompt(idx);
+            }
+            Some(Action::SkinOnlineExclusivesSubmitPassword) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                if self.skin_online.submit_password()
+                    && self.skin_online.tab == super::skin_online::Tab::Exclusives
+                    && (self.wardrobe.camera.yaw < 70.0 || self.wardrobe.camera.yaw > 290.0)
+                {
+                    self.wardrobe.camera.yaw = 155.0;
+                    self.wardrobe.camera.pitch = -6.0;
+                    self.wardrobe.preview();
+                }
+            }
+            Some(Action::SkinOnlineExclusivesCancelPassword) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.skin_online.cancel_password_modal();
+            }
+            Some(Action::SkinOnlineExclusivesToggleShowPassword) => {
+                self.skin_online.password_show = !self.skin_online.password_show;
+            }
+            Some(Action::MusicTab(playlists_tab)) => {
+                self.catalog.music_tab_playlists = playlists_tab;
+                self.catalog.scroll = 0.0;
+                if playlists_tab {
+                    horizon_client::internet_music::invalidate_offline_cache();
+                    self.catalog.fetch_music_icons(&self.home);
+                }
+            }
+            Some(Action::MusicSearch) => {
+                self.catalog.music_tab_playlists = false;
+                self.catalog.music_page = 0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.search_music(&self.home);
+            }
+            Some(Action::MusicQuickQuery(q)) => {
+                self.catalog.music_query = q.to_owned();
+                self.catalog.music_tab_playlists = false;
+                self.catalog.music_page = 0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.search_music(&self.home);
+            }
+            Some(Action::MusicSelectGenre(chip)) => {
+                if chip.eq_ignore_ascii_case("Trending") {
+                    self.catalog.music_genre = None;
+                } else if self
+                    .catalog
+                    .music_genre
+                    .as_deref()
+                    .is_some_and(|g| g.eq_ignore_ascii_case(chip))
+                {
+                    self.catalog.music_genre = None;
+                } else {
+                    self.catalog.music_genre = Some(chip.to_owned());
+                }
+                self.catalog.music_tab_playlists = false;
+                self.catalog.music_page = 0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.search_music(&self.home);
+            }
+            Some(Action::MusicOpenSort) => {
+                self.catalog.music_sort_modal = true;
+                self.catalog.music_downloads_modal = false;
+                self.catalog.music_save_modal = None;
+                self.catalog.editing = None;
+                crate::platform::hide();
+            }
+            Some(Action::MusicCloseSort) => {
+                self.catalog.music_sort_modal = false;
+            }
+            Some(Action::MusicSetSort(sort)) => {
+                self.catalog.music_sort = sort;
+                self.catalog.music_sort_modal = false;
+                self.catalog.music_page = 0;
+                self.catalog.search_music(&self.home);
+            }
+            Some(Action::MusicPrevPage) => {
+                if self.catalog.music_page > 0 {
+                    self.catalog.music_page -= 1;
+                    self.catalog.search_music(&self.home);
+                }
+            }
+            Some(Action::MusicNextPage) => {
+                if self.catalog.music_has_next {
+                    self.catalog.music_page += 1;
+                    self.catalog.search_music(&self.home);
+                }
+            }
+            Some(Action::MusicDownloadResult(idx)) => {
+                if let Some(track) = self.catalog.music_results.get(idx).cloned() {
+                    if horizon_client::internet_music::is_track_downloaded(&track) {
+                        self.catalog.music_status =
+                            format!("Already downloaded \"{}\"", track.title);
+                    } else {
+                        self.catalog.music_status =
+                            format!("Downloading \"{}\"...", track.title);
+                        horizon_client::internet_music::start_download_track(track);
+                    }
+                }
+            }
+            Some(Action::MusicOpenDownloads) => {
+                self.catalog.music_downloads_modal = true;
+                self.catalog.music_sort_modal = false;
+                self.catalog.music_save_modal = None;
+                self.catalog.editing = None;
+                crate::platform::hide();
+            }
+            Some(Action::MusicCloseDownloads) => {
+                self.catalog.music_downloads_modal = false;
+            }
+            Some(Action::MusicClearFinishedDownloads) => {
+                horizon_client::internet_music::dismiss_finished_downloads();
+            }
+            Some(Action::MusicPlayResult(idx)) => {
+                if !self.catalog.music_results.is_empty() && idx < self.catalog.music_results.len() {
+                    horizon_client::internet_music::play_queue(
+                        &self.catalog.music_results,
+                        idx,
+                        "",
+                    );
+                    self.sync_discord_presence();
+                }
+            }
+            Some(Action::MusicSelectPlaylist(idx)) => {
+                let pls = horizon_client::internet_music::playlists();
+                if let Some(pl) = pls.get(idx) {
+                    self.catalog.music_selected_playlist = Some(pl.name.clone());
+                    self.catalog.scroll = 0.0;
+                }
+            }
+            Some(Action::MusicPlayPlaylistTrack(idx)) => {
+                let pls = horizon_client::internet_music::playlists();
+                let selected = self
+                    .catalog
+                    .music_selected_playlist
+                    .clone()
+                    .filter(|n| pls.iter().any(|p| p.name == *n))
+                    .or_else(|| pls.first().map(|p| p.name.clone()))
+                    .unwrap_or_else(|| "Favorites".to_owned());
+                horizon_client::internet_music::play_playlist(&selected, idx);
+                self.sync_discord_presence();
+            }
+            Some(Action::MusicPlaySelectedPlaylist) => {
+                let pls = horizon_client::internet_music::playlists();
+                let selected = self
+                    .catalog
+                    .music_selected_playlist
+                    .clone()
+                    .filter(|n| pls.iter().any(|p| p.name == *n))
+                    .or_else(|| pls.first().map(|p| p.name.clone()))
+                    .unwrap_or_else(|| "Favorites".to_owned());
+                if !horizon_client::internet_music::play_playlist(&selected, 0) {
+                    self.catalog.music_status = format!("Playlist \"{selected}\" has no tracks yet.");
+                }
+                self.sync_discord_presence();
+            }
+            Some(Action::MusicDeleteSelectedPlaylist) => {
+                let pls = horizon_client::internet_music::playlists();
+                let selected = self
+                    .catalog
+                    .music_selected_playlist
+                    .clone()
+                    .filter(|n| pls.iter().any(|p| p.name == *n))
+                    .or_else(|| pls.first().map(|p| p.name.clone()))
+                    .unwrap_or_else(|| "Favorites".to_owned());
+                horizon_client::internet_music::delete_playlist(&selected);
+                self.catalog.music_selected_playlist = None;
+                self.catalog.music_status = format!("Deleted playlist \"{selected}\"");
+            }
+            Some(Action::MusicRemoveTrackFromPlaylist(idx)) => {
+                let pls = horizon_client::internet_music::playlists();
+                let selected = self
+                    .catalog
+                    .music_selected_playlist
+                    .clone()
+                    .filter(|n| pls.iter().any(|p| p.name == *n))
+                    .or_else(|| pls.first().map(|p| p.name.clone()))
+                    .unwrap_or_else(|| "Favorites".to_owned());
+                if let Some(pl) = pls.iter().find(|p| p.name == selected)
+                    && let Some(track) = pl.tracks.get(idx)
+                {
+                    horizon_client::internet_music::remove_track_from_playlist(&selected, &track.id);
+                }
+            }
+            Some(Action::MusicOpenSaveResult(idx)) => {
+                if let Some(track) = self.catalog.music_results.get(idx).cloned() {
+                    self.catalog.music_save_modal = Some(track);
+                }
+            }
+            Some(Action::MusicOpenSavePlaylistTrack(idx)) => {
+                let pls = horizon_client::internet_music::playlists();
+                let selected = self
+                    .catalog
+                    .music_selected_playlist
+                    .clone()
+                    .filter(|n| pls.iter().any(|p| p.name == *n))
+                    .or_else(|| pls.first().map(|p| p.name.clone()))
+                    .unwrap_or_else(|| "Favorites".to_owned());
+                if let Some(pl) = pls.iter().find(|p| p.name == selected)
+                    && let Some(track) = pl.tracks.get(idx).cloned()
+                {
+                    self.catalog.music_save_modal = Some(track);
+                }
+            }
+            Some(Action::MusicCloseSave) => {
+                self.catalog.music_save_modal = None;
+                self.catalog.editing = None;
+                crate::platform::hide();
+            }
+            Some(Action::MusicAddToPlaylist(idx)) => {
+                let pls = horizon_client::internet_music::playlists();
+                if let Some(pl) = pls.get(idx)
+                    && let Some(track) = self.catalog.music_save_modal.take()
+                {
+                    match horizon_client::internet_music::add_track_to_playlist(&pl.name, track) {
+                        Ok(true) => {
+                            self.catalog.music_status = format!("Added song to \"{}\"", pl.name);
+                        }
+                        Ok(false) => {
+                            self.catalog.music_status =
+                                format!("Already in \"{}\"", pl.name);
+                        }
+                        Err(e) => self.catalog.music_status = e,
+                    }
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                }
+            }
+            Some(Action::MusicCreatePlaylist) => {
+                let name = self.catalog.music_new_playlist_name.trim().to_owned();
+                match horizon_client::internet_music::create_playlist(&name) {
+                    Ok(created) => {
+                        self.catalog.music_selected_playlist = Some(created.clone());
+                        self.catalog.music_new_playlist_name.clear();
+                        self.catalog.music_status = format!("Created playlist \"{created}\"");
+                        self.catalog.editing = None;
+                        crate::platform::hide();
+                    }
+                    Err(e) => self.catalog.music_status = e,
+                }
+            }
+            Some(Action::MusicCreateAndAdd) => {
+                let name = self.catalog.music_new_playlist_name.trim().to_owned();
+                match horizon_client::internet_music::create_playlist(&name) {
+                    Ok(created) => {
+                        if let Some(track) = self.catalog.music_save_modal.take() {
+                            let _ = horizon_client::internet_music::add_track_to_playlist(
+                                &created, track,
+                            );
+                            self.catalog.music_status =
+                                format!("Created \"{created}\" and saved song");
+                        }
+                        self.catalog.music_selected_playlist = Some(created);
+                        self.catalog.music_new_playlist_name.clear();
+                        self.catalog.editing = None;
+                        crate::platform::hide();
+                    }
+                    Err(e) => self.catalog.music_status = e,
+                }
+            }
+            Some(Action::MusicTogglePause) => {
+                horizon_client::internet_music::toggle_pause();
+                self.sync_discord_presence();
+            }
+            Some(Action::MusicNext) => {
+                horizon_client::internet_music::next_track();
+                self.sync_discord_presence();
+            }
+            Some(Action::MusicPrev) => {
+                horizon_client::internet_music::prev_track();
+                self.sync_discord_presence();
+            }
+            Some(Action::MusicSeekBy(delta)) => {
+                horizon_client::internet_music::seek_by_ms(delta);
+            }
+            Some(Action::MusicSeekFrac(frac)) => {
+                let snap = horizon_client::internet_music::snapshot();
+                if snap.duration_ms > 0 {
+                    let target = ((snap.duration_ms as f32) * frac.clamp(0.0, 1.0)) as u64;
+                    horizon_client::internet_music::seek_to_ms(target);
+                }
+            }
+            Some(Action::MusicToggleMute) => {
+                horizon_client::internet_music::toggle_mute();
+            }
+            Some(Action::MusicStepVolume(delta)) => {
+                let cur = horizon_client::internet_music::volume();
+                horizon_client::internet_music::set_volume(cur + delta);
+            }
+            Some(Action::MusicToggleDisableVanilla) => {
+                horizon_client::internet_music::toggle_vanilla_music_disabled();
             }
             None => {}
         }
@@ -7994,6 +13160,7 @@ impl Launcher {
         } else {
             let _ = t.save_to(&game_home.join("horizon-touch.json"));
         }
+        self.mouse_touch = t;
     }
 
     fn apply_slider_fraction(&mut self, action: Action, frac: f32) {
@@ -8004,7 +13171,6 @@ impl Launcher {
                 let scale = crate::display::RenderScale::new(next_pct);
                 self.catalog.config.render_scale = scale;
                 let _ = self.catalog.config.save(&self.home);
-                crate::display::set_scale(scale);
                 self.modify_game_settings(|s| {
                     s.horizon.resolution_scale = next_pct;
                 });
@@ -8042,9 +13208,22 @@ impl Launcher {
                     ts.virtual_mouse_pointer_scale = v.clamp(0.50, 2.0)
                 });
             }
+            Action::PointerOpacityDelta(_) => {
+                let v = ((0.15 + t * 0.85) * 100.0).round() / 100.0;
+                self.modify_touch_settings(|ts| {
+                    ts.virtual_mouse_opacity = v.clamp(0.15, 1.0)
+                });
+            }
             Action::GyroSensDelta(_) => {
                 let v = ((0.10 + t * 2.90) * 100.0).round() / 100.0;
                 self.modify_touch_settings(|ts| ts.gyro_sensitivity = v.clamp(0.10, 3.0));
+            }
+            Action::UiOpacityDelta(_) => {
+                let v = ((0.10 + t * 0.90) * 100.0).round() / 100.0;
+                self.catalog.config.theme.ui_opacity = v.clamp(0.10, 1.0);
+                self.catalog.config.theme.sanitize();
+                horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
+                let _ = self.catalog.config.save(&self.home);
             }
             _ => {}
         }
@@ -8060,6 +13239,28 @@ impl Launcher {
 
     pub(super) fn touch_event(&mut self, events: &ActiveEventLoop, t: Touch) -> Result<()> {
         let point = [t.location.x as f32 / self.ui_density(), t.location.y as f32 / self.ui_density()];
+        if self.tutorial.active && !self.tutorial.closing {
+            self.focus = None;
+            self.pending_focus = None;
+            self.cursor = (t.location.x, t.location.y);
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            match t.phase {
+                TouchPhase::Started => {
+                    self.drag = Some(super::gesture::Drag::new(t.location.x, t.location.y));
+                }
+                TouchPhase::Ended => {
+                    let _ = self.drag.take();
+                    self.handle_tutorial_tap(point[0], point[1]);
+                }
+                TouchPhase::Cancelled => {
+                    self.drag = None;
+                }
+                TouchPhase::Moved => {}
+            }
+            return Ok(());
+        }
         let on_control = t.phase == winit::event::TouchPhase::Started && self.targets.iter().any(|(r, _)|
             point[0] >= r[0] && point[0] < r[0] + r[2] && point[1] >= r[1] && point[1] < r[1] + r[3]);
         if !on_control && !self.login.visible
@@ -8111,7 +13312,13 @@ impl Launcher {
                 if let Some(ed) = &mut tc.editor
                     && std::mem::take(&mut ed.keyboard_request)
                 {
-                    let text = if ed.editing_save_desc {
+                    let text = if ed.picker_step != horizon_client::touch::PickerStep::None
+                        || ed.key_picker
+                    {
+                        String::new()
+                    } else if ed.editing_button_label {
+                        ed.button_label_input.clone()
+                    } else if ed.editing_save_desc {
                         ed.save_desc_input.clone()
                     } else {
                         ed.save_name_input.clone()
@@ -8173,8 +13380,17 @@ impl Launcher {
                         if drag.moved {
                             if let Some(chooser) = &mut self.chooser {
                                 chooser.scroll = (chooser.scroll + delta).max(0.0);
+                            } else if self.wallpapers_open {
+                                if self.list_view.is_some_and(|view| {
+                                    let oy = drag.origin_y() / density_f64;
+                                    oy >= view[0] as f64 && oy <= view[1] as f64
+                                }) {
+                                    self.wallpaper_scroll = (self.wallpaper_scroll + delta).max(0.0);
+                                }
                             } else if let Some(modal) = &mut self.catalog.project_modal {
                                 modal.scroll = (modal.scroll + delta).max(0.0);
+                            } else if self.catalog.page == Page::SkinOnline {
+                                self.skin_online.scroll = (self.skin_online.scroll + delta).max(0.0);
                             } else if self
                                 .list_view
                                 .is_some_and(|view| drag.origin_y() / density_f64 >= view[0] as f64)
@@ -8209,25 +13425,460 @@ impl Launcher {
             }
             return;
         }
-        let editor_typing = self
+        let editor_mode = self
             .control_editor
             .as_ref()
             .and_then(|tc| tc.editor.as_ref())
-            .is_some_and(|ed| ed.save_dialog_open);
-        if self.catalog.editing.is_none() && !editor_typing {
+            .map(|ed| {
+                (
+                    ed.save_dialog_open || ed.editing_button_label,
+                    ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker,
+                )
+            });
+        let (editor_typing, editor_picking) = editor_mode.unwrap_or((false, false));
+        if self.catalog.editing.is_none() && !editor_typing && !editor_picking {
             return;
         }
-        let out = match key.physical_key {
-            PhysicalKey::Code(KeyCode::Backspace) => Some(Output::Backspace),
-            PhysicalKey::Code(KeyCode::Enter) => {
-                crate::platform::hide();
-                Some(Output::Enter)
+        let out = if editor_picking {
+            match key.physical_key {
+                PhysicalKey::Code(code) => Some(Output::Key(code)),
+                _ => key.text.map(|s| Output::Text(s.into())),
             }
-            _ => key.text.map(|s| Output::Text(s.into())),
+        } else {
+            match key.physical_key {
+                PhysicalKey::Code(KeyCode::Backspace) => Some(Output::Backspace),
+                PhysicalKey::Code(KeyCode::Enter) => {
+                    crate::platform::hide();
+                    Some(Output::Enter)
+                }
+                _ => key.text.map(|s| Output::Text(s.into())),
+            }
         };
         if let Some(out) = out {
             self.edit_text(out);
         }
+    }
+
+    pub(super) fn dismiss_dashboard_tutorial(&mut self) {
+        if !self.tutorial.active {
+            return;
+        }
+        self.tutorial.closing = true;
+        self.tutorial.last_tick = std::time::Instant::now();
+        crate::catalog::mark_dashboard_tutorial_done(&self.home, &mut self.catalog.config);
+        if self.catalog.page != Page::Play {
+            self.catalog.page = Page::Play;
+            self.catalog.scroll = 0.0;
+            self.catalog.editing = None;
+            self.anim.trigger_page_transition();
+        }
+    }
+
+    fn tutorial_apply_step_page(&mut self, step: usize) {
+        let target_page = match step {
+            4 => Page::Worlds,
+            5 => Page::Mods,
+            6 => Page::Packs,
+            7 => Page::ControlsStudio,
+            8 => Page::Shaders,
+            9 => Page::Installed,
+            10 => Page::Replays,
+            11 => Page::Skins,
+            12 => Page::Settings,
+            _ => Page::Play,
+        };
+        if target_page == Page::Settings {
+            self.catalog.settings_category = SettingsCategory::Overview;
+        }
+        if self.catalog.page != target_page {
+            self.catalog.page = target_page;
+            self.catalog.scroll = 0.0;
+            self.catalog.editing = None;
+            self.anim.trigger_page_transition();
+            self.sync_discord_presence();
+        }
+    }
+
+    pub(super) fn handle_tutorial_tap(&mut self, px: f32, py: f32) {
+        if !self.tutorial.active || self.tutorial.closing {
+            return;
+        }
+        let [sx, sy, sw, sh] = self.tutorial.skip_rect;
+        let pad = 10.0_f32;
+        if px >= sx - pad && px <= sx + sw + pad && py >= sy - pad && py <= sy + sh + pad {
+            self.dismiss_dashboard_tutorial();
+            return;
+        }
+        if self.tutorial.step + 1 >= DashboardTutorial::STEP_COUNT {
+            self.dismiss_dashboard_tutorial();
+            return;
+        }
+        self.tutorial.step += 1;
+        self.tutorial.card_t = 0.0;
+        self.tutorial.card_vel = 0.0;
+        self.tutorial.last_tick = std::time::Instant::now();
+        self.tutorial_apply_step_page(self.tutorial.step);
+    }
+
+    fn tutorial_step_spec(
+        step: usize,
+        w: f32,
+        full_h: f32,
+        h: f32,
+    ) -> (Icon, &'static str, &'static str, [f32; 4]) {
+        let nav_w = (w - 24.0).min(760.0);
+        let nav_x = (w - nav_w) * 0.5;
+        let nav_y = full_h - 49.0;
+        let nav_h = 42.0;
+        let nav_step = nav_w / 10.0;
+        let content_x = (w * 0.25).max(176.0);
+        let content_w = (w - content_x - 22.0).max(160.0);
+        let content_rect = [
+            content_x - 12.0,
+            54.0,
+            content_w + 22.0,
+            (h - 58.0).max(100.0),
+        ];
+        let play_w = (w * 0.34).clamp(210.0, 310.0);
+        let play_rect = [(w - play_w) * 0.5, h - 46.0, play_w, 40.0];
+        let top_compact = w < 596.0;
+        let utility_rect = if top_compact {
+            let rx2 = (w - 12.0 - 72.0 - 6.0 - 72.0 - 6.0 - 62.0).max(74.0);
+            [rx2 - 4.0, 8.0, (w - 8.0 - rx2 + 4.0).max(120.0), 42.0]
+        } else {
+            [w - 384.0, 8.0, 376.0, 42.0]
+        };
+
+        match step {
+            0 => (
+                Icon::HorizonLogo,
+                "Welcome to Volt Launcher Plus",
+                "Here is a quick interactive tour of every tab and option on your dashboard. Tap anywhere to continue, or tap Skip anytime.",
+                [8.0, 4.0, 206.0, 48.0],
+            ),
+            1 => (
+                Icon::Skins,
+                "Account & Skin Online",
+                "Tap your avatar badge to sign in with Microsoft or Offline mode, and tap Skin Online to browse community skins and capes in 3D.",
+                [8.0, 50.0, 224.0, 44.0],
+            ),
+            2 => (
+                Icon::Music,
+                "Musics, Inventory & Wallpapers",
+                "Stream built-in music playlists, open your Worlds/Servers/Screenshots Inventory, or equip 4K video and custom photo backgrounds.",
+                utility_rect,
+            ),
+            3 => (
+                Icon::Play,
+                "Play & Quick Controls",
+                "Spin your 3D character on the left, adjust Touch layout, Profile, Renderer, Gyroscope, or Keep screen on, then tap Play to launch.",
+                [8.0, h - 86.0, w - 16.0, 82.0],
+            ),
+            4 => (
+                Icon::Folder,
+                "Worlds & Multiplayer Servers",
+                "Jump straight into singleplayer worlds, join featured servers, or save your favorite multiplayer server addresses.",
+                content_rect,
+            ),
+            5 => (
+                Icon::Mods,
+                "Mods Browser",
+                "Search, preview, and install Horizon & Modrinth mods directly in the launcher with automatic version compatibility.",
+                content_rect,
+            ),
+            6 => (
+                Icon::Packs,
+                "Resource Packs",
+                "Discover texture packs, UI overhauls, and audio packs — inspect galleries and install in one tap.",
+                content_rect,
+            ),
+            7 => (
+                Icon::Gamepad,
+                "Controls Studio",
+                "Switch between MCPE and GoyControl layouts, customize touch HUD buttons, and tune virtual mouse or gyro aiming.",
+                content_rect,
+            ),
+            8 => (
+                Icon::Shaders,
+                "Shaders",
+                "Browse and install shader packs tailored for Android Vulkan and OpenGL ES rendering pipelines.",
+                content_rect,
+            ),
+            9 => (
+                Icon::Installed,
+                "Installed & File Manager",
+                "Toggle installed mods, packs, shaders, and bundled Volt+ extras, or manage files directly in the built-in File Manager.",
+                content_rect,
+            ),
+            10 => (
+                Icon::Play,
+                "Replays & Video Export",
+                "Rewatch recorded gameplay in free-cam and render smooth MP4 clips directly on your device.",
+                content_rect,
+            ),
+            11 => (
+                Icon::Skins,
+                "Skins & Capes Wardrobe",
+                "Import local skin files, equip capes, toggle slim or classic arms, and inspect your 3D character from every angle.",
+                content_rect,
+            ),
+            12 => (
+                Icon::Settings,
+                "Settings & Optimization",
+                "Fine-tune Video resolution & Max FPS, Theme presets, Launcher animations, Diagnostics logs, and Experimental performance boosts.",
+                content_rect,
+            ),
+            13 => (
+                Icon::HorizonLogo,
+                "Floating Navigation Dock",
+                "All 10 dashboard tabs live in this responsive bottom dock — switch between Play, Mods, Controls, Replays, and Settings in one tap.",
+                [nav_x - 4.0, nav_y - 3.0, nav_w + 8.0, nav_h + 6.0],
+            ),
+            _ => {
+                let _ = nav_step;
+                (
+                    Icon::Check,
+                    "You Are Ready to Play!",
+                    "That covers every tab and option on your Volt+ dashboard. Tap anywhere to close this guide and jump into Minecraft 26.3.",
+                    [
+                        play_rect[0] - 6.0,
+                        play_rect[1] - 6.0,
+                        play_rect[2] + 12.0,
+                        play_rect[3] + 12.0,
+                    ],
+                )
+            }
+        }
+    }
+
+    fn draw_dashboard_tutorial(
+        &mut self,
+        ui: &mut Ui,
+        w: f32,
+        full_h: f32,
+        h: f32,
+        reveal: f32,
+    ) {
+        if self.catalog.page == Page::Music || self.catalog.page == Page::SkinOnline {
+            return;
+        }
+        if !self.tutorial.started
+            && !crate::catalog::is_dashboard_tutorial_done(&self.home, &self.catalog.config)
+            && self.anim.intro_done
+            && reveal >= 0.98
+            && !self.login.visible
+            && self.chooser.is_none()
+            && !self.exit_confirmation
+            && !self.wallpapers_open
+            && !self.diagnostics_modal_open
+            && self.worker.is_none()
+            && self.road_game.is_none()
+            && self.catalog.project_modal.is_none()
+            && self.catalog.fm_modal.is_none()
+            && self.control_editor.is_none()
+        {
+            let (_, _, _, initial_spot) = Self::tutorial_step_spec(0, w, full_h, h);
+            self.tutorial.start(initial_spot);
+        }
+        if !self.tutorial.active {
+            return;
+        }
+        let (icon, title, body, target_spot) =
+            Self::tutorial_step_spec(self.tutorial.step, w, full_h, h);
+        self.tutorial.step_motion(target_spot);
+        if !self.tutorial.active {
+            return;
+        }
+        if !self.tutorial.closing {
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+        }
+
+        let alpha = self.tutorial.alpha.clamp(0.0, 1.0);
+        let sx = self.tutorial.spot_rect[0].clamp(4.0, (w - 24.0).max(4.0));
+        let sy = self.tutorial.spot_rect[1].clamp(4.0, (full_h - 24.0).max(4.0));
+        let sw = self.tutorial.spot_rect[2].clamp(20.0, (w - sx - 4.0).max(20.0));
+        let sh = self.tutorial.spot_rect[3].clamp(20.0, (full_h - sy - 4.0).max(20.0));
+        let right = sx + sw;
+        let bottom = sy + sh;
+
+        // 4-quad scrim framing the spotlighted dashboard element cleanly.
+        let scrim = horizon_client::hud::rgba(6, 8, 16, (176.0 * alpha).round() as u8);
+        if sy > 0.0 {
+            ui.fill(0.0, 0.0, w, sy, scrim);
+        }
+        if bottom < full_h {
+            ui.fill(0.0, bottom, w, (full_h - bottom).max(0.0), scrim);
+        }
+        if sx > 0.0 {
+            ui.fill(0.0, sy, sx, sh, scrim);
+        }
+        if right < w {
+            ui.fill(right, sy, (w - right).max(0.0), sh, scrim);
+        }
+
+        // Animated pulsing spotlight halo around the active feature/tab.
+        let pulse = 0.5 + 0.5 * (self.tutorial.pulse_t * 3.4).sin();
+        let outer_pad = 3.0 + pulse * 4.5;
+        let accent = my3_accent();
+        ui.stroke_rounded(
+            (sx - outer_pad).max(1.0),
+            (sy - outer_pad).max(1.0),
+            (sw + outer_pad * 2.0).min(w - 2.0),
+            (sh + outer_pad * 2.0).min(full_h - 2.0),
+            18.0,
+            1.6,
+            color::with_alpha(accent, (0.28 + 0.34 * (1.0 - pulse)) * alpha),
+        );
+        ui.stroke_rounded(
+            sx,
+            sy,
+            sw,
+            sh,
+            14.0,
+            2.2,
+            color::with_alpha(accent, 0.92 * alpha),
+        );
+
+        // Smooth spring-animated floating tooltip card.
+        let card_ease = horizon_client::ui_theme::motion::spring_expressive_spatial(self.tutorial.card_t);
+        let card_w = (w - 28.0).clamp(250.0, 416.0);
+        let body_lines = wrap_text_lines(ui, Face::Regular, 11.5, body, card_w - 36.0);
+        let body_h = (body_lines.len().max(1) as f32) * 16.0;
+        let card_h = (118.0 + body_h).min(full_h - 24.0);
+
+        let room_above = sy - 16.0;
+        let room_below = full_h - bottom - 16.0;
+        let base_y = if sy > full_h * 0.48 && room_above >= card_h {
+            (sy - card_h - 14.0).max(12.0)
+        } else if room_below >= card_h {
+            (bottom + 14.0).min(full_h - card_h - 12.0)
+        } else if room_above >= card_h {
+            (sy - card_h - 14.0).max(12.0)
+        } else {
+            (full_h - card_h - 60.0).max(12.0)
+        };
+        let cx_ideal = sx + sw * 0.5 - card_w * 0.5;
+        let card_x = cx_ideal.clamp(14.0, (w - card_w - 14.0).max(14.0));
+        let lift_y = (1.0 - card_ease) * 16.0 + (1.0 - alpha) * 10.0;
+        let card_y = (base_y + lift_y).clamp(10.0, (full_h - card_h - 10.0).max(10.0));
+
+        let card_bg = color::with_alpha(my3_surface(), 0.97 * alpha);
+        let card_border = color::with_alpha(accent, 0.55 * alpha);
+        let text_col = color::with_alpha(my3_text(), alpha);
+        let muted_col = color::with_alpha(my3_muted(), alpha);
+
+        // Soft shadow + card body + top accent bar.
+        ui.rounded(
+            card_x + 2.0,
+            card_y + 6.0,
+            card_w,
+            card_h,
+            20.0,
+            horizon_client::hud::rgba(0, 0, 0, (110.0 * alpha).round() as u8),
+        );
+        ui.rounded(card_x, card_y, card_w, card_h, 20.0, card_bg);
+        ui.stroke_rounded(card_x, card_y, card_w, card_h, 20.0, 1.4, card_border);
+
+        // Header row: icon badge + step pill + Skip button.
+        let badge_r = [card_x + 16.0, card_y + 14.0, 32.0, 32.0];
+        ui.rounded(
+            badge_r[0],
+            badge_r[1],
+            badge_r[2],
+            badge_r[3],
+            11.0,
+            color::with_alpha(accent, 0.18 * alpha),
+        );
+        ui.stroke_rounded(
+            badge_r[0],
+            badge_r[1],
+            badge_r[2],
+            badge_r[3],
+            11.0,
+            1.1,
+            color::with_alpha(accent, 0.65 * alpha),
+        );
+        ui.icon(icon, badge_r[0] + 7.5, badge_r[1] + 7.5, 17.0, color::with_alpha(accent, alpha));
+
+        let step_lbl = format!("TOUR  •  {} / {}", self.tutorial.step + 1, DashboardTutorial::STEP_COUNT);
+        ui.text(Face::SemiBold, 10.5, card_x + 58.0, card_y + 22.0, color::with_alpha(accent, alpha), &step_lbl);
+
+        let skip_w = 72.0_f32;
+        let skip_h = 28.0_f32;
+        let skip_rect = [card_x + card_w - skip_w - 14.0, card_y + 16.0, skip_w, skip_h];
+        self.tutorial.skip_rect = skip_rect;
+        ui.rounded(
+            skip_rect[0],
+            skip_rect[1],
+            skip_rect[2],
+            skip_rect[3],
+            14.0,
+            color::with_alpha(my3_surface_high(), 0.92 * alpha),
+        );
+        ui.stroke_rounded(
+            skip_rect[0],
+            skip_rect[1],
+            skip_rect[2],
+            skip_rect[3],
+            14.0,
+            1.0,
+            color::with_alpha(my3_border(), 0.85 * alpha),
+        );
+        ui.centered_fit(Face::SemiBold, 11.0, skip_rect, text_col, "Skip");
+
+        // Title + wrapped description.
+        let fitted_title = ui.fit_text(Face::SemiBold, 15.5, title, card_w - 36.0);
+        ui.text(Face::SemiBold, 15.5, card_x + 18.0, card_y + 54.0, text_col, &fitted_title);
+        for (idx, line) in body_lines.iter().enumerate() {
+            ui.text(
+                Face::Regular,
+                11.5,
+                card_x + 18.0,
+                card_y + 78.0 + idx as f32 * 16.0,
+                muted_col,
+                line,
+            );
+        }
+
+        // Animated progress dots + pulsing tap-anywhere footer.
+        let footer_y = card_y + card_h - 32.0;
+        let total = DashboardTutorial::STEP_COUNT;
+        let mut dot_x = card_x + 18.0;
+        for i in 0..total {
+            let active = i == self.tutorial.step;
+            let passed = i < self.tutorial.step;
+            let dw = if active { 14.0 + 4.0 * card_ease } else { 5.0 };
+            let col = if active {
+                color::with_alpha(accent, alpha)
+            } else if passed {
+                color::with_alpha(accent, 0.45 * alpha)
+            } else {
+                color::with_alpha(my3_border(), 0.65 * alpha)
+            };
+            ui.rounded(dot_x, footer_y + 8.0, dw, 5.0, 2.5, col);
+            dot_x += dw + 4.0;
+        }
+
+        let is_last = self.tutorial.step + 1 >= total;
+        let hint = if is_last {
+            "Tap anywhere to finish"
+        } else {
+            "Tap anywhere for next"
+        };
+        let hint_alpha = (0.68 + 0.32 * pulse) * alpha;
+        let hint_col = color::with_alpha(accent, hint_alpha);
+        let hint_w = ui.measure(Face::SemiBold, 11.0, hint);
+        let hint_x = (card_x + card_w - 34.0 - hint_w).max(dot_x + 6.0);
+        ui.text(Face::SemiBold, 11.0, hint_x, footer_y + 3.0, hint_col, hint);
+        ui.icon(
+            if is_last { Icon::Check } else { Icon::ArrowRight },
+            card_x + card_w - 28.0,
+            footer_y + 4.0,
+            13.0,
+            hint_col,
+        );
     }
 }
 

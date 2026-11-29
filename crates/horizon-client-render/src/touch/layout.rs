@@ -85,6 +85,42 @@ impl Control {
             Self::Shield => "Raise shield",
         }
     }
+    pub fn default_binding_token(self) -> &'static str {
+        match self {
+            Self::Move => "key.keyboard.unknown",
+            Self::Sprint => "key.keyboard.left.control",
+            Self::Jump => "key.keyboard.space",
+            Self::Sneak => "key.keyboard.left.shift",
+            Self::Attack => "key.mouse.left",
+            Self::Use => "key.mouse.right",
+            Self::Chat => "key.keyboard.t",
+            Self::Pause => "key.keyboard.escape",
+            Self::Settings => "action:horizon.touch_settings",
+            Self::Inventory => "key.keyboard.e",
+            Self::Debug => "key.keyboard.f3",
+            Self::Perspective => "key.keyboard.f5",
+            Self::Offhand => "key.keyboard.f",
+            Self::Shield => "key.mouse.right",
+        }
+    }
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Move => "Move",
+            Self::Sprint => "Sprint",
+            Self::Jump => "Jump",
+            Self::Sneak => "Sneak",
+            Self::Attack => "Attack",
+            Self::Use => "Use",
+            Self::Chat => "Chat",
+            Self::Pause => "Pause",
+            Self::Settings => "Menu",
+            Self::Inventory => "Inv",
+            Self::Debug => "F3",
+            Self::Perspective => "F5",
+            Self::Offhand => "Swap",
+            Self::Shield => "Shield",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -188,13 +224,13 @@ impl Default for JoystickStyle {
     fn default() -> Self {
         Self {
             stick_stroke: 2.0,
-            stick_stroke_color: 0xFF9A7BFF,
-            stick_color: 0xFFD8CEFF,
+            stick_stroke_color: 0xFFFFFFFF,
+            stick_color: 0xFF000000,
             stick_opacity: 0.90,
             stick_size: 0.42,
             base_stroke: 2.0,
-            base_stroke_color: 0xFF6B5B95,
-            base_color: 0xFF1A1726,
+            base_stroke_color: 0xFF404040,
+            base_color: 0xFF000000,
             base_opacity: 0.72,
             base_roundness: 50.0,
             move_area: JoystickMoveArea::FollowFinger,
@@ -203,6 +239,18 @@ impl Default for JoystickStyle {
 }
 impl JoystickStyle {
     pub fn sanitize(&mut self) {
+        if self.stick_stroke_color == 0xFF9A7BFF {
+            self.stick_stroke_color = 0xFFFFFFFF;
+        }
+        if self.stick_color == 0xFFD8CEFF {
+            self.stick_color = 0xFF000000;
+        }
+        if self.base_stroke_color == 0xFF6B5B95 {
+            self.base_stroke_color = 0xFF404040;
+        }
+        if self.base_color == 0xFF1A1726 {
+            self.base_color = 0xFF000000;
+        }
         self.stick_stroke = if self.stick_stroke.is_finite() {
             self.stick_stroke.clamp(0.0, 8.0)
         } else {
@@ -249,10 +297,10 @@ fn default_roundness() -> f32 {
     10.0
 }
 fn default_stroke_color() -> u32 {
-    0xFF8A7AE6
+    0xFF404040
 }
 fn default_button_color() -> u32 {
-    0xFF1E1B2E
+    0xFF000000
 }
 fn default_shadow_size() -> f32 {
     0.0
@@ -261,16 +309,16 @@ fn default_shadow_color() -> u32 {
     0x96000000
 }
 fn default_click_color() -> u32 {
-    0xFF423675
+    0xFF1A1A1A
 }
 fn default_click_stroke() -> u32 {
-    0xFFD0BCFF
+    0xFFFFFFFF
 }
 fn default_toggle_color() -> u32 {
-    0xFF543B94
+    0xFF121212
 }
 fn default_toggle_stroke() -> u32 {
-    0xFFEADDFF
+    0xFFFFFFFF
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -332,6 +380,10 @@ pub struct Placement {
     /// Whether this control/button is visible & interactive while a menu/inventory/title screen is open.
     #[serde(default)]
     pub visible_in_menu: bool,
+    /// Optional reference aspect ratio used when converting `width_ratio` into
+    /// normalized screen width (`0.0` = dynamically use the live screen aspect).
+    #[serde(default)]
+    pub ref_aspect: f32,
 }
 impl Placement {
     pub fn new(x: f32, y: f32, size: f32) -> Self {
@@ -350,17 +402,18 @@ impl Placement {
             stroke_size: 1.6,
             stroke_margin: 0.0,
             stroke_roundness: 10.0,
-            stroke_color: 0xFF8A7AE6,
-            button_color: 0xFF1E1B2E,
+            stroke_color: 0xFF404040,
+            button_color: 0xFF000000,
             shadow_size: 0.0,
             shadow_color: 0x96000000,
             roundness: 10.0,
-            on_click_color: 0xFF423675,
-            on_click_stroke_color: 0xFFD0BCFF,
-            on_toggle_color: 0xFF543B94,
-            on_toggle_stroke_color: 0xFFEADDFF,
+            on_click_color: 0xFF1A1A1A,
+            on_click_stroke_color: 0xFFFFFFFF,
+            on_toggle_color: 0xFF121212,
+            on_toggle_stroke_color: 0xFFFFFFFF,
             visible_in_game: true,
             visible_in_menu: false,
+            ref_aspect: 0.0,
         }
     }
     pub fn rect(self, aspect: f32) -> [f32; 4] {
@@ -374,7 +427,12 @@ impl Placement {
         } else {
             1.0
         };
-        let sx = (self.size * wr) / aspect.max(0.1);
+        let eff_aspect = if self.ref_aspect.is_finite() && self.ref_aspect > 0.1 {
+            self.ref_aspect
+        } else {
+            aspect.max(0.1)
+        };
+        let sx = (self.size * wr) / eff_aspect;
         let sy = self.size * hr;
         [self.center[0] - sx / 2.0, self.center[1] - sy / 2.0, sx, sy]
     }
@@ -385,19 +443,24 @@ impl Placement {
         if !self.opacity.is_finite() {
             self.opacity = 0.65;
         }
-        self.size = self.size.clamp(0.045, 0.45);
+        self.size = self.size.clamp(0.005, 0.85);
         self.opacity = self.opacity.clamp(0.0, 1.0);
         self.shape = self.shape.min(6);
         self.icon_id = self.icon_id.min(12);
         self.width_ratio = if self.width_ratio.is_finite() && self.width_ratio > 0.05 {
-            self.width_ratio.clamp(0.4, 3.2)
+            self.width_ratio.clamp(0.1, 64.0)
         } else {
             1.0
         };
         self.height_ratio = if self.height_ratio.is_finite() && self.height_ratio > 0.05 {
-            self.height_ratio.clamp(0.4, 3.2)
+            self.height_ratio.clamp(0.1, 64.0)
         } else {
             1.0
+        };
+        self.ref_aspect = if self.ref_aspect.is_finite() && self.ref_aspect > 0.1 {
+            self.ref_aspect.clamp(0.25, 4.0)
+        } else {
+            0.0
         };
         self.stroke_size = if self.stroke_size.is_finite() {
             self.stroke_size.clamp(0.0, 8.0)
@@ -424,15 +487,84 @@ impl Placement {
         } else {
             10.0
         };
+        if self.stroke_color == 0xFF8A7AE6 {
+            self.stroke_color = 0xFF404040;
+        }
+        if self.button_color == 0xFF1E1B2E {
+            self.button_color = 0xFF000000;
+        }
+        if self.on_click_color == 0xFF423675 {
+            self.on_click_color = 0xFF1A1A1A;
+        }
+        if self.on_click_stroke_color == 0xFFD0BCFF {
+            self.on_click_stroke_color = 0xFFFFFFFF;
+        }
+        if self.on_toggle_color == 0xFF543B94 {
+            self.on_toggle_color = 0xFF121212;
+        }
+        if self.on_toggle_stroke_color == 0xFFEADDFF {
+            self.on_toggle_stroke_color = 0xFFFFFFFF;
+        }
         for c in &mut self.center {
             *c = if c.is_finite() {
-                c.clamp(0.025, 0.975)
+                c.clamp(0.0, 1.0)
             } else {
                 0.5
             };
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CursorIcon {
+    #[default]
+    Default,
+    CrimsonBlade,
+    DiamondSword,
+    GoldenApple,
+    FlameSword,
+}
+
+impl CursorIcon {
+    pub const ALL: [Self; 5] = [
+        Self::Default,
+        Self::CrimsonBlade,
+        Self::DiamondSword,
+        Self::GoldenApple,
+        Self::FlameSword,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default Arrow",
+            Self::CrimsonBlade => "Crimson Arrow",
+            Self::DiamondSword => "Diamond Sword",
+            Self::GoldenApple => "Golden Apple",
+            Self::FlameSword => "Flame Sword",
+        }
+    }
+
+    pub fn sprite_name(self) -> Option<&'static str> {
+        match self {
+            Self::Default => None,
+            Self::CrimsonBlade => Some("horizon/cursor/crimson_blade"),
+            Self::DiamondSword => Some("horizon/cursor/diamond_sword"),
+            Self::GoldenApple => Some("horizon/cursor/golden_apple"),
+            Self::FlameSword => Some("horizon/cursor/flame_sword"),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Default => Self::CrimsonBlade,
+            Self::CrimsonBlade => Self::DiamondSword,
+            Self::DiamondSword => Self::GoldenApple,
+            Self::GoldenApple => Self::FlameSword,
+            Self::FlameSword => Self::Default,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -471,6 +603,12 @@ pub struct Settings {
     /// Rendered size of the virtual mouse pointer, where 1.0 is the default height.
     #[serde(default = "default_pointer_scale")]
     pub virtual_mouse_pointer_scale: f32,
+    /// Rendered opacity of the virtual/physical mouse pointer (`0.15..=1.0`).
+    #[serde(default = "default_one")]
+    pub virtual_mouse_opacity: f32,
+    /// Selected pointer graphic (`Default` vector arrow or bundled custom cursor PNG).
+    #[serde(default)]
+    pub virtual_mouse_cursor: CursorIcon,
     pub crosshair_gestures: bool,
     pub attack_button_look: bool,
     pub gyroscope: bool,
@@ -511,6 +649,18 @@ pub struct Settings {
     pub joystick_style: JoystickStyle,
     #[serde(default = "default_floating_pos")]
     pub floating_menu_pos: [f32; 2],
+    #[serde(default = "default_one")]
+    pub overlay_scale: f32,
+    #[serde(default = "default_one")]
+    pub overlay_opacity: f32,
+    #[serde(skip)]
+    pub overlay_hidden: bool,
+    #[serde(default)]
+    pub overlay_hide_in_menus: bool,
+    #[serde(default)]
+    pub overlay_show_in_gameplay: bool,
+    #[serde(default)]
+    pub overlay_show_controls_in_menus: bool,
     #[serde(default)]
     pub snap_to_grid: bool,
     /// Optional custom display names for the 14 built-in controls (empty = default Control::name()).
@@ -622,6 +772,8 @@ impl Default for Settings {
             resolution_scale_percent: default_res_scale(),
             virtual_mouse_sensitivity: 1.0,
             virtual_mouse_pointer_scale: default_pointer_scale(),
+            virtual_mouse_opacity: 1.0,
+            virtual_mouse_cursor: CursorIcon::Default,
             crosshair_gestures: false,
             attack_button_look: true,
             gyroscope: false,
@@ -645,6 +797,12 @@ impl Default for Settings {
             control_style: ControlStyle::Mcpe,
             joystick_style: JoystickStyle::default(),
             floating_menu_pos: default_floating_pos(),
+            overlay_scale: 1.0,
+            overlay_opacity: 1.0,
+            overlay_hidden: false,
+            overlay_hide_in_menus: false,
+            overlay_show_in_gameplay: false,
+            overlay_show_controls_in_menus: false,
             snap_to_grid: false,
             control_labels: std::array::from_fn(|_| String::new()),
             layouts,
@@ -714,7 +872,10 @@ impl Settings {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         s.sanitize();
-        if s.control_style == ControlStyle::GoyControl && s.custom_buttons.is_empty() {
+        if s.control_style == ControlStyle::GoyControl
+            && s.custom_buttons.is_empty()
+            && s.button_visibility[Control::Move as usize] != 0
+        {
             s.custom_buttons = Self::default_goy_buttons();
             for c in Control::ALL {
                 s.button_visibility[c as usize] = if c == Control::Move { 1 } else { 2 };
@@ -724,16 +885,12 @@ impl Settings {
         for button in &mut s.custom_buttons {
             if button.key == "action:key.sneak" {
                 button.key = "key.keyboard.left.shift".into();
-                if button.second_key == "action:key.sneak"
-                    || button.second_key == "key.keyboard.left.shift"
-                {
+                if button.second_key == "action:key.sneak" {
                     button.second_key.clear();
                 }
             } else if button.key == "action:key.sprint" {
                 button.key = "key.keyboard.left.control".into();
-                if button.second_key == "action:key.sprint"
-                    || button.second_key == "key.keyboard.left.control"
-                {
+                if button.second_key == "action:key.sprint" {
                     button.second_key.clear();
                 }
             }
@@ -816,6 +973,11 @@ impl Settings {
         } else {
             default_pointer_scale()
         };
+        self.virtual_mouse_opacity = if self.virtual_mouse_opacity.is_finite() {
+            self.virtual_mouse_opacity.clamp(0.15, 1.0)
+        } else {
+            1.0
+        };
         self.gyro_sensitivity = if self.gyro_sensitivity.is_finite() {
             self.gyro_sensitivity.clamp(0.1, 3.0)
         } else {
@@ -847,6 +1009,28 @@ impl Settings {
         } else {
             1.0
         };
+        self.overlay_scale = if self.overlay_scale.is_finite() {
+            self.overlay_scale.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        self.overlay_opacity = if self.overlay_opacity.is_finite() {
+            self.overlay_opacity.clamp(0.20, 1.0)
+        } else {
+            1.0
+        };
+        if !self.floating_menu_pos[0].is_finite()
+            || !self.floating_menu_pos[1].is_finite()
+            || self.floating_menu_pos[0] < 0.0
+            || self.floating_menu_pos[0] > 0.95
+            || self.floating_menu_pos[1] < 0.0
+            || self.floating_menu_pos[1] > 0.95
+        {
+            self.floating_menu_pos = default_floating_pos();
+        }
+        // The V+ overlay button belongs strictly to menus, never raw gameplay.
+        self.overlay_show_in_gameplay = false;
+        self.overlay_hide_in_menus = false;
         self.dynamic_area_x = if self.dynamic_area_x.is_finite() {
             self.dynamic_area_x.clamp(0.0, 1.0)
         } else {
@@ -862,7 +1046,7 @@ impl Settings {
         } else {
             32.0
         };
-        self.custom_buttons.truncate(32);
+        self.custom_buttons.truncate(256);
         for button in &mut self.custom_buttons {
             if button.key.is_empty() {
                 button.key = "key.keyboard.unknown".into();
@@ -870,13 +1054,7 @@ impl Settings {
         }
         self.custom_buttons
             .retain(|b| super::CustomButton::valid_token(&b.key) || !b.active_tokens().is_empty());
-        let is_mcpe = self.control_style == ControlStyle::Mcpe;
         for button in &mut self.custom_buttons {
-            if is_mcpe {
-                // Enforce strict single-binding exclusivity in MCPE mode (Keyboard OR Mouse)
-                button.second_key.clear();
-                button.third_key.clear();
-            }
             for p in &mut button.layouts {
                 p.sanitize();
             }
@@ -921,14 +1099,6 @@ impl Settings {
             self.preset_name = self.preset_id.clone();
         }
         self.joystick_style.sanitize();
-        for (i, v) in self.floating_menu_pos.iter_mut().enumerate() {
-            let def = default_floating_pos()[i];
-            *v = if v.is_finite() {
-                v.clamp(0.005, 0.96)
-            } else {
-                def
-            };
-        }
         for p in self.layouts.iter_mut().flatten() {
             p.sanitize();
         }
@@ -1083,10 +1253,97 @@ impl Settings {
                 });
             }
         }
+        // Also discover control JSON files placed directly inside `<game_home>/controls/` (SAF Controls folder).
+        let top_controls_dir = game_home.join("controls");
+        for entry in std::fs::read_dir(&top_controls_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = file_name.strip_suffix(".json") else {
+                continue;
+            };
+            let clean = Self::sanitize_profile_name(stem);
+            if clean == "default" || user_presets.iter().any(|p| p.id == clean) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(entry.path()) else {
+                continue;
+            };
+            if let Ok(parsed) = serde_json::from_slice::<Self>(&bytes) {
+                if parsed.control_style != style {
+                    continue;
+                }
+                let name =
+                    if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
+                        stem.trim().to_owned()
+                    } else {
+                        parsed.preset_name.trim().to_owned()
+                    };
+                let description = if parsed.preset_description.trim().is_empty() {
+                    format!("Custom {} layout", style.label())
+                } else {
+                    parsed.preset_description.trim().to_owned()
+                };
+                user_presets.push(PresetMeta {
+                    id: clean,
+                    name,
+                    description,
+                    system: style,
+                    is_default: false,
+                });
+            } else if style == ControlStyle::GoyControl
+                && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                && let Some(Ok(imported)) =
+                    crate::touch::java_import::convert_java_control_json(&val, &file_name)
+            {
+                let name = if imported.preset_name.trim().is_empty() {
+                    stem.trim().to_owned()
+                } else {
+                    imported.preset_name.trim().to_owned()
+                };
+                let description = if imported.preset_description.trim().is_empty() {
+                    "Imported control layout".to_owned()
+                } else {
+                    imported.preset_description.trim().to_owned()
+                };
+                user_presets.push(PresetMeta {
+                    id: clean,
+                    name,
+                    description,
+                    system: style,
+                    is_default: false,
+                });
+            }
+        }
         user_presets.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         user_presets.dedup_by(|a, b| a.id == b.id);
         out.extend(user_presets);
         out
+    }
+
+    fn find_top_control_file(
+        game_home: &std::path::Path,
+        clean_id: &str,
+    ) -> Option<(std::path::PathBuf, String)> {
+        let top_dir = game_home.join("controls");
+        for entry in std::fs::read_dir(top_dir).into_iter().flatten().flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = file_name.strip_suffix(".json") else {
+                continue;
+            };
+            if Self::sanitize_profile_name(stem) == clean_id {
+                return Some((entry.path(), file_name));
+            }
+        }
+        None
     }
 
     /// Loads a preset for a specific control system (`MCPE` or `GoyControl`).
@@ -1111,9 +1368,89 @@ impl Settings {
             }
             loaded.sanitize();
             loaded
+        } else if let Some((top_path, file_name)) = Self::find_top_control_file(game_home, &clean)
+        {
+            if let Ok(bytes) = std::fs::read(&top_path) {
+                if let Ok(mut loaded) = serde_json::from_slice::<Self>(&bytes)
+                    && loaded.control_style == style
+                {
+                    loaded.preset_id = clean.clone();
+                    loaded.active_profile = clean;
+                    if loaded.preset_name.trim().is_empty() || loaded.preset_name == "Default" {
+                        loaded.preset_name = file_name
+                            .strip_suffix(".json")
+                            .unwrap_or(&loaded.preset_id)
+                            .to_owned();
+                    }
+                    loaded.sanitize();
+                    return loaded;
+                }
+                if style == ControlStyle::GoyControl
+                    && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    && let Some(Ok(mut imported)) =
+                        crate::touch::java_import::convert_java_control_json(&val, &file_name)
+                {
+                    imported.control_style = ControlStyle::GoyControl;
+                    imported.preset_id = clean.clone();
+                    imported.active_profile = clean;
+                    imported.sanitize();
+                    return imported;
+                }
+            }
+            Self::default_for_style(style)
         } else {
             Self::default_for_style(style)
         }
+    }
+
+    /// Deletes a user-created preset in `style` (from `controls/<style>/` or `controls/`).
+    /// Rejects deleting the protected `"default"` preset. If the deleted preset was active,
+    /// switches back to `"default"` for that control style and saves `horizon-touch.json`.
+    pub fn delete_preset(
+        &mut self,
+        game_home: &std::path::Path,
+        style: ControlStyle,
+        id: &str,
+    ) -> std::io::Result<()> {
+        let clean = Self::sanitize_profile_name(id);
+        if clean == "default" {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "The Default preset is protected and cannot be deleted",
+            ));
+        }
+        let mut removed = false;
+        let candidate = Self::system_dir(game_home, style).join(format!("{clean}.json"));
+        if candidate.is_file() {
+            std::fs::remove_file(&candidate)?;
+            removed = true;
+        }
+        if let Some((top_path, _)) = Self::find_top_control_file(game_home, &clean)
+            && top_path.is_file()
+        {
+            std::fs::remove_file(&top_path)?;
+            removed = true;
+        }
+        if !removed {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Preset not found",
+            ));
+        }
+        let active_for_style = match style {
+            ControlStyle::Mcpe => self.active_mcpe_preset == clean,
+            ControlStyle::GoyControl => self.active_goy_preset == clean,
+        };
+        if self.control_style == style && (self.preset_id == clean || active_for_style) {
+            self.select_preset(game_home, style, "default");
+        } else if active_for_style {
+            match style {
+                ControlStyle::Mcpe => self.active_mcpe_preset = default_profile_name(),
+                ControlStyle::GoyControl => self.active_goy_preset = default_profile_name(),
+            }
+            let _ = self.save_to(&game_home.join("horizon-touch.json"));
+        }
+        Ok(())
     }
 
     /// Allocates a unique user preset ID inside `controls/<style>/` that is never `"default"`.
@@ -1242,13 +1579,23 @@ impl Settings {
         let prev_mcpe = self.active_mcpe_preset.clone();
         let prev_goy = self.active_goy_preset.clone();
         let prev_floating = self.floating_menu_pos;
+        let prev_overlay_scale = self.overlay_scale;
+        let prev_overlay_opacity = self.overlay_opacity;
+        let prev_overlay_hidden = self.overlay_hidden;
+        let prev_overlay_hide_menus = self.overlay_hide_in_menus;
+        let prev_overlay_show_game = self.overlay_show_in_gameplay;
+        let prev_overlay_show_controls_menus = self.overlay_show_controls_in_menus;
         let prev_invert_y = self.invert_y;
         let prev_vm_enabled = self.virtual_mouse_enabled;
         let prev_vm_sens = self.virtual_mouse_sensitivity;
         let prev_pointer_scale = self.virtual_mouse_pointer_scale;
+        let prev_pointer_opacity = self.virtual_mouse_opacity;
+        let prev_pointer_cursor = self.virtual_mouse_cursor;
         let prev_vibrate = self.vibrate;
         let prev_auto_jump = self.auto_jump;
         let prev_zero_latency = self.zero_latency_touch;
+        let prev_resolution_scale = self.resolution_scale_percent;
+        let prev_disable_game_animations = self.disable_game_animations;
         let mut loaded = Self::load_preset(game_home, style, id);
         let clean = loaded.preset_id.clone();
         loaded.active_mcpe_preset = if style == ControlStyle::Mcpe {
@@ -1262,13 +1609,23 @@ impl Settings {
             prev_goy
         };
         loaded.floating_menu_pos = prev_floating;
+        loaded.overlay_scale = prev_overlay_scale;
+        loaded.overlay_opacity = prev_overlay_opacity;
+        loaded.overlay_hidden = prev_overlay_hidden;
+        loaded.overlay_hide_in_menus = prev_overlay_hide_menus;
+        loaded.overlay_show_in_gameplay = prev_overlay_show_game;
+        loaded.overlay_show_controls_in_menus = prev_overlay_show_controls_menus;
         loaded.invert_y = prev_invert_y;
         loaded.virtual_mouse_enabled = prev_vm_enabled;
         loaded.virtual_mouse_sensitivity = prev_vm_sens;
         loaded.virtual_mouse_pointer_scale = prev_pointer_scale;
+        loaded.virtual_mouse_opacity = prev_pointer_opacity;
+        loaded.virtual_mouse_cursor = prev_pointer_cursor;
         loaded.vibrate = prev_vibrate;
         loaded.auto_jump = prev_auto_jump;
         loaded.zero_latency_touch = prev_zero_latency;
+        loaded.resolution_scale_percent = prev_resolution_scale;
+        loaded.disable_game_animations = prev_disable_game_animations;
         *self = loaded;
         let _ = self.save_to(&game_home.join("horizon-touch.json"));
     }
@@ -1298,25 +1655,45 @@ impl Settings {
         let prev_mcpe = self.active_mcpe_preset.clone();
         let prev_goy = self.active_goy_preset.clone();
         let prev_floating = self.floating_menu_pos;
+        let prev_overlay_scale = self.overlay_scale;
+        let prev_overlay_opacity = self.overlay_opacity;
+        let prev_overlay_hidden = self.overlay_hidden;
+        let prev_overlay_hide_menus = self.overlay_hide_in_menus;
+        let prev_overlay_show_game = self.overlay_show_in_gameplay;
+        let prev_overlay_show_controls_menus = self.overlay_show_controls_in_menus;
         let prev_invert_y = self.invert_y;
         let prev_vm_enabled = self.virtual_mouse_enabled;
         let prev_vm_sens = self.virtual_mouse_sensitivity;
         let prev_pointer_scale = self.virtual_mouse_pointer_scale;
+        let prev_pointer_opacity = self.virtual_mouse_opacity;
+        let prev_pointer_cursor = self.virtual_mouse_cursor;
         let prev_vibrate = self.vibrate;
         let prev_auto_jump = self.auto_jump;
         let prev_zero_latency = self.zero_latency_touch;
+        let prev_resolution_scale = self.resolution_scale_percent;
+        let prev_disable_game_animations = self.disable_game_animations;
         let mut loaded = Self::load_preset(game_home, target, &target_preset_id);
         loaded.control_style = target;
         loaded.active_mcpe_preset = prev_mcpe;
         loaded.active_goy_preset = prev_goy;
         loaded.floating_menu_pos = prev_floating;
+        loaded.overlay_scale = prev_overlay_scale;
+        loaded.overlay_opacity = prev_overlay_opacity;
+        loaded.overlay_hidden = prev_overlay_hidden;
+        loaded.overlay_hide_in_menus = prev_overlay_hide_menus;
+        loaded.overlay_show_in_gameplay = prev_overlay_show_game;
+        loaded.overlay_show_controls_in_menus = prev_overlay_show_controls_menus;
         loaded.invert_y = prev_invert_y;
         loaded.virtual_mouse_enabled = prev_vm_enabled;
         loaded.virtual_mouse_sensitivity = prev_vm_sens;
         loaded.virtual_mouse_pointer_scale = prev_pointer_scale;
+        loaded.virtual_mouse_opacity = prev_pointer_opacity;
+        loaded.virtual_mouse_cursor = prev_pointer_cursor;
         loaded.vibrate = prev_vibrate;
         loaded.auto_jump = prev_auto_jump;
         loaded.zero_latency_touch = prev_zero_latency;
+        loaded.resolution_scale_percent = prev_resolution_scale;
+        loaded.disable_game_animations = prev_disable_game_animations;
         *self = loaded;
         let _ = self.save_to(&game_home.join("horizon-touch.json"));
     }
@@ -1503,6 +1880,7 @@ impl Settings {
         let has_goy_features = parsed.custom_buttons.iter().any(|b| {
             !b.second_key.is_empty()
                 || !b.third_key.is_empty()
+                || !b.fourth_key.is_empty()
                 || b.layouts.iter().any(|p| p.use_goy_style)
         }) || parsed.button_visibility[Control::Jump as usize] == 2;
         if has_goy_features {
@@ -1521,16 +1899,20 @@ impl Settings {
     ) -> std::result::Result<PresetMeta, String> {
         let value: serde_json::Value = serde_json::from_slice(bytes)
             .map_err(|e| format!("Invalid control JSON file: {e}"))?;
-        if value.get("mControlDataList").is_some() || value.get("layers").is_some() {
-            return Err("Pojav and Zalith control layouts are not supported by this importer yet. Your existing controls were not changed.".into());
-        }
-        let recognized = ["layouts", "custom_buttons", "control_style", "button_visibility"]
-            .iter().any(|key| value.get(*key).is_some());
-        if !recognized {
-            return Err("Unrecognized control preset format; existing controls were not changed.".into());
-        }
-        let mut parsed: Self = serde_json::from_value(value.clone())
-            .map_err(|e| format!("Unrecognized control preset format: {e}"))?;
+        let mut parsed: Self = if let Some(java_res) =
+            super::java_import::convert_java_control_json(&value, file_name)
+        {
+            java_res?
+        } else {
+            let recognized = ["layouts", "custom_buttons", "control_style", "button_visibility"]
+                .iter()
+                .any(|key| value.get(*key).is_some());
+            if !recognized {
+                return Err("Unrecognized control preset format; existing controls were not changed.".into());
+            }
+            serde_json::from_value(value.clone())
+                .map_err(|e| format!("Unrecognized control preset format: {e}"))?
+        };
         let style = Self::detect_control_style(&value, &parsed);
         Self::ensure_system_storage(game_home, style);
 
@@ -1691,6 +2073,8 @@ impl Settings {
                 fourth_key: String::new(),
                 custom_label: label.into(),
                 always_visible: in_menu,
+                layer_id: String::new(),
+                hidden: false,
                 layouts: [p; 3],
             }
         };
@@ -1988,10 +2372,18 @@ impl Settings {
             let prev_mcpe = self.active_mcpe_preset.clone();
             let prev_goy = self.active_goy_preset.clone();
             let prev_floating = self.floating_menu_pos;
+            let prev_overlay_scale = self.overlay_scale;
+            let prev_overlay_opacity = self.overlay_opacity;
+            let prev_overlay_hidden = self.overlay_hidden;
+            let prev_overlay_hide_menus = self.overlay_hide_in_menus;
+            let prev_overlay_show_game = self.overlay_show_in_gameplay;
+            let prev_overlay_show_controls_menus = self.overlay_show_controls_in_menus;
             let prev_invert_y = self.invert_y;
             let prev_vm_enabled = self.virtual_mouse_enabled;
             let prev_vm_sens = self.virtual_mouse_sensitivity;
             let prev_pointer_scale = self.virtual_mouse_pointer_scale;
+            let prev_pointer_opacity = self.virtual_mouse_opacity;
+            let prev_pointer_cursor = self.virtual_mouse_cursor;
             let prev_vibrate = self.vibrate;
             let prev_auto_jump = self.auto_jump;
             let prev_zero_latency = self.zero_latency_touch;
@@ -1999,10 +2391,18 @@ impl Settings {
             self.active_mcpe_preset = prev_mcpe;
             self.active_goy_preset = prev_goy;
             self.floating_menu_pos = prev_floating;
+            self.overlay_scale = prev_overlay_scale;
+            self.overlay_opacity = prev_overlay_opacity;
+            self.overlay_hidden = prev_overlay_hidden;
+            self.overlay_hide_in_menus = prev_overlay_hide_menus;
+            self.overlay_show_in_gameplay = prev_overlay_show_game;
+            self.overlay_show_controls_in_menus = prev_overlay_show_controls_menus;
             self.invert_y = prev_invert_y;
             self.virtual_mouse_enabled = prev_vm_enabled;
             self.virtual_mouse_sensitivity = prev_vm_sens;
             self.virtual_mouse_pointer_scale = prev_pointer_scale;
+            self.virtual_mouse_opacity = prev_pointer_opacity;
+            self.virtual_mouse_cursor = prev_pointer_cursor;
             self.vibrate = prev_vibrate;
             self.auto_jump = prev_auto_jump;
             self.zero_latency_touch = prev_zero_latency;
@@ -2035,10 +2435,18 @@ impl Settings {
         loaded.active_mcpe_preset = active.active_mcpe_preset;
         loaded.active_goy_preset = active.active_goy_preset;
         loaded.floating_menu_pos = active.floating_menu_pos;
+        loaded.overlay_scale = active.overlay_scale;
+        loaded.overlay_opacity = active.overlay_opacity;
+        loaded.overlay_hidden = active.overlay_hidden;
+        loaded.overlay_hide_in_menus = active.overlay_hide_in_menus;
+        loaded.overlay_show_in_gameplay = active.overlay_show_in_gameplay;
+        loaded.overlay_show_controls_in_menus = active.overlay_show_controls_in_menus;
         loaded.invert_y = active.invert_y;
         loaded.virtual_mouse_enabled = active.virtual_mouse_enabled;
         loaded.virtual_mouse_sensitivity = active.virtual_mouse_sensitivity;
         loaded.virtual_mouse_pointer_scale = active.virtual_mouse_pointer_scale;
+        loaded.virtual_mouse_opacity = active.virtual_mouse_opacity;
+        loaded.virtual_mouse_cursor = active.virtual_mouse_cursor;
         loaded.vibrate = active.vibrate;
         loaded.auto_jump = active.auto_jump;
         loaded.zero_latency_touch = active.zero_latency_touch;
@@ -2452,6 +2860,25 @@ mod tests {
         settings.toggle_split_touch();
         assert!(settings.crosshair());
         assert_eq!(settings.mode, Mode::Crosshair);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolution_scale_persists_across_preset_and_system_switches() {
+        let tmp = std::env::temp_dir().join(format!("horizon-res-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        let mut settings = Settings::default();
+        settings.resolution_scale_percent = 65;
+        settings.disable_game_animations = true;
+        settings.switch_control_system(&tmp, ControlStyle::GoyControl);
+        assert_eq!(settings.resolution_scale_percent, 65);
+        assert!(settings.disable_game_animations);
+
+        settings.select_preset(&tmp, ControlStyle::Mcpe, "default");
+        assert_eq!(settings.resolution_scale_percent, 65);
+        assert!(settings.disable_game_animations);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -11140,13 +11140,40 @@ impl Game<'_> {
     pub(super) fn list_native_mods(&mut self) {
         let mut mods = Vec::new();
         self.native_mods(&mut mods);
-        // A WebAssembly mod of the same id doesn't run (`start_mods`): the
-        // native row stands for it, and alone toggles its `mod.<id>` line.
-        self.settings
+        #[cfg(feature = "mods")]
+        let wasm_running_ids: std::collections::HashSet<String> = self
             .mods
-            .installed
-            .retain(|row| row.native.is_none() && !mods.iter().any(|m| m.id == row.id));
+            .mods
+            .entries()
+            .iter()
+            .filter(|e| {
+                e.has_wasm()
+                    && matches!(
+                        e.status,
+                        horizon_mods::Status::Running | horizon_mods::Status::Elsewhere
+                    )
+            })
+            .filter_map(|e| e.manifest.as_ref().map(|m| m.id.clone()))
+            .collect();
+        #[cfg(not(feature = "mods"))]
+        let wasm_running_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let is_compiled_native = |id: &str| -> bool {
+            mod_api::mod_ids().contains(&id)
+                || (cfg!(target_os = "android")
+                    && mod_list::ANDROID_BUNDLED.iter().any(|(bid, _, _)| *bid == id))
+        };
+        // A WebAssembly mod overridden by a compiled-in native mod doesn't run (`start_mods`),
+        // and a content-only `.hmod` paired with a `.hnmod` uses the native row for hooks/settings.
+        // Running WASM `.hmod`s keep their own row and Settings screen.
+        self.settings.mods.installed.retain(|row| {
+            row.native.is_none()
+                && (!mods.iter().any(|m| m.id == row.id)
+                    || (wasm_running_ids.contains(&row.id) && !is_compiled_native(&row.id)))
+        });
         for m in mods {
+            if wasm_running_ids.contains(&m.id) && !is_compiled_native(&m.id) {
+                continue;
+            }
             let mut buttons = Vec::new();
             self.native_settings(&m.id, &mut buttons);
             let page = NativePage {

@@ -11,6 +11,8 @@ mod gesture;
 mod login;
 #[path = "launcher_pages.rs"]
 mod pages;
+#[path = "skin_online.rs"]
+pub(super) mod skin_online;
 #[path = "wardrobe.rs"]
 mod wardrobe;
 use horizon_client::{
@@ -56,17 +58,52 @@ pub(super) struct Launcher {
     road_game: Option<cross_road::RoadGame>,
     auto_launch_after_install: bool,
     pub(super) anim: pages::AnimState,
+    pub(super) tutorial: pages::DashboardTutorial,
     pub(super) control_editor: Option<horizon_client::touch::TouchControls>,
+    pub(super) mouse_touch: horizon_client::touch::Settings,
     worker: Option<mpsc::Receiver<std::result::Result<(), String>>>,
     error: Option<String>,
     catalog: Catalog,
+    discord_presence_enabled: bool,
+    hide_ui: bool,
     wallpapers_open: bool,
-    wallpaper_worker: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    wallpaper_scroll: f32,
+    wallpaper_worker: Option<mpsc::Receiver<std::result::Result<(usize, String), String>>>,
+    wallpaper_downloading: Option<usize>,
+    wallpaper_queued_download: Option<usize>,
+    wallpaper_downloaded: [bool; crate::wallpapers::WALLPAPERS.len()],
+    wallpaper_previews: [Option<(u32, u32, Vec<u8>)>; crate::wallpapers::WALLPAPERS.len()],
+    wallpaper_preview_palettes:
+        [Option<([u8; 3], [u8; 3])>; crate::wallpapers::WALLPAPERS.len()],
+    wallpaper_preview_worker: Option<
+        mpsc::Receiver<(usize, u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)>,
+    >,
+    wallpaper_previews_started: bool,
     wallpaper_status: String,
     wallpaper_has_frame: bool,
     wallpaper_frame_size: [u32; 2],
     wallpaper_buffer: Vec<u8>,
     wallpaper_color: Option<[u8; 3]>,
+    wallpaper_accent: Option<[u8; 3]>,
+    custom_video_source_size: [u32; 2],
+    custom_poster: Option<(String, u32, u32, Vec<u8>)>,
+    custom_poster_dirty: bool,
+    bg_poster: Option<(usize, u32, u32, Vec<u8>)>,
+    bg_poster_dirty: bool,
+    bg_poster_worker: Option<
+        mpsc::Receiver<(usize, u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)>,
+    >,
+    bg_poster_requested: Option<usize>,
+    custom_photo_rgba: Option<(u32, u32, Vec<u8>)>,
+    custom_photo_dirty: bool,
+    custom_photo_loaded_path: Option<String>,
+    custom_photo_worker: Option<
+        mpsc::Receiver<
+            std::result::Result<(String, u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>), String>,
+        >,
+    >,
+    awaiting_custom_wallpaper: bool,
+    custom_wallpaper_known: std::collections::HashSet<PathBuf>,
     targets: Vec<([f32; 4], pages::Action)>,
     list_targets: Vec<([f32; 4], pages::Action)>,
     list_view: Option<[f32; 3]>,
@@ -76,11 +113,17 @@ pub(super) struct Launcher {
     exit_confirmation: bool,
     login: login::Login,
     wardrobe: wardrobe::Wardrobe,
+    skin_online: skin_online::SkinOnlineState,
     session_worker: Option<mpsc::Receiver<std::result::Result<PreparedAccount, String>>>,
     session_ready: bool,
     prepared_session: Option<PathBuf>,
     pub(super) launching: bool,
     pub(super) launch_pending_tick: bool,
+    last_discord_music: Option<String>,
+    last_discord_music_poll: Instant,
+    pub(super) pending_replay: Option<PathBuf>,
+    pub(super) pending_world: Option<String>,
+    pub(super) pending_server: Option<String>,
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
@@ -88,6 +131,83 @@ pub(super) struct Launcher {
 
 impl Launcher {
     fn start_wallpaper(&mut self) {
+        if !self.catalog.config.use_wallpaper_background {
+            crate::native_ime::wallpaper_stop();
+            self.wallpaper_has_frame = false;
+            return;
+        }
+        self.custom_poster_dirty = true;
+        self.bg_poster_dirty = true;
+        if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
+            let path = self.home.join(&rel);
+            if path.is_file() {
+                if self.catalog.config.custom_wallpaper_is_video {
+                    self.custom_photo_rgba = None;
+                    self.custom_photo_loaded_path = None;
+                    self.custom_photo_dirty = false;
+                    let src = crate::native_ime::wallpaper_probe_size(&path);
+                    self.custom_video_source_size = src;
+                    let viewport = self
+                        .renderer
+                        .as_ref()
+                        .map(|r| [r.config.width, r.config.height])
+                        .unwrap_or(src);
+                    self.wallpaper_frame_size = crate::wallpapers::frame_size(src, viewport);
+                    if let Err(e) =
+                        crate::native_ime::wallpaper_start(&path, src, self.wallpaper_frame_size)
+                    {
+                        self.wallpaper_status = format!("Video unavailable: {e}");
+                    }
+                    return;
+                } else {
+                    crate::native_ime::wallpaper_stop();
+                    self.wallpaper_has_frame = false;
+                    if self.custom_photo_loaded_path.as_deref() == Some(rel.as_str())
+                        && self.custom_photo_rgba.is_some()
+                    {
+                        self.custom_photo_dirty = true;
+                        return;
+                    }
+                    if self.custom_photo_worker.is_none() {
+                        let (tx, rx) = mpsc::channel();
+                        self.custom_photo_worker = Some(rx);
+                        let rel_bg = rel.clone();
+                        let home_bg = self.home.clone();
+                        std::thread::spawn(move || {
+                            let res = image::open(&path)
+                                .map_err(|e| format!("Could not decode photo: {e}"))
+                                .map(|img| {
+                                    let max_dim = 2048u32;
+                                    let scaled =
+                                        if img.width() > max_dim || img.height() > max_dim {
+                                            img.resize(
+                                                max_dim,
+                                                max_dim,
+                                                image::imageops::FilterType::Triangle,
+                                            )
+                                        } else {
+                                            img
+                                        };
+                                    let rgba = scaled.to_rgba8();
+                                    let (w, h) = (rgba.width(), rgba.height());
+                                    let raw = rgba.into_raw();
+                                    crate::wallpapers::save_custom_poster_rgba(
+                                        &home_bg, &rel_bg, w, h, &raw,
+                                    );
+                                    let sample = crate::wallpapers::sample_theme_colors(&raw);
+                                    (rel_bg, w, h, raw, sample)
+                                });
+                            let _ = tx.send(res);
+                        });
+                    }
+                    return;
+                }
+            } else {
+                self.catalog.config.custom_wallpaper_path = None;
+                self.catalog.config.custom_wallpaper_is_video = false;
+                let _ = self.catalog.config.save(&self.home);
+            }
+        }
         let i = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
         if i == crate::wallpapers::DEFAULT_INDEX
             && let Err(error) = crate::wallpapers::ensure_bundled_default(&self.home)
@@ -115,6 +235,165 @@ impl Launcher {
             self.wallpaper_buffer = std::mem::take(&mut patch.rgba);
         }
     }
+    pub(super) fn refresh_wallpaper_downloads(&mut self) {
+        for i in 0..crate::wallpapers::WALLPAPERS.len() {
+            self.wallpaper_downloaded[i] = crate::wallpapers::is_downloaded(&self.home, i);
+        }
+    }
+    pub(super) fn ensure_wallpaper_previews(&mut self) {
+        if self.wallpaper_previews_started {
+            return;
+        }
+        self.wallpaper_previews_started = true;
+        let home = self.home.clone();
+        let active = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
+        let (tx, rx) = mpsc::channel();
+        self.wallpaper_preview_worker = Some(rx);
+        std::thread::spawn(move || {
+            // Decode the equipped wallpaper and first visible items first.
+            let mut order = Vec::with_capacity(crate::wallpapers::WALLPAPERS.len());
+            if active < crate::wallpapers::WALLPAPERS.len() {
+                order.push(active);
+            }
+            for i in 0..crate::wallpapers::WALLPAPERS.len() {
+                if i != active {
+                    order.push(i);
+                }
+            }
+            for i in order {
+                if let Some((w, h, rgba, palette)) =
+                    crate::wallpapers::load_or_fetch_preview(&home, i)
+                    && tx.send((i, w, h, rgba, palette)).is_err()
+                {
+                    break;
+                }
+            }
+        });
+    }
+    pub(super) fn poll_wallpaper_previews(&mut self) {
+        let Some(rx) = &self.wallpaper_preview_worker else {
+            return;
+        };
+        let mut disconnected = false;
+        // Drain at most 4 thumbnails per frame so atlas uploads stay silky smooth.
+        for _ in 0..4 {
+            match rx.try_recv() {
+                Ok((idx, w, h, rgba, palette)) => {
+                    if idx < self.wallpaper_previews.len() {
+                        self.wallpaper_previews[idx] = Some((w, h, rgba));
+                        self.wallpaper_preview_palettes[idx] = palette;
+                        if self.catalog.config.custom_wallpaper_path.is_none()
+                            && crate::wallpapers::effective_index(
+                                self.catalog.config.wallpaper_index,
+                            ) == idx
+                            && self.wallpaper_color.is_none()
+                            && let Some((base, accent)) = palette
+                        {
+                            self.wallpaper_color = Some(base);
+                            self.wallpaper_accent = Some(accent);
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        if disconnected {
+            self.wallpaper_preview_worker = None;
+        }
+        if let Some(rx) = &self.bg_poster_worker {
+            match rx.try_recv() {
+                Ok((idx, w, h, rgba, palette)) => {
+                    self.bg_poster_worker = None;
+                    self.bg_poster = Some((idx, w, h, rgba));
+                    self.bg_poster_dirty = true;
+                    if self.catalog.config.custom_wallpaper_path.is_none()
+                        && crate::wallpapers::effective_index(
+                            self.catalog.config.wallpaper_index,
+                        ) == idx
+                        && self.wallpaper_color.is_none()
+                        && let Some((base, accent)) = palette
+                    {
+                        self.wallpaper_color = Some(base);
+                        self.wallpaper_accent = Some(accent);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.bg_poster_worker = None;
+                }
+            }
+        }
+    }
+    pub(super) fn equip_wallpaper(&mut self, i: usize) -> Result<()> {
+        let Some(item) = crate::wallpapers::WALLPAPERS.get(i) else {
+            return Ok(());
+        };
+        self.catalog.config.custom_wallpaper_path = None;
+        self.catalog.config.custom_wallpaper_is_video = false;
+        self.custom_photo_rgba = None;
+        self.custom_photo_loaded_path = None;
+        self.custom_photo_dirty = false;
+        self.custom_poster = None;
+        self.custom_poster_dirty = false;
+        self.bg_poster = None;
+        self.bg_poster_dirty = true;
+        self.bg_poster_requested = None;
+        self.bg_poster_worker = None;
+        if i != crate::wallpapers::DEFAULT_INDEX
+            && let Some((pw, ph, rgba, palette)) =
+                crate::wallpapers::load_cached_poster(&self.home, i)
+        {
+            self.bg_poster = Some((i, pw, ph, rgba));
+            self.wallpaper_preview_palettes[i] = palette;
+        }
+        self.catalog.config.wallpaper_index = Some(i);
+        self.catalog.config.use_wallpaper_background = true;
+        self.wallpaper_has_frame = false;
+        self.catalog.config.save(&self.home)?;
+        if let Some((base, accent)) = self.wallpaper_preview_palettes[i] {
+            self.wallpaper_color = Some(base);
+            self.wallpaper_accent = Some(accent);
+        } else if let Some((w, h, rgba, palette)) =
+            crate::wallpapers::load_local_preview(&self.home, i)
+        {
+            self.wallpaper_previews[i] = Some((w, h, rgba));
+            self.wallpaper_preview_palettes[i] = palette;
+            if let Some((base, accent)) = palette {
+                self.wallpaper_color = Some(base);
+                self.wallpaper_accent = Some(accent);
+            } else {
+                self.wallpaper_color = None;
+                self.wallpaper_accent = None;
+            }
+        } else {
+            self.wallpaper_color = None;
+            self.wallpaper_accent = None;
+        }
+        self.wallpaper_status = format!("Equipped {} ({})", item.name, item.resolution);
+        self.start_wallpaper();
+        Ok(())
+    }
+    pub(super) fn begin_wallpaper_download(&mut self, i: usize) {
+        if self.wallpaper_worker.is_some() || i >= crate::wallpapers::WALLPAPERS.len() {
+            return;
+        }
+        let home = self.home.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.wallpaper_worker = Some(receiver);
+        self.wallpaper_downloading = Some(i);
+        self.wallpaper_status = format!(
+            "Downloading {} ({:.1} MB)...",
+            crate::wallpapers::WALLPAPERS[i].name,
+            crate::wallpapers::WALLPAPERS[i].size as f64 / 1_000_000.0
+        );
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::wallpapers::download(&home, i).map(|msg| (i, msg)));
+        });
+    }
     pub(super) fn refresh_wardrobe_account(&mut self) {
         if self.catalog.page == Page::Skins {
             self.catalog.scroll = 0.0;
@@ -127,19 +406,50 @@ impl Launcher {
     }
 
     fn edit_text(&mut self, output: horizon_client::osk::Output) {
-        if let Some(tc) = &mut self.control_editor
-            && horizon_client::touch_ui::apply_editor_or_preset_output(
-                tc.editor.as_mut(),
-                None,
-                &output,
-            )
-        {
+        if let Some(tc) = &mut self.control_editor {
             let game_home = self.catalog.config.game_home(&self.home);
-            let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
-            if horizon_client::touch_ui::output_dismisses(&output) {
-                crate::platform::hide();
+            let prev_cwd = std::env::current_dir().ok();
+            let _ = std::env::set_current_dir(&game_home);
+            let mut handled = false;
+            if tc.editor.as_ref().is_some_and(|ed| {
+                ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker
+            }) {
+                handled = match &output {
+                    horizon_client::osk::Output::Text(t) => tc.capture_custom_text(t),
+                    horizon_client::osk::Output::Key(code) => tc.capture_custom_key_code(*code),
+                    horizon_client::osk::Output::Backspace => {
+                        tc.capture_custom_key_code(winit::keyboard::KeyCode::Backspace)
+                    }
+                    horizon_client::osk::Output::Enter => {
+                        tc.capture_custom_key_code(winit::keyboard::KeyCode::Enter)
+                    }
+                    horizon_client::osk::Output::Close => false,
+                };
+                if handled {
+                    let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                    crate::platform::hide();
+                }
             }
-            return;
+            if !handled
+                && (horizon_client::touch_ui::apply_editor_button_label_output(tc, &output)
+                    || horizon_client::touch_ui::apply_editor_or_preset_output(
+                        tc.editor.as_mut(),
+                        None,
+                        &output,
+                    ))
+            {
+                let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                if horizon_client::touch_ui::output_dismisses(&output) {
+                    crate::platform::hide();
+                }
+                handled = true;
+            }
+            if let Some(prev) = prev_cwd {
+                let _ = std::env::set_current_dir(prev);
+            }
+            if handled {
+                return;
+            }
         }
         if self.login.edit(self.catalog.editing, &output) {
             if matches!(
@@ -148,6 +458,52 @@ impl Launcher {
             ) {
                 self.catalog.editing = None;
                 crate::platform::hide();
+            }
+        } else if self.catalog.editing == Some("skin_online_search") {
+            match output {
+                horizon_client::osk::Output::Text(t) => self.catalog.skin_online_query.push_str(&t),
+                horizon_client::osk::Output::Backspace => {
+                    self.catalog.skin_online_query.pop();
+                }
+                horizon_client::osk::Output::Enter => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                    self.skin_online
+                        .search(self.catalog.skin_online_query.clone());
+                }
+                horizon_client::osk::Output::Close => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                }
+                horizon_client::osk::Output::Key(_) => {}
+            }
+        } else if self.catalog.editing == Some("exclusives_pw") {
+            match output {
+                horizon_client::osk::Output::Text(t) => {
+                    self.skin_online.password_input.push_str(&t);
+                    self.skin_online.password_error = None;
+                }
+                horizon_client::osk::Output::Backspace => {
+                    self.skin_online.password_input.pop();
+                    self.skin_online.password_error = None;
+                }
+                horizon_client::osk::Output::Enter => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                    if self.skin_online.submit_password()
+                        && self.skin_online.tab == skin_online::Tab::Exclusives
+                        && (self.wardrobe.camera.yaw < 70.0 || self.wardrobe.camera.yaw > 290.0)
+                    {
+                        self.wardrobe.camera.yaw = 155.0;
+                        self.wardrobe.camera.pitch = -6.0;
+                        self.wardrobe.preview();
+                    }
+                }
+                horizon_client::osk::Output::Close => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                }
+                horizon_client::osk::Output::Key(_) => {}
             }
         } else {
             self.catalog.edit(output, &self.home);
@@ -186,16 +542,27 @@ impl Launcher {
             }
         }
         horizon_client::android_runtime::graphics_startup::configure(home.clone());
-        if horizon_client::android_runtime::graphics_startup::recover(&home) {
-            catalog.config.renderer = crate::catalog::RendererMode::VulkanCompatibility;
-            if let Err(error) = catalog.config.save(&home) {
-                log::warn!("Could not save graphics recovery choice: {error}");
+        match horizon_client::android_runtime::graphics_startup::recover_action(&home) {
+            horizon_client::android_runtime::graphics_startup::RecoveryAction::None => {}
+            horizon_client::android_runtime::graphics_startup::RecoveryAction::VulkanCompatibility => {
+                catalog.config.renderer = crate::catalog::RendererMode::VulkanCompatibility;
+                if let Err(error) = catalog.config.save(&home) {
+                    log::warn!("Could not save graphics recovery choice: {error}");
+                }
+                catalog.status = "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.".into();
             }
-            catalog.status = "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.".into();
+            horizon_client::android_runtime::graphics_startup::RecoveryAction::OpenGlFallback => {
+                catalog.config.renderer = crate::catalog::RendererMode::OpenGl;
+                if let Err(error) = catalog.config.save(&home) {
+                    log::warn!("Could not save graphics recovery choice: {error}");
+                }
+                catalog.status = "Vulkan startup was interrupted repeatedly on this GPU. Switched to OpenGL ES for stability; you can change Rendering mode in Settings.".into();
+            }
         }
         crate::configure_input_mode(catalog.config.input_host);
         crate::device_runtime::configure(catalog.config.device);
         catalog.config.apply_experimental_to_game(&home);
+        horizon_client::ui_theme::set_active_theme(catalog.config.theme.resolve());
         horizon_client::ui_theme::set_ui_scale_percent(catalog.config.ui_scale_percent);
         horizon_client::ui_theme::motion::set_launcher_animations_disabled(
             catalog.config.disable_launcher_animations,
@@ -206,6 +573,7 @@ impl Launcher {
         // First run: ensure independent MCPE and GoyControl storage directories exist,
         // and initialize MCPE Controls as the default active control system on fresh installs.
         let game_home = catalog.config.game_home(&home);
+        let _ = std::fs::create_dir_all(game_home.join("screenshots"));
         horizon_client::touch::Settings::ensure_system_storage(
             &game_home,
             horizon_client::touch::ControlStyle::Mcpe,
@@ -261,6 +629,87 @@ impl Launcher {
         // the account pill must have the real face instantly, not after a page visit.
         let mut wardrobe = wardrobe::Wardrobe::new(&home);
         wardrobe.open(&catalog.config.name, &catalog.config.microsoft_client_id);
+        let dp_enabled = horizon_client::settings::Settings::load(
+            &catalog.config.game_home(&home).join("options.txt"),
+        )
+        .extras
+        .discord_presence;
+        crate::discord_presence_android::register_sink(false);
+        if dp_enabled {
+            crate::discord_presence_android::install(false);
+            horizon_client::discord_presence::start(true, false);
+            horizon_client::discord_presence::set_detailed(
+                horizon_client::discord_presence::Status::Launcher(
+                    horizon_client::discord_presence::LauncherSection::Play,
+                ),
+                horizon_client::discord_presence::PresenceDetails {
+                    launcher_profile: Some(format!("Profile {}", catalog.config.profile + 1)),
+                    launcher_quick_server: (!catalog.config.server.trim().is_empty())
+                        .then(|| catalog.config.server.trim().to_owned()),
+                    music_now_playing: horizon_client::internet_music::now_playing_for_discord(),
+                    ..Default::default()
+                },
+            );
+        }
+        let initial_game_home = catalog.config.game_home(&home);
+        let mouse_touch =
+            horizon_client::touch::Settings::load_from(&initial_game_home.join("horizon-touch.json"));
+        let skin_online = skin_online::SkinOnlineState::new(&home);
+        let mut wallpaper_previews = std::array::from_fn(|_| None);
+        let mut wallpaper_preview_palettes = [None; crate::wallpapers::WALLPAPERS.len()];
+        let mut wallpaper_color = None;
+        let mut wallpaper_accent = None;
+        let mut custom_poster = None;
+        let mut bg_poster = None;
+        let mut bg_poster_worker = None;
+        let mut bg_poster_requested = None;
+        if let Some(rel) = catalog.config.custom_wallpaper_path.as_deref() {
+            if let Some((pw, ph, rgba, palette)) =
+                crate::wallpapers::load_custom_poster(&home, rel)
+            {
+                if let Some((base, accent)) = palette {
+                    wallpaper_color = Some(base);
+                    wallpaper_accent = Some(accent);
+                }
+                custom_poster = Some((rel.to_owned(), pw, ph, rgba));
+            }
+        } else {
+            let idx = crate::wallpapers::effective_index(catalog.config.wallpaper_index);
+            if idx != crate::wallpapers::DEFAULT_INDEX {
+                if let Some((pw, ph, rgba, palette)) =
+                    crate::wallpapers::load_cached_poster(&home, idx)
+                {
+                    bg_poster = Some((idx, pw, ph, rgba));
+                    wallpaper_preview_palettes[idx] = palette;
+                    if let Some((base, accent)) = palette {
+                        wallpaper_color = Some(base);
+                        wallpaper_accent = Some(accent);
+                    }
+                } else {
+                    if let Some((pw, ph, rgba, palette)) =
+                        crate::wallpapers::load_local_preview(&home, idx)
+                    {
+                        wallpaper_previews[idx] = Some((pw, ph, rgba));
+                        wallpaper_preview_palettes[idx] = palette;
+                        if let Some((base, accent)) = palette {
+                            wallpaper_color = Some(base);
+                            wallpaper_accent = Some(accent);
+                        }
+                    }
+                    let (tx, rx) = mpsc::channel();
+                    let home_bg = home.clone();
+                    bg_poster_worker = Some(rx);
+                    bg_poster_requested = Some(idx);
+                    std::thread::spawn(move || {
+                        if let Some((pw, ph, rgba, palette)) =
+                            crate::wallpapers::load_or_extract_poster(&home_bg, idx)
+                        {
+                            let _ = tx.send((idx, pw, ph, rgba, palette));
+                        }
+                    });
+                }
+            }
+        }
         Self {
             wardrobe,
             home,
@@ -282,17 +731,43 @@ impl Launcher {
             road_game: None,
             auto_launch_after_install: false,
             anim: Default::default(),
+            tutorial: Default::default(),
             control_editor: None,
+            mouse_touch,
             worker: None,
             error: None,
             catalog,
+            discord_presence_enabled: dp_enabled,
+            hide_ui: false,
             wallpapers_open: false,
+            wallpaper_scroll: 0.0,
             wallpaper_worker: None,
-            wallpaper_status: "Select a video to download or equip it.".into(),
+            wallpaper_downloading: None,
+            wallpaper_queued_download: None,
+            wallpaper_downloaded: [false; crate::wallpapers::WALLPAPERS.len()],
+            wallpaper_previews,
+            wallpaper_preview_palettes,
+            wallpaper_preview_worker: None,
+            wallpaper_previews_started: false,
+            wallpaper_status: "Tap any wallpaper preview to download and apply it.".into(),
             wallpaper_has_frame: false,
             wallpaper_frame_size: [0, 0],
             wallpaper_buffer: Vec::new(),
-            wallpaper_color: None,
+            wallpaper_color,
+            wallpaper_accent,
+            custom_video_source_size: [1280, 720],
+            custom_poster,
+            custom_poster_dirty: true,
+            bg_poster,
+            bg_poster_dirty: true,
+            bg_poster_worker,
+            bg_poster_requested,
+            custom_photo_rgba: None,
+            custom_photo_dirty: false,
+            custom_photo_loaded_path: None,
+            custom_photo_worker: None,
+            awaiting_custom_wallpaper: false,
+            custom_wallpaper_known: std::collections::HashSet::new(),
             targets: vec![],
             list_targets: vec![],
             list_view: None,
@@ -301,11 +776,17 @@ impl Launcher {
             chooser: None,
             exit_confirmation: false,
             login: login::Login::new(),
+            skin_online,
             session_worker: prewarm_session_worker,
             session_ready: false,
             prepared_session: None,
             launching: false,
             launch_pending_tick: false,
+            last_discord_music: None,
+            last_discord_music_poll: Instant::now(),
+            pending_replay: None,
+            pending_world: None,
+            pending_server: None,
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
@@ -320,17 +801,39 @@ impl Launcher {
             game.exiting(events);
             drop(game);
         }
+        self.wardrobe.preview();
         crate::game::android_reset_bundled_mods();
         crate::document_store::set_game_active(false);
         crate::performance::stop();
         let _ = crate::platform::capture_mouse(false);
         crate::platform::hide();
         horizon_client::auth::clear_current();
+        self.catalog.refresh_replays(&self.home);
+        self.catalog.refresh_worlds(&self.home);
+        self.catalog.refresh_screenshots(&self.home);
+        let game_home = self.catalog.config.game_home(&self.home);
+        self.mouse_touch =
+            horizon_client::touch::Settings::load_from(&game_home.join("horizon-touch.json"));
         self.session_ready = false;
         self.prepared_session = None;
         self.launching = false;
         self.launch_pending_tick = false;
-        horizon_client::discord_presence::stop();
+        self.pending_replay = None;
+        self.pending_world = None;
+        self.pending_server = None;
+        let dp_enabled = horizon_client::settings::Settings::load(
+            &self.catalog.config.game_home(&self.home).join("options.txt"),
+        )
+        .extras
+        .discord_presence;
+        self.discord_presence_enabled = dp_enabled;
+        crate::discord_presence_android::register_sink(false);
+        if dp_enabled {
+            crate::discord_presence_android::install(false);
+            self.sync_discord_presence();
+        } else {
+            horizon_client::discord_presence::stop();
+        }
         horizon_client::ui_theme::reset_atlas();
         self.cursor = (0.0, 0.0);
         self.drag = None;
@@ -345,6 +848,7 @@ impl Launcher {
         horizon_client::android_runtime::clear_gamepads();
         self.controller_edges = Default::default();
         self.controller_repeat = None;
+        self.catalog.config = crate::catalog::Config::load(&self.home);
         self.catalog.config.input_host = horizon_client::android_runtime::input_mode();
         self.catalog.refresh(&self.home);
         self.login.refresh_status();
@@ -354,16 +858,61 @@ impl Launcher {
             self.error = Some(message);
         }
         if let Err(error) = self.open(events) {
+            let had_window = self.window.is_some();
             self.fail(error);
-            events.exit();
+            if !had_window {
+                events.exit();
+            }
         } else {
             self.start_wallpaper();
         }
     }
+    pub(super) fn sync_discord_presence(&self) {
+        use horizon_client::discord_presence::{
+            self as presence, LauncherSection, PresenceDetails, Status,
+        };
+        let dp_enabled = horizon_client::settings::Settings::load(
+            &self.catalog.config.game_home(&self.home).join("options.txt"),
+        )
+        .extras
+        .discord_presence;
+        if !dp_enabled {
+            presence::set(Status::Off);
+            return;
+        }
+        let section = match self.catalog.page {
+            Page::Play => LauncherSection::Play,
+            Page::Worlds | Page::Inventory => LauncherSection::Worlds,
+            Page::Mods => LauncherSection::Mods,
+            Page::Shaders => LauncherSection::Shaders,
+            Page::Packs => LauncherSection::Resources,
+            Page::Replays => LauncherSection::Replays,
+            Page::Skins | Page::SkinOnline => LauncherSection::Account,
+            Page::Music => LauncherSection::Music,
+            Page::Settings => match self.catalog.settings_category {
+                crate::catalog::SettingsCategory::Diagnostics => LauncherSection::Performance,
+                crate::catalog::SettingsCategory::Account => LauncherSection::Account,
+                _ => LauncherSection::Settings,
+            },
+            Page::ControlsStudio | Page::Compiler | Page::Installed => LauncherSection::Settings,
+        };
+        presence::set_detailed(
+            Status::Launcher(section),
+            PresenceDetails {
+                launcher_profile: Some(format!("Profile {}", self.catalog.config.profile + 1)),
+                launcher_quick_server: (!self.catalog.config.server.trim().is_empty())
+                    .then(|| self.catalog.config.server.trim().to_owned()),
+                music_now_playing: horizon_client::internet_music::now_playing_for_discord(),
+                ..Default::default()
+            },
+        );
+    }
+
     pub(super) fn configure_screen(&self) {
         crate::native_ime::configure_screen(
             self.catalog.config.screen.immersive,
             self.catalog.config.screen.avoid_cutout,
+            self.catalog.config.screen.keep_screen_on,
         );
         winit::platform::android::set_native_content_aspect(
             self.catalog.config.screen.aspect.ratio(),
@@ -383,7 +932,9 @@ impl Launcher {
         self.configure_screen();
         horizon_client::ui_theme::set_android_dpi(crate::platform::display_density());
         horizon_client::ui_theme::set_ui_scale_percent(self.catalog.config.ui_scale_percent);
-        crate::display::set_scale(self.catalog.config.render_scale);
+        // Keep the native surface unscaled so 3D resolution scaling (`world_post.scale`)
+        // never compounds with whole-frame scaling, blurs the overlay, or traps GUI scale at 1.
+        crate::display::set_scale(crate::display::RenderScale::default());
         horizon_client::android_runtime::configure_gpu(false);
         if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
             if let Some(size) = crate::display::prepare(window)? {
@@ -431,18 +982,13 @@ impl Launcher {
             )),
         };
         renderer.set_loading_ui(&gui.atlas, gui.panorama.as_ref())?;
-        let uncapped = self.catalog.config.max_fps_mode && !self.catalog.config.battery_perf_mode;
-        renderer.set_present_mode(
-            !uncapped,
-            if uncapped {
-                horizon_client::graphics::PresentMode::Immediate
-            } else {
-                horizon_client::graphics::PresentMode::Fifo
-            },
-        );
+        renderer.set_present_mode(true, horizon_client::graphics::PresentMode::Fifo);
         self.renderer = Some(renderer);
         self.window = Some(window);
         self.gui = Some(gui);
+        self.custom_photo_dirty = true;
+        self.custom_poster_dirty = true;
+        self.bg_poster_dirty = true;
         Ok(())
     }
 
@@ -460,12 +1006,20 @@ impl Launcher {
             }
             return;
         }
+        if self.hide_ui {
+            self.hide_ui = false;
+            return;
+        }
         if self.road_game.is_some() {
             self.road_game = None;
             return;
         }
         if !self.anim.intro_done {
             self.anim.intro_done = true;
+            return;
+        }
+        if self.tutorial.active && !self.tutorial.closing {
+            self.dismiss_dashboard_tutorial();
             return;
         }
         if self.diagnostics_modal_open {
@@ -480,6 +1034,26 @@ impl Launcher {
             self.login.hide();
         } else if self.chooser.take().is_some() {
             // Back dismisses the current dialog, including the exit question.
+        } else if self.catalog.music_sort_modal {
+            self.catalog.music_sort_modal = false;
+        } else if self.catalog.music_downloads_modal {
+            self.catalog.music_downloads_modal = false;
+        } else if self.catalog.music_save_modal.take().is_some() {
+            self.catalog.editing = None;
+        } else if self.catalog.page == Page::Music {
+            self.catalog.editing = None;
+            self.catalog.page = self.catalog.music_return_page;
+            self.catalog.scroll = 0.0;
+            self.anim.trigger_page_transition();
+            self.sync_discord_presence();
+        } else if self.catalog.page == Page::SkinOnline {
+            self.catalog.editing = None;
+            self.catalog.page = self.catalog.skin_online_return_page;
+            self.catalog.scroll = 0.0;
+            self.anim.trigger_page_transition();
+            self.sync_discord_presence();
+        } else if self.catalog.page == Page::Inventory && self.catalog.world_inspection.take().is_some() {
+            self.catalog.scroll = 0.0;
         } else if self.catalog.page == Page::Installed
             && self.catalog.installed_sub_tab == crate::catalog::InstalledSubTab::FileManager
             && self.catalog.fm_back(&self.home)
@@ -640,10 +1214,14 @@ impl Launcher {
             }
             self.session_ready = false;
             std::fs::create_dir_all(&game_home)?;
-            if crate::account::Accounts::load().selected().is_none() {
+            // Wait briefly for any in-flight skin upload/sync before launching so Mojang's
+            // servers and horizon-appearance.json always reflect the newly equipped skin/cape.
+            if self.wardrobe.is_busy() {
                 self.wardrobe
-                    .prepare_game(&self.catalog.config.name, &game_home)?;
+                    .wait_pending_sync(std::time::Duration::from_secs(5));
             }
+            self.wardrobe
+                .prepare_game(&self.catalog.config.name, &game_home)?;
             let extra_arguments = if crate::PUBLIC_BUILD {
                 Vec::new()
             } else {
@@ -674,6 +1252,17 @@ impl Launcher {
             horizon_client::android_runtime::clear_gamepads();
             self.controller_edges = Default::default();
             self.controller_repeat = None;
+            let replay_path = self.pending_replay.take();
+            let world = if replay_path.is_some() {
+                None
+            } else {
+                self.pending_world.take()
+            };
+            let explicit_server = if replay_path.is_some() || world.is_some() {
+                None
+            } else {
+                self.pending_server.take()
+            };
             let request = crate::game_launch::LaunchRequest {
                 resources: self
                     .home
@@ -682,7 +1271,13 @@ impl Launcher {
                 game_home,
                 session_file: self.prepared_session.take(),
                 offline_name: crate::catalog::truncate_player_name(&self.catalog.config.name),
-                server: self.catalog.config.server.clone(),
+                server: if replay_path.is_some() || world.is_some() {
+                    String::new()
+                } else {
+                    explicit_server.unwrap_or_else(|| self.catalog.config.server.clone())
+                },
+                world,
+                replay_path,
                 control_socket: (!crate::PUBLIC_BUILD).then(|| self.home.join("control.json")),
                 extra_arguments,
                 open_gl: self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl,
@@ -700,13 +1295,19 @@ impl Launcher {
             // Stop decoding while the game owns the Android window.
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
+            self.custom_photo_dirty = true;
+            self.custom_poster_dirty = true;
+            self.bg_poster_dirty = true;
             // Android has one native window; release its surface before handing it over.
             self.renderer = None;
             self.window = None;
             self.gui = None;
+            self.wardrobe.release_runtime_cache();
             horizon_client::ui_theme::reset_atlas();
             self.game = Some(game);
             self.game.as_mut().unwrap().resumed(events);
+            self.configure_screen();
+            crate::platform::hide_os_pointer();
         } else {
             if !self.home.join("engine-data.zip").is_file() {
                 return Err(
@@ -812,9 +1413,24 @@ impl ApplicationHandler for Launcher {
                 if let Some(r) = &mut self.renderer {
                     r.resize(size.width, size.height);
                 }
-                if let Some(item) = crate::wallpapers::WALLPAPERS.get(crate::wallpapers::effective_index(self.catalog.config.wallpaper_index)) {
-                    let viewport = self.renderer.as_ref().map(|r| [r.config.width, r.config.height])
-                        .unwrap_or([size.width, size.height]);
+                let viewport = self
+                    .renderer
+                    .as_ref()
+                    .map(|r| [r.config.width, r.config.height])
+                    .unwrap_or([size.width, size.height]);
+                if self.catalog.config.custom_wallpaper_path.is_some()
+                    && self.catalog.config.custom_wallpaper_is_video
+                {
+                    let target =
+                        crate::wallpapers::frame_size(self.custom_video_source_size, viewport);
+                    if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size {
+                        self.start_wallpaper();
+                    }
+                } else if self.catalog.config.custom_wallpaper_path.is_none()
+                    && let Some(item) = crate::wallpapers::WALLPAPERS.get(
+                        crate::wallpapers::effective_index(self.catalog.config.wallpaper_index),
+                    )
+                {
                     let target = crate::wallpapers::frame_size([item.width, item.height], viewport);
                     if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size {
                         self.start_wallpaper();
@@ -823,12 +1439,16 @@ impl ApplicationHandler for Launcher {
                 Ok(())
             }
             WindowEvent::CursorMoved { position, .. } => {
+                crate::touch_input(false);
                 self.focus = None;
                 self.pending_focus = None;
                 self.cursor = (position.x, position.y);
                 Ok(())
             }
-            WindowEvent::Touch(touch) => self.touch_event(events, touch),
+            WindowEvent::Touch(touch) => {
+                crate::touch_input(true);
+                self.touch_event(events, touch)
+            }
             WindowEvent::Focused(false) => {
                 crate::diagnostics::heartbeat("launcher_background", || serde_json::json!({}));
                 horizon_client::android_runtime::clear_gamepads();
@@ -843,6 +1463,7 @@ impl ApplicationHandler for Launcher {
                 button: MouseButton::Left,
                 ..
             } => {
+                crate::touch_input(false);
                 if state == ElementState::Pressed {
                     self.mouse_down = true;
                     Ok(())
@@ -853,6 +1474,7 @@ impl ApplicationHandler for Launcher {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                crate::touch_input(false);
                 if self.exit_confirmation {
                     return;
                 }
@@ -862,6 +1484,10 @@ impl ApplicationHandler for Launcher {
                 };
                 if let Some(chooser) = &mut self.chooser {
                     chooser.scroll = (chooser.scroll - y).max(0.0);
+                } else if self.wallpapers_open {
+                    self.wallpaper_scroll = (self.wallpaper_scroll - y).max(0.0);
+                } else if self.catalog.page == Page::SkinOnline {
+                    self.skin_online.scroll = (self.skin_online.scroll - y).max(0.0);
                 } else {
                     self.catalog.scroll = (self.catalog.scroll - y).max(0.0);
                 }
@@ -973,7 +1599,12 @@ impl ApplicationHandler for Launcher {
             && let Some(ed) = &mut tc.editor
             && std::mem::take(&mut ed.keyboard_request)
         {
-            let text = if ed.editing_save_desc {
+            let text = if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker
+            {
+                String::new()
+            } else if ed.editing_button_label {
+                ed.button_label_input.clone()
+            } else if ed.editing_save_desc {
                 ed.save_desc_input.clone()
             } else {
                 ed.save_name_input.clone()
@@ -990,13 +1621,26 @@ impl ApplicationHandler for Launcher {
             audio.tick(false, &Default::default());
         }
         self.catalog.poll(&self.home);
+        if self.last_discord_music_poll.elapsed() >= std::time::Duration::from_millis(800) {
+            self.last_discord_music_poll = Instant::now();
+            let now_music = horizon_client::internet_music::now_playing_for_discord();
+            if now_music != self.last_discord_music {
+                self.last_discord_music = now_music;
+                self.sync_discord_presence();
+            }
+        }
         self.wardrobe.poll();
+        self.skin_online.poll();
         if let Some(notice) = crate::documents::poll() {
             self.wardrobe.reload();
             self.catalog.status = notice.text;
             if notice.changed {
                 self.catalog.refresh(&self.home);
-                self.catalog.show_installed(notice.kind);
+                self.catalog.refresh_worlds(&self.home);
+                self.catalog.refresh_screenshots(&self.home);
+                if notice.kind.is_some() || self.catalog.page != Page::Inventory {
+                    self.catalog.show_installed(notice.kind);
+                }
             }
         }
         for result in crate::gallery::poll() {
@@ -1094,12 +1738,21 @@ impl ApplicationHandler for Launcher {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
-        if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
+        let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
+        if suspended || !self.focused {
+            events.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(50),
+            ));
+        } else if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
             && !self.catalog.config.battery_perf_mode
         {
-            events.set_control_flow(ControlFlow::Poll);
+            events.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(8),
+            ));
         } else {
             let frame_ms = if self.worker.is_some()
+                || self.wallpaper_worker.is_some()
+                || self.tutorial.is_animating()
                 || self.launching
                 || self.session_worker.is_some()
                 || self.catalog.busy()
@@ -1121,6 +1774,7 @@ impl ApplicationHandler for Launcher {
                         && !horizon_client::ui_theme::motion::launcher_animations_disabled()
                 })
                 || self.wardrobe.is_animating()
+                || (self.catalog.page == Page::SkinOnline && self.skin_online.is_animating())
                 || self
                     .feedback
                     .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))

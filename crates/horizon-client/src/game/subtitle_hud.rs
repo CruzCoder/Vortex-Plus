@@ -31,12 +31,17 @@ impl Game<'_> {
             overlay.on_play(Some(&h.subtitle), at, h.range, h.looping, now);
         }
     }
-    pub(super) fn draw_subtitles(&self, batch: &mut HudBatch) {
+    pub(super) fn draw_subtitles(&self, batch: &mut HudBatch, bottom_right_reserved: f32) {
         // Hud.extractRenderState: hidden with the rest of the HUD (F1).
         if self.ui.hide_gui {
             return;
         }
         let v = &self.view;
+        let lift = if bottom_right_reserved > 0.0 {
+            (bottom_right_reserved - 16.0).max(0.0).ceil() as i32
+        } else {
+            0
+        };
         let frame = SubtitleFrame {
             show: self.settings.show_subtitles,
             position: v.position,
@@ -45,7 +50,7 @@ impl Game<'_> {
             multiplier: f64::from(self.settings.notification_display_time),
             background: self.settings.text_background(0.8),
             width: batch.width as i32,
-            height: batch.height as i32,
+            height: (batch.height as i32 - lift).max(40),
         };
         let atlas = &self.gui.atlas;
         let draws = self

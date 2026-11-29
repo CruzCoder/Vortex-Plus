@@ -40,16 +40,11 @@ pub fn is_live_disabled(mod_id: &str) -> Option<bool> {
 }
 
 /// Fixed native modules compiled into Android APKs, all opt-in.
-pub const ANDROID_BUNDLED: [(&str, &str, &str); 4] = [
+pub const ANDROID_BUNDLED: [(&str, &str, &str); 3] = [
     (
         "zoom",
         "Zoom",
         "Hold Z to zoom; configurable in Options > Mods",
-    ),
-    (
-        "minimap",
-        "Minimap",
-        "A configurable map in the screen corner",
     ),
     (
         "recipes",
@@ -234,7 +229,12 @@ impl ModList {
                 self.disabled.insert(m.id.clone());
             }
         } else if !self.enabled.remove(&m.id) {
+            #[cfg(target_os = "android")]
+            self.disabled.remove(&m.id);
             self.enabled.insert(m.id.clone());
+        } else {
+            #[cfg(target_os = "android")]
+            self.disabled.insert(m.id.clone());
         }
         sync_live_state(&self.enabled, &self.disabled);
     }

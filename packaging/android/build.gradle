@@ -13,10 +13,11 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId providers.gradleProperty('appId').getOrElse('vp.net.voltplus')
-        minSdk providers.gradleProperty('minSdk').getOrElse('28').toInteger()
+        manifestPlaceholders = [appLabel: providers.gradleProperty('appLabel').getOrElse('Volt Plus')]
+        minSdk providers.gradleProperty('minSdk').getOrElse('26').toInteger()
         targetSdk 35
-        versionCode providers.gradleProperty('releaseVersionCode').orElse(providers.gradleProperty('devVersionCode')).getOrElse('30').toInteger()
-        versionName '1.0.1' + (providers.gradleProperty('devVersionCode').isPresent() ? '-dev.' + providers.gradleProperty('devBuild').get() : '')
+        versionCode providers.gradleProperty('releaseVersionCode').orElse(providers.gradleProperty('devVersionCode')).getOrElse('31').toInteger()
+        versionName '1.1' + (providers.gradleProperty('devVersionCode').isPresent() ? (providers.gradleProperty('appId').getOrNull()?.endsWith('.debug') ? '-debug.' : '-dev.') + providers.gradleProperty('devBuild').get() : '')
         ndk { abiFilters providers.gradleProperty('abi').get() }
     }
     signingConfigs {
@@ -25,6 +26,10 @@ android {
             storePassword 'android'
             keyAlias 'androiddebugkey'
             keyPassword 'android'
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+            enableV4Signing false
         }
         if (hasReleaseKey) {
             releaseKey {
@@ -32,13 +37,21 @@ android {
                 storePassword releaseKeyStorePassword
                 keyAlias releaseKeyAlias
                 keyPassword releaseKeyPassword
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+                enableV4Signing false
             }
         }
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.development
-            versionNameSuffix '-dev.' + providers.gradleProperty('devBuild').getOrElse('local')
+            debuggable true
+            jniDebuggable true
+            signingConfig hasReleaseKey ? signingConfigs.releaseKey : signingConfigs.development
+            if (!providers.gradleProperty('devVersionCode').isPresent()) {
+                versionNameSuffix '-debug.' + providers.gradleProperty('devBuild').getOrElse('local')
+            }
             if (providers.gradleProperty('useDevSuffix').isPresent()) { applicationIdSuffix '.dev' }
         }
         release {

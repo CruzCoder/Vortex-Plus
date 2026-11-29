@@ -31,11 +31,12 @@ enum Command {
     Hide,
     Poll,
     Capture(bool),
+    HidePointer,
     Bounds,
     ImportDocument,
     ImportFolderTree,
     CreateDocument(String, String),
-    Screen(bool, bool),
+    Screen(bool, bool, bool),
 }
 struct Ui {
     vm: JavaVM,
@@ -151,6 +152,13 @@ pub unsafe fn initialize(
                 }
             }
             env.call_method(&native, "requestFocus", "()Z", &[])?;
+            let _ = env.call_static_method(
+                "dev/horizon/android/HorizonActivity",
+                "hideOsPointer",
+                "(Landroid/app/Activity;)V",
+                &[JValue::Object(&activity)],
+            );
+            let _ = env.exception_clear();
             Ok((
                 env.new_global_ref(edit)?,
                 env.new_global_ref(input)?,
@@ -264,13 +272,109 @@ impl Ui {
         }
         Ok(())
     }
-    fn apply_screen(&self, env: &mut JNIEnv<'_>, immersive: bool) -> jni::errors::Result<()> {
+    fn hide_system_pointer(&self, env: &mut JNIEnv<'_>) {
+        let res = (|| -> jni::errors::Result<()> {
+            let _ = env.call_static_method(
+                "dev/horizon/android/HorizonActivity",
+                "hideOsPointer",
+                "(Landroid/app/Activity;)V",
+                &[JValue::Object(self.activity.as_obj())],
+            );
+            let _ = env.exception_clear();
+            let icon = env
+                .call_static_method(
+                    "dev/horizon/android/HorizonActivity",
+                    "invisiblePointerIcon",
+                    "(Landroid/content/Context;)Landroid/view/PointerIcon;",
+                    &[JValue::Object(self.activity.as_obj())],
+                )
+                .and_then(|v| v.l())
+                .or_else(|_| {
+                    let _ = env.exception_clear();
+                    env.call_static_method(
+                        "android/view/PointerIcon",
+                        "getSystemIcon",
+                        "(Landroid/content/Context;I)Landroid/view/PointerIcon;",
+                        &[JValue::Object(self.activity.as_obj()), JValue::Int(0)],
+                    )?
+                    .l()
+                })?;
+            if !icon.is_null() {
+                env.call_method(
+                    &self.native,
+                    "setPointerIcon",
+                    "(Landroid/view/PointerIcon;)V",
+                    &[JValue::Object(&icon)],
+                )?;
+                let _ = env.call_method(
+                    self.edit.as_obj(),
+                    "setPointerIcon",
+                    "(Landroid/view/PointerIcon;)V",
+                    &[JValue::Object(&icon)],
+                );
+                if let Ok(window) = env
+                    .call_method(&self.activity, "getWindow", "()Landroid/view/Window;", &[])
+                    .and_then(|v| v.l())
+                    && let Ok(decor) = env
+                        .call_method(&window, "getDecorView", "()Landroid/view/View;", &[])
+                        .and_then(|v| v.l())
+                {
+                    let _ = env.call_method(
+                        &decor,
+                        "setPointerIcon",
+                        "(Landroid/view/PointerIcon;)V",
+                        &[JValue::Object(&icon)],
+                    );
+                }
+            }
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = env.exception_clear();
+        }
+    }
+    fn apply_screen(
+        &self,
+        env: &mut JNIEnv<'_>,
+        immersive: bool,
+        keep_screen_on: bool,
+    ) -> jni::errors::Result<()> {
+        self.hide_system_pointer(env);
+        let _ = env.call_static_method(
+            "dev/horizon/android/HorizonActivity",
+            "setKeepScreenOnFlag",
+            "(Landroid/app/Activity;Z)V",
+            &[
+                JValue::Object(self.activity.as_obj()),
+                JValue::Bool(u8::from(keep_screen_on)),
+            ],
+        );
+        let _ = env.exception_clear();
         let window = env
             .call_method(&self.activity, "getWindow", "()Landroid/view/Window;", &[])?
             .l()?;
+        const FLAG_KEEP_SCREEN_ON: i32 = 0x0000_0080;
+        env.call_method(
+            &window,
+            if keep_screen_on { "addFlags" } else { "clearFlags" },
+            "(I)V",
+            &[JValue::Int(FLAG_KEEP_SCREEN_ON)],
+        )?;
+        let _ = env.call_method(
+            &self.native,
+            "setKeepScreenOn",
+            "(Z)V",
+            &[JValue::Bool(u8::from(keep_screen_on))],
+        );
         let decor = env
             .call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?
             .l()?;
+        let _ = env.call_method(
+            &decor,
+            "setKeepScreenOn",
+            "(Z)V",
+            &[JValue::Bool(u8::from(keep_screen_on))],
+        );
         // Layout always occupies the native surface. Cutout avoidance is handled
         // by the shared rendering/input viewport, including Android 15+.
         let sdk = env
@@ -341,10 +445,10 @@ impl Ui {
     }
     fn apply(&self, env: &mut JNIEnv<'_>, c: Command) -> jni::errors::Result<()> {
         match c {
-            Command::Screen(immersive, avoid) => {
+            Command::Screen(immersive, avoid, keep_screen_on) => {
                 self.avoid_cutout.store(avoid, Ordering::Release);
                 self.immersive.store(immersive, Ordering::Release);
-                if let Err(error) = self.apply_screen(env, immersive) {
+                if let Err(error) = self.apply_screen(env, immersive, keep_screen_on) {
                     let _ = env.exception_clear();
                     log::warn!("Android screen preferences: {error}");
                 }
@@ -374,6 +478,15 @@ impl Ui {
                         "(Ljava/lang/String;)Landroid/content/Intent;",
                         &[JValue::Object(&mime)],
                     )?;
+                    let allow_multiple = JObject::from(
+                        env.new_string("android.intent.extra.ALLOW_MULTIPLE")?,
+                    );
+                    let _ = env.call_method(
+                        &intent,
+                        "putExtra",
+                        "(Ljava/lang/String;Z)Landroid/content/Intent;",
+                        &[JValue::Object(&allow_multiple), JValue::Bool(1)],
+                    );
                     env.call_method(
                         &intent,
                         "addFlags",
@@ -688,6 +801,7 @@ impl Ui {
                 winit::platform::android::set_native_content_insets(safe);
             }
             Command::Capture(capture) => {
+                self.hide_system_pointer(env);
                 if capture {
                     env.call_method(&self.edit, "clearFocus", "()V", &[])?;
                     env.call_method(&self.native, "setFocusable", "(Z)V", &[JValue::Bool(1)])?;
@@ -702,6 +816,9 @@ impl Ui {
                 } else {
                     env.call_method(&self.native, "releasePointerCapture", "()V", &[])?;
                 }
+            }
+            Command::HidePointer => {
+                self.hide_system_pointer(env);
             }
         }
         Ok(())
@@ -805,6 +922,12 @@ pub fn capture_mouse(capture: bool) -> bool {
     }
 }
 
+pub fn hide_system_pointer_now() {
+    if let Some(ui) = UI.get().filter(|ui| !ui.failed.load(Ordering::Acquire)) {
+        ui.enqueue(Command::HidePointer);
+    }
+}
+
 /// Launcher-only safe bounds; View geometry is read on the Android UI thread.
 pub fn viewport_bottom() -> Option<u32> {
     let ui = UI.get().filter(|ui| !ui.failed.load(Ordering::Acquire))?;
@@ -843,9 +966,9 @@ pub fn create_document(suggested_name: &str, mime_type: &str) -> bool {
     true
 }
 
-pub fn configure_screen(immersive: bool, avoid_cutout: bool) {
+pub fn configure_screen(immersive: bool, avoid_cutout: bool, keep_screen_on: bool) {
     if let Some(ui) = UI.get() {
-        ui.enqueue(Command::Screen(immersive, avoid_cutout));
+        ui.enqueue(Command::Screen(immersive, avoid_cutout, keep_screen_on));
     }
 }
 pub fn refresh_bounds() {
@@ -933,6 +1056,43 @@ pub fn wallpaper_frame(expected: usize, recycled: &mut Vec<u8>) -> Option<Vec<u8
     match result { Ok(frame) => frame, Err(_) => { let _ = env.exception_clear(); None } }
 }
 
+pub fn wallpaper_probe_size(path: &std::path::Path) -> [u32; 2] {
+    let Some(ui) = UI.get() else {
+        return [1280, 720];
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return [1280, 720];
+    };
+    let result = env.with_local_frame(8, |env| -> jni::errors::Result<[u32; 2]> {
+        let path = JObject::from(env.new_string(path.to_string_lossy().as_ref())?);
+        let arr_obj = env
+            .call_method(
+                &ui.activity,
+                "probeWallpaperSize",
+                "(Ljava/lang/String;)[I",
+                &[JValue::Object(&path)],
+            )?
+            .l()?;
+        if arr_obj.is_null() {
+            return Ok([1280, 720]);
+        }
+        let arr = jni::objects::JIntArray::from(arr_obj);
+        let mut out = [1280i32, 720i32];
+        env.get_int_array_region(&arr, 0, &mut out)?;
+        Ok([
+            u32::try_from(out[0]).unwrap_or(1280).max(1),
+            u32::try_from(out[1]).unwrap_or(720).max(1),
+        ])
+    });
+    match result {
+        Ok(size) => size,
+        Err(_) => {
+            let _ = env.exception_clear();
+            [1280, 720]
+        }
+    }
+}
+
 pub fn wallpaper_status() -> Option<String> {
     let ui = UI.get()?;
     let mut env = ui.vm.attach_current_thread().ok()?;
@@ -941,4 +1101,260 @@ pub fn wallpaper_status() -> Option<String> {
         Ok(env.get_string(&jni::objects::JString::from(obj))?.into())
     });
     match result { Ok(status) => Some(status), Err(_) => { let _ = env.exception_clear(); None } }
+}
+
+pub fn wallpaper_extract_thumbnail(
+    video_path: &std::path::Path,
+    out_jpg: &std::path::Path,
+    width: u32,
+    height: u32,
+) -> bool {
+    let Some(ui) = UI.get() else {
+        return false;
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return false;
+    };
+    let result = env.with_local_frame(8, |env| -> jni::errors::Result<bool> {
+        let v = JObject::from(env.new_string(video_path.to_string_lossy().as_ref())?);
+        let o = JObject::from(env.new_string(out_jpg.to_string_lossy().as_ref())?);
+        let ok = env
+            .call_method(
+                &ui.activity,
+                "extractWallpaperThumbnail",
+                "(Ljava/lang/String;Ljava/lang/String;II)Z",
+                &[
+                    JValue::Object(&v),
+                    JValue::Object(&o),
+                    JValue::Int(width as i32),
+                    JValue::Int(height as i32),
+                ],
+            )?
+            .z()?;
+        Ok(ok)
+    });
+    match result {
+        Ok(ok) => ok,
+        Err(_) => {
+            let _ = env.exception_clear();
+            false
+        }
+    }
+}
+
+fn music_call_void(method: &str) {
+    let Some(ui) = UI.get() else {
+        return;
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return;
+    };
+    if env.call_method(&ui.activity, method, "()V", &[]).is_err() {
+        let _ = env.exception_clear();
+    }
+}
+
+fn music_play_queue(tracks: &[horizon_client::internet_music::MusicTrack], start_index: usize, playlist_name: &str) {
+    let Some(ui) = UI.get() else {
+        return;
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return;
+    };
+    let res = env.with_local_frame(24, |env| -> jni::errors::Result<()> {
+        let n = tracks.len() as i32;
+        let ids = env.new_object_array(n, "java/lang/String", JObject::null())?;
+        let urls = env.new_object_array(n, "java/lang/String", JObject::null())?;
+        let fallbacks = env.new_object_array(n, "java/lang/String", JObject::null())?;
+        let titles = env.new_object_array(n, "java/lang/String", JObject::null())?;
+        let artists = env.new_object_array(n, "java/lang/String", JObject::null())?;
+        let durs_vec: Vec<i64> = tracks
+            .iter()
+            .map(|t| (t.duration_secs.saturating_mul(1000)) as i64)
+            .collect();
+        let durs = env.new_long_array(n)?;
+        env.set_long_array_region(&durs, 0, &durs_vec)?;
+        for (i, t) in tracks.iter().enumerate() {
+            let idx = i as i32;
+            let id = env.new_string(&t.id)?;
+            let u = env.new_string(&t.stream_url)?;
+            let fb = env.new_string(t.fallback_urls.join("\n"))?;
+            let ti = env.new_string(&t.title)?;
+            let ar = env.new_string(&t.artist)?;
+            env.set_object_array_element(&ids, idx, id)?;
+            env.set_object_array_element(&urls, idx, u)?;
+            env.set_object_array_element(&fallbacks, idx, fb)?;
+            env.set_object_array_element(&titles, idx, ti)?;
+            env.set_object_array_element(&artists, idx, ar)?;
+        }
+        let pl = env.new_string(playlist_name)?;
+        let ids_obj = JObject::from(ids);
+        let urls_obj = JObject::from(urls);
+        let fallbacks_obj = JObject::from(fallbacks);
+        let titles_obj = JObject::from(titles);
+        let artists_obj = JObject::from(artists);
+        let durs_obj = JObject::from(durs);
+        let pl_obj = JObject::from(pl);
+        env.call_method(
+            &ui.activity,
+            "musicPlayQueue",
+            "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[JILjava/lang/String;)V",
+            &[
+                JValue::Object(&ids_obj),
+                JValue::Object(&urls_obj),
+                JValue::Object(&fallbacks_obj),
+                JValue::Object(&titles_obj),
+                JValue::Object(&artists_obj),
+                JValue::Object(&durs_obj),
+                JValue::Int(start_index as i32),
+                JValue::Object(&pl_obj),
+            ],
+        )?;
+        Ok(())
+    });
+    if res.is_err() {
+        let _ = env.exception_clear();
+    }
+}
+
+fn music_toggle_pause() {
+    music_call_void("musicTogglePause");
+}
+
+fn music_next() {
+    music_call_void("musicNext");
+}
+
+fn music_prev() {
+    music_call_void("musicPrev");
+}
+
+fn music_seek_by_ms(delta_ms: i64) {
+    let Some(ui) = UI.get() else {
+        return;
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return;
+    };
+    if env
+        .call_method(&ui.activity, "musicSeekBy", "(J)V", &[JValue::Long(delta_ms)])
+        .is_err()
+    {
+        let _ = env.exception_clear();
+    }
+}
+
+fn music_seek_to_ms(pos_ms: u64) {
+    let Some(ui) = UI.get() else {
+        return;
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return;
+    };
+    if env
+        .call_method(
+            &ui.activity,
+            "musicSeekTo",
+            "(J)V",
+            &[JValue::Long(pos_ms as i64)],
+        )
+        .is_err()
+    {
+        let _ = env.exception_clear();
+    }
+}
+
+fn music_set_volume(vol: f32) {
+    let Some(ui) = UI.get() else {
+        return;
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return;
+    };
+    if env
+        .call_method(&ui.activity, "musicSetVolume", "(F)V", &[JValue::Float(vol)])
+        .is_err()
+    {
+        let _ = env.exception_clear();
+    }
+}
+
+fn music_set_muted(muted: bool) {
+    let Some(ui) = UI.get() else {
+        return;
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return;
+    };
+    if env
+        .call_method(
+            &ui.activity,
+            "musicSetMuted",
+            "(Z)V",
+            &[JValue::Bool(u8::from(muted))],
+        )
+        .is_err()
+    {
+        let _ = env.exception_clear();
+    }
+}
+
+fn music_stop() {
+    music_call_void("musicStop");
+}
+
+fn music_snapshot() -> horizon_client::internet_music::MusicStatusSnapshot {
+    use horizon_client::internet_music::MusicStatusSnapshot;
+    let Some(ui) = UI.get() else {
+        return MusicStatusSnapshot::default();
+    };
+    let Ok(mut env) = ui.vm.attach_current_thread() else {
+        return MusicStatusSnapshot::default();
+    };
+    let res = env.with_local_frame(8, |env| -> jni::errors::Result<String> {
+        let obj = env
+            .call_method(&ui.activity, "musicSnapshot", "()Ljava/lang/String;", &[])?
+            .l()?;
+        Ok(env.get_string(&jni::objects::JString::from(obj))?.into())
+    });
+    let Ok(raw) = res else {
+        let _ = env.exception_clear();
+        return MusicStatusSnapshot::default();
+    };
+    let parts: Vec<&str> = raw.split('\t').collect();
+    if parts.len() < 13 {
+        return MusicStatusSnapshot::default();
+    }
+    MusicStatusSnapshot {
+        playing: parts[0] == "1",
+        buffering: parts[1] == "1",
+        muted: parts[2] == "1",
+        volume: parts[3].parse::<f32>().unwrap_or(0.85).clamp(0.0, 1.0),
+        position_ms: parts[4].parse::<u64>().unwrap_or(0),
+        duration_ms: parts[5].parse::<u64>().unwrap_or(0),
+        queue_index: parts[6].parse::<usize>().unwrap_or(0),
+        queue_len: parts[7].parse::<usize>().unwrap_or(0),
+        active_playlist: parts[8].to_owned(),
+        current_title: parts[9].to_owned(),
+        current_artist: parts[10].to_owned(),
+        current_url: parts[11].to_owned(),
+        status: parts[12].to_owned(),
+    }
+}
+
+pub fn music_install_backend() {
+    horizon_client::internet_music::install_backend(
+        horizon_client::internet_music::MusicBackend {
+            play_queue: music_play_queue,
+            toggle_pause: music_toggle_pause,
+            next: music_next,
+            prev: music_prev,
+            seek_by_ms: music_seek_by_ms,
+            seek_to_ms: music_seek_to_ms,
+            set_volume: music_set_volume,
+            set_muted: music_set_muted,
+            stop: music_stop,
+            snapshot: music_snapshot,
+        },
+    );
 }

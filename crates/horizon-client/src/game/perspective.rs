@@ -242,6 +242,22 @@ impl Game<'_> {
     /// front of) it, pulled in where visual shapes are in the way. Returns the
     /// position, yaw and pitch to render from.
     pub(super) fn camera_view(&mut self, partial: f32) -> Option<(glam::DVec3, f32, f32)> {
+        if let Some((pos, yaw, pitch, _, _)) = self.replay_camera_override(partial) {
+            self.view.detached = true;
+            return Some((pos, yaw, pitch));
+        }
+        if let Some((pos, yaw, pitch)) = self.volt_timelapse_camera() {
+            self.view.detached = true;
+            return Some((pos, yaw, pitch));
+        }
+        if self.extras.volt.freecam_active {
+            self.view.detached = true;
+            return Some((
+                glam::DVec3::from_array(self.extras.volt.freecam_pos),
+                self.extras.volt.freecam_yaw,
+                self.extras.volt.freecam_pitch,
+            ));
+        }
         // Minecraft.cameraEntity: a server's spectator camera on a mob or
         // another player.
         let (entity, descending) = match self.camera_mob() {
@@ -288,10 +304,17 @@ impl Game<'_> {
             (!hit.miss).then_some([hit.hit.location.x, hit.hit.location.y, hit.hit.location.z])
         });
         self.view = view;
+        if self.extras.volt.freelook_active {
+            return Some((
+                glam::DVec3::from_array(view.position),
+                self.extras.volt.freelook_yaw,
+                self.extras.volt.freelook_pitch,
+            ));
+        }
         Some((
             glam::DVec3::from_array(view.position),
             view.y_rot,
-            view.x_rot,
+            view.x_rot.clamp(-90.0, 90.0),
         ))
     }
     /// The player as `Camera.alignWithEntity` sees it.
@@ -529,6 +552,21 @@ impl Game<'_> {
     /// The model's old pitch is the player's `xRotO`, which the turn moves
     /// with `xRot` (`turn_rotation`).
     pub(super) fn turn_player(&mut self, xo: f64, yo: f64) {
+        if self.extras.volt.timelapse_active {
+            return;
+        }
+        if let Some(replay) = self.replay.as_mut() {
+            if matches!(
+                replay.camera_mode,
+                horizon_client::replay::CameraMode::FreeCam
+                    | horizon_client::replay::CameraMode::Spectate(_)
+            ) {
+                let rot = turn_rotation(replay.cam_yaw, replay.cam_pitch, None, xo, yo);
+                replay.cam_yaw = rot.y_rot;
+                replay.cam_pitch = rot.x_rot;
+            }
+            return;
+        }
         let pitch_o = self.player_model.as_ref().map(|m| m.previous_head_pitch);
         let rotation = turn_rotation(self.yaw, self.pitch, pitch_o, xo, yo);
         self.yaw = rotation.y_rot;
@@ -561,7 +599,13 @@ impl Game<'_> {
     /// `LevelExtractor`'s skip of the camera entity: the player's own body
     /// is drawn unless the camera is in first person, or while it sleeps.
     pub(super) fn own_body_in_view(&self) -> bool {
-        !self.camera_type.first_person() || self.sleeping.is_some()
+        if self.replay.is_some() {
+            return false;
+        }
+        !self.camera_type.first_person()
+            || self.sleeping.is_some()
+            || self.extras.volt.timelapse_active
+            || self.extras.volt.freecam_active
     }
     /// Whether the player's own model shows in the world view (its body or,
     /// while invisible, only its armour and held items).

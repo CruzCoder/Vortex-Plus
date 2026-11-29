@@ -669,6 +669,7 @@ struct ShadowCacheKey {
 
 pub struct PackPost {
     pub notes: Vec<String>,
+    pub failed: bool,
     passes: Vec<Pass>,
     /// Shadow cache for temporal reprojection.
     shadow_cache: ShadowCache,
@@ -768,8 +769,6 @@ pub struct PackPost {
     blit_clears: Vec<usize>,
     /// Buffers cleared in passes of their own (more than the blit's eight attachments).
     other_clears: Vec<usize>,
-    /// The blit's bindings, for the world target of this size.
-    blit_group: Option<([u32; 2], wgpu::BindGroup)>,
     /// Shows colortex0 when the pack has no `final` (OQ-5).
     copy: (wgpu::RenderPipeline, wgpu::BindGroupLayout),
     /// Upscales `final_out` (rendered at `size`) onto `screen` (`window` size).
@@ -945,11 +944,9 @@ fn checked<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> Result<T, St
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let _guard = SCOPE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let checks = super::GpuChecks::push(device);
     let value = crate::crash::contain(create);
-    let internal = pollster::block_on(internal.pop());
-    match pollster::block_on(validation.pop()).or(internal) {
+    match checks.pop() {
         Some(e) => {
             // The details are in the error's description or its sources.
             let mut message = match &e {
@@ -2041,16 +2038,64 @@ impl PackPost {
         let features = device.features();
         let mut formats: [wgpu::TextureFormat; BUFFERS] =
             std::array::from_fn(|i| texture_format(post.config.buffers[i].format, features));
-        if cfg!(target_os = "android") {
-            for f in &mut formats {
-                *f = match *f {
-                    wgpu::TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba16Float,
-                    wgpu::TextureFormat::Rg32Float => wgpu::TextureFormat::Rg16Float,
-                    wgpu::TextureFormat::R32Float => wgpu::TextureFormat::R16Float,
+        let format_renderable_filterable = |fmt: wgpu::TextureFormat| {
+            let info = if features
+                .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+            {
+                adapter.get_texture_format_features(fmt)
+            } else {
+                fmt.guaranteed_format_features(features)
+            };
+            info.allowed_usages.contains(
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            ) && info
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+        };
+        let rgba16f_ok = format_renderable_filterable(wgpu::TextureFormat::Rgba16Float);
+        let rg16f_ok = format_renderable_filterable(wgpu::TextureFormat::Rg16Float);
+        let r16f_ok = format_renderable_filterable(wgpu::TextureFormat::R16Float);
+        let normalize_android_format = |f: wgpu::TextureFormat| {
+            if cfg!(target_os = "android") || !rgba16f_ok || !rg16f_ok || !r16f_ok {
+                match f {
+                    wgpu::TextureFormat::Rgba32Float => {
+                        if rgba16f_ok {
+                            wgpu::TextureFormat::Rgba16Float
+                        } else {
+                            wgpu::TextureFormat::Rgba8Unorm
+                        }
+                    }
+                    wgpu::TextureFormat::Rgba16Float if !rgba16f_ok => {
+                        wgpu::TextureFormat::Rgba8Unorm
+                    }
+                    wgpu::TextureFormat::Rg32Float => {
+                        if rg16f_ok {
+                            wgpu::TextureFormat::Rg16Float
+                        } else {
+                            wgpu::TextureFormat::Rg8Unorm
+                        }
+                    }
+                    wgpu::TextureFormat::Rg16Float if !rg16f_ok => {
+                        wgpu::TextureFormat::Rg8Unorm
+                    }
+                    wgpu::TextureFormat::R32Float => {
+                        if r16f_ok {
+                            wgpu::TextureFormat::R16Float
+                        } else {
+                            wgpu::TextureFormat::R8Unorm
+                        }
+                    }
+                    wgpu::TextureFormat::R16Float if !r16f_ok => wgpu::TextureFormat::R8Unorm,
                     other => other,
-                };
+                }
+            } else {
+                f
             }
+        };
+        for f in &mut formats {
+            *f = normalize_android_format(*f);
         }
+        let setup_checks = super::GpuChecks::push(device);
         let sky_clear = Some(&post.config.buffers[0])
             .filter(|b| b.clear)
             .and_then(|b| b.clear_color);
@@ -2093,16 +2138,7 @@ impl PackPost {
         let shadow_formats: Option<[wgpu::TextureFormat; 2]> = post.shadow_pass.then(|| {
             std::array::from_fn(|n| {
                 let f = texture_format(shadow_config.colors[n].format, features);
-                if cfg!(target_os = "android") {
-                    match f {
-                        wgpu::TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba16Float,
-                        wgpu::TextureFormat::Rg32Float => wgpu::TextureFormat::Rg16Float,
-                        wgpu::TextureFormat::R32Float => wgpu::TextureFormat::R16Float,
-                        other => other,
-                    }
-                } else {
-                    f
-                }
+                normalize_android_format(f)
             })
         });
         let shadow_space: [wgpu::TextureFormat; BUFFERS] = std::array::from_fn(|i| {
@@ -2684,8 +2720,9 @@ impl PackPost {
             });
         }
         let white = [255u8; 4];
-        Self {
+        let mut out = Self {
             notes,
+            failed: false,
             passes,
             terrain,
             water,
@@ -2728,7 +2765,6 @@ impl PackPost {
             blit_depth,
             blit_clears: cleared,
             other_clears,
-            blit_group: None,
             main: 0,
             targets: None,
             noise: pack_textures::noise(&textures)
@@ -2830,7 +2866,13 @@ impl PackPost {
                 u
             },
             shadow_cache: Default::default(),
+        };
+        if let Some(err) = setup_checks.pop() {
+            log::warn!("Shader pack setup failed on GPU: {err}");
+            out.notes.push(format!("GPU setup error: {err}"));
+            out.failed = true;
         }
+        out
     }
 
     /// Writes `pass`'s uniforms for a target of `out` pixels; its bind group for the buffers'
@@ -2881,7 +2923,7 @@ impl PackPost {
         if !pass.block.is_empty() {
             queue.write_buffer(&pass.ubo, 0, &pass.block);
         }
-        let targets = self.targets.as_ref().expect("resized");
+        let targets = self.targets.as_ref();
         let shadow = self.shadow_targets.as_ref();
         let shadow_main = shadow.map_or(0, |s| s.main);
         let shadow_space = pass.group.shadow();
@@ -2920,19 +2962,19 @@ impl PackPost {
                         None => &self.shadow.0,
                     },
                     Source::Color(i) if pass.copies & 1 << i != 0 => {
-                        targets.scratch[i].as_ref().unwrap_or(&self.dummy)
+                        targets.and_then(|t| t.scratch[i].as_ref()).unwrap_or(&self.dummy)
                     }
                     Source::Color(i) => {
                         let side = usize::from(key & 1 << i != 0);
-                        match (&targets.mips[i], &targets.color[i]) {
-                            (Some(m), _) if current & 1 << i != 0 => &m[side].all,
-                            (_, Some(t)) => &t[side],
-                            (_, None) => &self.dummy,
+                        match targets.map(|t| (&t.mips[i], &t.color[i])) {
+                            Some((Some(m), _)) if current & 1 << i != 0 => &m[side].all,
+                            Some((_, Some(t))) => &t[side],
+                            _ => &self.dummy,
                         }
                     }
-                    Source::Depth => &targets.depth,
+                    Source::Depth => targets.map_or(&self.dummy, |t| &t.depth),
                     // Before translucent terrain the two are the same.
-                    Source::Depth1 => match &targets.depth1 {
+                    Source::Depth1 => match targets.and_then(|t| t.depth1.as_ref()) {
                         Some(d)
                             if matches!(
                                 pass.group,
@@ -2941,7 +2983,7 @@ impl PackPost {
                         {
                             &d.1
                         }
-                        _ => &targets.depth,
+                        _ => targets.map_or(&self.dummy, |t| &t.depth),
                     },
                     Source::Noise => &self.noise,
                     Source::Dummy if s.dimension == wgpu::TextureViewDimension::D3 => {
@@ -2990,10 +3032,14 @@ impl PackPost {
                 let view = match image {
                     Image::Color(i) => {
                         let side = usize::from(key & 1 << i != 0);
-                        targets.color[i].as_ref().map_or(&self.dummy, |t| &t[side])
+                        targets
+                            .and_then(|t| t.color[i].as_ref())
+                            .map_or(&self.dummy, |t| &t[side])
                     }
                     Image::Custom(k) => self.images[k].view.as_ref().unwrap_or(&self.dummy),
-                    Image::ColorBefore(i) => targets.scratch[i].as_ref().unwrap_or(&self.dummy),
+                    Image::ColorBefore(i) => targets
+                        .and_then(|t| t.scratch[i].as_ref())
+                        .unwrap_or(&self.dummy),
                     Image::CustomBefore(k) => self.images[k].before.as_ref().unwrap_or(&self.dummy),
                 };
                 entries.push(wgpu::BindGroupEntry {
@@ -3069,8 +3115,8 @@ impl PackPost {
         &mut self,
         encoder: &'e mut wgpu::CommandEncoder,
         pass: &Pass,
-    ) -> wgpu::RenderPass<'e> {
-        let targets = self.targets.as_ref().expect("resized");
+    ) -> Option<wgpu::RenderPass<'e>> {
+        let targets = self.targets.as_ref()?;
         let load = wgpu::Operations {
             load: wgpu::LoadOp::Load,
             store: wgpu::StoreOp::Store,
@@ -3098,7 +3144,7 @@ impl PackPost {
             };
         }
         let timestamp_writes = self.timing.as_mut().and_then(|t| t.writes(&pass.name));
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        Some(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(&pass.name),
             color_attachments: &attachments,
             timestamp_writes,
@@ -3108,7 +3154,7 @@ impl PackPost {
                 stencil_ops: None,
             }),
             ..Default::default()
-        })
+        }))
     }
 
     /// Terrain (or, `translucent`, translucent terrain) with the pack's program; `draw` issues
@@ -3140,8 +3186,7 @@ impl PackPost {
             self.mips_valid |= stale;
         }
         let group = self.bind(device, queue, encoder, &mut pass, size);
-        {
-            let mut rp = self.begin(encoder, &pass);
+        if let Some(mut rp) = self.begin(encoder, &pass) {
             rp.set_pipeline(pass.render());
             rp.set_bind_group(0, &group, &[]);
             if pass.buffers
@@ -3227,15 +3272,19 @@ impl PackPost {
                     .is_some_and(|p| p.writes == pass.writes);
                 if !same {
                     drop(open.take());
-                    open = Some((self.begin(encoder, pass).forget_lifetime(), i));
+                    open = self.begin(encoder, pass).map(|rp| (rp.forget_lifetime(), i));
                 }
-                let rp = &mut open.as_mut().expect("open").0;
+                let Some((rp, current_i)) = open.as_mut() else {
+                    continue;
+                };
                 rp.set_pipeline(pass.render());
                 rp.set_bind_group(0, group, &[]);
                 sky.geometry.bind(rp, part.textured);
-                open.as_mut().expect("open").1 = i;
+                *current_i = i;
             }
-            let rp = &mut open.as_mut().expect("open").0;
+            let Some((rp, _)) = open.as_mut() else {
+                continue;
+            };
             if pass.draw {
                 self.draws.bind(rp, part.stage);
             }
@@ -3273,8 +3322,7 @@ impl PackPost {
                 continue;
             }
             let group = self.bind(device, queue, encoder, pass, size);
-            {
-                let mut rp = self.begin(encoder, pass);
+            if let Some(mut rp) = self.begin(encoder, pass) {
                 rp.set_pipeline(pass.render());
                 rp.set_bind_group(0, &group, &[]);
                 if pass.buffers
@@ -3322,7 +3370,9 @@ impl PackPost {
                 continue;
             }
             let group = self.bind(device, queue, encoder, pass, size);
-            let mut rp = self.begin(encoder, pass);
+            let Some(mut rp) = self.begin(encoder, pass) else {
+                continue;
+            };
             rp.set_pipeline(pass.render());
             rp.set_bind_group(0, &group, &[]);
             if pass.buffers
@@ -3436,8 +3486,7 @@ impl PackPost {
         geometry.prepare(device, queue, frame.hand, projection);
         if geometry.quads > 0 {
             let group = self.bind(device, queue, encoder, &mut pass, size);
-            {
-                let mut rp = self.begin(encoder, &pass);
+            if let Some(mut rp) = self.begin(encoder, &pass) {
                 rp.set_pipeline(pass.render());
                 rp.set_bind_group(0, &group, &[]);
                 if pass.buffers
@@ -3476,8 +3525,7 @@ impl PackPost {
             return;
         };
         let group = self.bind(device, queue, encoder, &mut pass, size);
-        {
-            let mut rp = self.begin(encoder, &pass);
+        if let Some(mut rp) = self.begin(encoder, &pass) {
             rp.set_pipeline(pass.render());
             rp.set_bind_group(0, &group, &[]);
             if pass.buffers
@@ -3561,8 +3609,7 @@ impl PackPost {
                 continue;
             }
             let group = self.bind(device, queue, encoder, pass, size);
-            {
-                let mut rp = self.begin(encoder, pass);
+            if let Some(mut rp) = self.begin(encoder, pass) {
                 rp.set_pipeline(pass.render());
                 rp.set_bind_group(0, &group, &[]);
                 if pass.buffers
@@ -3718,11 +3765,17 @@ impl PackPost {
     }
 
     fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+        let checks = super::GpuChecks::push(device);
         if pack_images::resize_images(device, &mut self.images, size) {
             self.forget_groups();
         }
         self.buffers.resize(device, size);
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
+            if let Some(err) = checks.pop() {
+                log::warn!("Shader pack resize failed on GPU: {err}");
+                self.targets = None;
+                self.failed = true;
+            }
             return;
         }
         let sizes: [[u32; 2]; BUFFERS] =
@@ -3868,6 +3921,12 @@ impl PackPost {
                 },
             ],
         });
+        if let Some(err) = checks.pop() {
+            log::warn!("Shader pack targets allocation failed on GPU: {err}");
+            self.targets = None;
+            self.failed = true;
+            return;
+        }
         self.targets = Some(Targets {
             size,
             sink,
@@ -3950,7 +4009,9 @@ impl PackPost {
             terrain,
         );
         self.draw_shadow_entities(device, queue, encoder, size);
-        let t = self.shadow_targets.as_mut().expect("shadow pass");
+        let Some(t) = self.shadow_targets.as_mut() else {
+            return;
+        };
         t.clear_rest(encoder);
         t.copy_depth1(encoder);
         self.draw_terrain(
@@ -3973,7 +4034,9 @@ impl PackPost {
                 continue;
             }
             let group = self.bind(device, queue, encoder, pass, size);
-            let t = self.shadow_targets.as_ref().expect("shadow pass");
+            let Some(t) = self.shadow_targets.as_ref() else {
+                continue;
+            };
             let mut attachments: Vec<Option<wgpu::RenderPassColorAttachment>> = Vec::new();
             for &(location, buffer) in &pass.writes {
                 let l = location as usize;
@@ -3987,7 +4050,7 @@ impl PackPost {
                 };
                 attachments[l] = t.color(buffer, true).and_then(|v| attach(v, ops));
             }
-            {
+            if attachments.iter().any(Option::is_some) {
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some(&pass.name),
                     color_attachments: &attachments,
@@ -4141,7 +4204,15 @@ impl PackPost {
         _flat_indices: Option<&wgpu::Buffer>,
         terrain: &mut TerrainDraw<'_>,
     ) {
+        if self.failed {
+            return;
+        }
+        let run_checks = super::GpuChecks::push(device);
         self.resize(device, size);
+        if self.failed {
+            let _ = run_checks.pop();
+            return;
+        }
         if let Some((layout, ids)) = self
             .block_ids
             .as_ref()
@@ -4180,6 +4251,10 @@ impl PackPost {
         }
         self.uniforms.eval_custom(&mut self.custom);
         if self.targets.is_none() {
+            if let Some(err) = run_checks.pop() {
+                log::warn!("Shader pack runtime GPU error; disabling pack: {err}");
+                self.failed = true;
+            }
             return;
         }
         // Images start the frame cleared, before the shadow pass writes them.
@@ -4299,8 +4374,11 @@ impl PackPost {
         for (_, chunk) in &by_size {
             let attachments: Vec<_> = chunk
                 .iter()
-                .map(|&(b, alt)| attach(view(self.main, b, alt).expect("used buffer"), clear_op(b)))
+                .map(|&(b, alt)| view(self.main, b, alt).and_then(|v| attach(v, clear_op(b))))
                 .collect();
+            if !attachments.iter().any(Option::is_some) {
+                continue;
+            }
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Shader pack clear"),
                 color_attachments: &attachments,
@@ -4310,53 +4388,51 @@ impl PackPost {
         }
 
         // The world into colortex0 and depthtex0, flipped to GL's rows, and the clears.
-        if self.blit_group.as_ref().is_none_or(|g| g.0 != size) {
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Shader pack world"),
-                layout: &self.blit.1,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(world),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(world_depth),
-                    },
-                ],
-            });
-            self.blit_group = Some((size, group));
-        }
+        let blit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Shader pack world"),
+            layout: &self.blit.1,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(world),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(world_depth),
+                },
+            ],
+        });
         {
-            let mut attachments = vec![attach(
-                view(self.main, 0, false).expect("colortex0"),
-                overwrite,
-            )];
-            for &b in &self.blit_clears {
-                attachments.push(attach(
-                    view(self.main, b, false).expect("used buffer"),
-                    clear_op(b),
-                ));
+            let mut attachments: Vec<Option<wgpu::RenderPassColorAttachment>> = Vec::new();
+            if let Some(colortex0) = view(self.main, 0, false) {
+                attachments.push(attach(colortex0, overwrite));
             }
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Shader pack world"),
-                color_attachments: &attachments,
-                timestamp_writes: self.timing.as_mut().and_then(|t| t.writes("world")),
-                depth_stencil_attachment: self.blit_depth.then_some(
-                    wgpu::RenderPassDepthStencilAttachment {
-                        view: &targets.depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    },
-                ),
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.blit.0);
-            pass.set_bind_group(0, self.blit_group.as_ref().map(|g| &g.1), &[]);
-            pass.draw(0..3, 0..1);
+            for &b in &self.blit_clears {
+                if let Some(v) = view(self.main, b, false) {
+                    attachments.push(attach(v, clear_op(b)));
+                }
+            }
+            if attachments.iter().any(Option::is_some) || self.blit_depth {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Shader pack world"),
+                    color_attachments: &attachments,
+                    timestamp_writes: self.timing.as_mut().and_then(|t| t.writes("world")),
+                    depth_stencil_attachment: self.blit_depth.then_some(
+                        wgpu::RenderPassDepthStencilAttachment {
+                            view: &targets.depth,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(1.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        },
+                    ),
+                    ..Default::default()
+                });
+                pass.set_pipeline(&self.blit.0);
+                pass.set_bind_group(0, &blit_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
 
         // The world and the clears just rewrote the buffers' first levels.
@@ -4421,7 +4497,14 @@ impl PackPost {
                 None => size,
             };
             let group = self.bind(device, queue, encoder, pass, out);
-            let targets = self.targets.as_ref().expect("resized");
+            let Some(targets) = self.targets.as_ref() else {
+                self.passes = passes;
+                if let Some(err) = run_checks.pop() {
+                    log::warn!("Shader pack runtime GPU error; disabling pack: {err}");
+                    self.failed = true;
+                }
+                return;
+            };
             let view = |i: usize| {
                 targets.color[i]
                     .as_ref()
@@ -4455,7 +4538,7 @@ impl PackPost {
                     attachments[l] = view(buffer).and_then(|v| attach(v, op));
                 }
             }
-            {
+            if attachments.iter().any(Option::is_some) {
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some(&pass.name),
                     color_attachments: &attachments,
@@ -4502,22 +4585,19 @@ impl PackPost {
         if !water_drawn {
             self.draw_translucent(device, queue, encoder, size, terrain);
         }
-        let targets = self.targets.as_ref().expect("resized");
-        let view = |m: u16, i: usize, alt: bool| {
-            targets.color[i]
+        if !shown
+            && let Some(targets) = self.targets.as_ref()
+            && let Some(colortex0) = targets.color[0]
                 .as_ref()
-                .map(|t| &t[main(m, i) ^ usize::from(alt)])
-        };
-        if !shown {
+                .map(|t| &t[main(self.main, 0)])
+        {
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Shader pack colortex0"),
                 layout: &self.copy.1,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(
-                            view(self.main, 0, false).expect("colortex0"),
-                        ),
+                        resource: wgpu::BindingResource::TextureView(colortex0),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -4533,6 +4613,10 @@ impl PackPost {
             rp.set_pipeline(&self.copy.0);
             rp.set_bind_group(0, &group, &[]);
             rp.draw(0..3, 0..1);
+        }
+        if let Some(err) = run_checks.pop() {
+            log::warn!("Shader pack runtime GPU error; disabling pack: {err}");
+            self.failed = true;
         }
     }
 }

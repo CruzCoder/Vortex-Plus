@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// Where the registry publishes its index (GitHub Pages of horizon-rust/horizon-mods).
 pub const INDEX_URL: &str = "https://horizon-rust.github.io/horizon-mods/index.json";
+/// Legacy mirror kept as fallback if the primary GitHub Pages host cannot be reached.
+pub const MIRROR_INDEX_URL: &str = "https://ludovic111.github.io/horizon-mods/index.json";
 /// The registry's pages on the website, `<SITE>/<id>`.
 const SITE: &str = "https://playhorizon.dev/mods";
 /// The report form of a project.
@@ -86,6 +88,26 @@ pub fn index() -> Result<Arc<Index>, String> {
         }
     }
     let cache = crate::backend::game_home().join(CACHE);
+    // Stale-while-revalidate for remote indexes: if a valid cached index is on disk,
+    // return it immediately and refresh in the background so Mods never blocks on startup.
+    if !local()
+        && let Ok(kept) = fs::read_to_string(&cache)
+        && let Ok(parsed) = Index::parse(&kept)
+    {
+        let index = Arc::new(parsed);
+        *LOADED.lock().unwrap() = Some((Instant::now(), index.clone()));
+        let cache_bg = cache.clone();
+        std::thread::spawn(move || {
+            if let Ok((fresh, text)) = fetch_index() {
+                if let Some(dir) = cache_bg.parent() {
+                    let _ = fs::create_dir_all(dir);
+                }
+                let _ = fs::write(&cache_bg, text);
+                *LOADED.lock().unwrap() = Some((Instant::now(), Arc::new(fresh)));
+            }
+        });
+        return Ok(index);
+    }
     let index = match fetch_index() {
         Ok((index, text)) => {
             if let Some(dir) = cache.parent() {
@@ -108,29 +130,35 @@ pub fn index() -> Result<Arc<Index>, String> {
     Ok(index)
 }
 
-fn fetch_index() -> Result<(Index, String), String> {
+fn fetch_remote_index(at: &str) -> Result<(Index, String), String> {
     use std::io::Read;
-    let at = location();
-    let text = if at.starts_with("https://") {
-        let response = download::agent(&at).get(&at).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("The mod registry answered {code}."),
-            ureq::Error::Transport(t) => format!("The mod registry can't be reached: {t}"),
-        })?;
-        let mut text = String::new();
-        response
-            .into_reader()
-            .take(MAX_INDEX)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
-        text
-    } else {
-        fs::read_to_string(&at).map_err(|e| format!("{at}: {e}"))?
-    };
-    let index = match local() {
-        true => Index::parse_local(&text)?,
-        false => Index::parse(&text)?,
-    };
+    let response = download::agent(at).get(at).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => format!("The mod registry answered {code}."),
+        ureq::Error::Transport(t) => format!("The mod registry can't be reached: {t}"),
+    })?;
+    let mut text = String::new();
+    response
+        .into_reader()
+        .take(MAX_INDEX)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    let index = Index::parse(&text)?;
     Ok((index, text))
+}
+
+fn fetch_index() -> Result<(Index, String), String> {
+    let at = location();
+    if at.starts_with("https://") {
+        match fetch_remote_index(&at) {
+            Ok(ok) => Ok(ok),
+            Err(err) if at == INDEX_URL => fetch_remote_index(MIRROR_INDEX_URL).or(Err(err)),
+            Err(err) => Err(err),
+        }
+    } else {
+        let text = fs::read_to_string(&at).map_err(|e| format!("{at}: {e}"))?;
+        let index = Index::parse_local(&text)?;
+        Ok((index, text))
+    }
 }
 
 /// A project's ratings: 1 to 5 stars, their mean and how many.
@@ -160,6 +188,28 @@ pub fn rate_url(id: &str) -> String {
 /// Fetches the ratings again when the last try is ten minutes old: from `HORIZON_MOD_RATINGS`
 /// (a file or an `https://` address, for a test registry), else [`RATINGS_URL`]; a local test
 /// registry has none unless given. After a failure the browser shows downloads only.
+fn refresh_ratings_async() {
+    if RATINGS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(at, _)| at.elapsed() < FRESH)
+    {
+        return;
+    }
+    let given = std::env::var("HORIZON_MOD_RATINGS")
+        .ok()
+        .filter(|v| !v.is_empty());
+    if given.is_none() && local() {
+        return;
+    }
+    if given.as_deref().is_some_and(|p| !p.starts_with("https://")) {
+        refresh_ratings();
+        return;
+    }
+    std::thread::spawn(refresh_ratings);
+}
+
 fn refresh_ratings() {
     if RATINGS
         .lock()
@@ -607,7 +657,7 @@ impl Source for Registry {
         };
         #[cfg(target_os = "android")]
         let found = search(&index, query);
-        refresh_ratings();
+        refresh_ratings_async();
         Ok(found)
     }
 

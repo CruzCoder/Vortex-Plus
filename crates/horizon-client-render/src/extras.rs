@@ -44,7 +44,7 @@ impl Corner {
             Corner::BottomRight => "Bottom right",
         }
     }
-    fn parse(s: &str, default: Corner) -> Corner {
+    pub fn parse(s: &str, default: Corner) -> Corner {
         Self::ALL
             .into_iter()
             .find(|c| c.name() == s)
@@ -56,7 +56,17 @@ impl Corner {
     pub fn left(self) -> bool {
         matches!(self, Corner::TopLeft | Corner::BottomLeft)
     }
+    pub fn next(self) -> Self {
+        match self {
+            Corner::TopLeft => Corner::TopRight,
+            Corner::TopRight => Corner::BottomRight,
+            Corner::BottomRight => Corner::BottomLeft,
+            Corner::BottomLeft => Corner::TopLeft,
+        }
+    }
 }
+
+pub use crate::volt_extras_cfg::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Extras {
@@ -115,6 +125,10 @@ pub struct Extras {
     /// "Playing Volt+" on the player's Discord profile, with the mode, the dimension and the
     /// time played (`discord_presence`; on by default).
     pub discord_presence: bool,
+    /// Native built-in Volt+ Extras mods housed in the Control Hub's Volt+ Extras tab.
+    pub volt: VoltExtras,
+    /// Native built-in Volt Shaders configuration (`Page::VoltShaders`).
+    pub volt_shaders: horizon_shader_api::volt_shaders::VoltShadersConfig,
 }
 impl Default for Extras {
     fn default() -> Self {
@@ -148,6 +162,8 @@ impl Default for Extras {
             no_ai: false,
             agent_control: false,
             discord_presence: true,
+            volt: VoltExtras::default(),
+            volt_shaders: horizon_shader_api::volt_shaders::VoltShadersConfig::default(),
         }
     }
 }
@@ -223,13 +239,14 @@ impl Extras {
                 horizon_core::no_ai::KEY => e.no_ai = flag(e.no_ai),
                 "agentControl" => e.agent_control = flag(e.agent_control),
                 "discordPresence" => e.discord_presence = flag(e.discord_presence),
+                k if k.starts_with("volt.") => e.volt.parse_key(k, value),
                 _ => {}
             }
         }
         e
     }
     pub fn serialize(&self) -> String {
-        format!(
+        let mut s = format!(
             "fullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nownNameTag:{}\nmouseTweaks:{}\nmouseTweaksWheel:{}\nsort:{}\nsortKey:{}\n{}:{}\nagentControl:{}\ndiscordPresence:{}\n",
             bool_text(self.fullbright),
             bool_text(self.dynamic_lights),
@@ -265,7 +282,9 @@ impl Extras {
             bool_text(self.no_ai),
             bool_text(self.agent_control),
             bool_text(self.discord_presence),
-        )
+        );
+        self.volt.serialize_into(&mut s);
+        s
     }
     /// Binds the extra key `name` (`SORT_KEY`); false for
     /// another name (a vanilla mapping).
@@ -377,6 +396,9 @@ impl Cps {
         self.forget(now);
         self.clicks.len()
     }
+    pub fn count(&self, now: f64) -> usize {
+        self.clicks.iter().filter(|&&t| now - t < 1.0).count()
+    }
 }
 
 /// The settings the Extras page shows, one per row.
@@ -427,7 +449,7 @@ impl Item {
             Item::SortKey => "Sort key",
             Item::NoAi => "No AI",
             Item::AgentControl => "Agent Control",
-            Item::DiscordPresence => "Discord Rich Presence",
+            Item::DiscordPresence => "Enable Discord Rich Presence",
         }
     }
     /// The switch this setting belongs to: it does nothing while that is off.
@@ -471,7 +493,7 @@ impl Item {
                 "Hides and turns off every AI feature: agent control, horizon-ctl and the MCP servers. The launcher's switch too."
             }
             Item::DiscordPresence => {
-                "Shows Playing Volt+ on your Discord profile while Discord runs: the launcher or the world, the game mode, single player, a server or a LAN world, the dimension, how many players are in it and the time played. Never a world's name or a server's address."
+                "Shows Playing Volt+ on your Discord profile while Discord runs: the launcher or world, which server you are playing on, game mode, dimension, biome, online players, ping, shaders and time played."
             }
             Item::AgentControl => {
                 "Your own AI agent can play this game through horizon-ctl or an MCP client, on this computer only."
@@ -516,8 +538,7 @@ impl Item {
             },
         }
     }
-    /// A click (`_back` for the right button: every item left is a switch,
-    /// so both flip it). The sort key binds instead.
+    /// A click (`back` for the right button).
     pub fn cycle(self, e: &mut Extras, _back: bool) {
         match self {
             Item::Fullbright => e.fullbright = !e.fullbright,

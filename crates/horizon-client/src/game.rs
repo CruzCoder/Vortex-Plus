@@ -213,7 +213,7 @@ mod native_falling;
 mod native_hooks;
 #[cfg(target_os = "android")]
 use android_bundled::{
-    official_minimap, official_recipes, official_recipes_glue, official_zoom, smartf3,
+    official_recipes, official_recipes_glue, official_zoom, smartf3,
 };
 mod native_lifecycle;
 mod native_menus;
@@ -269,6 +269,7 @@ mod remote_stations;
 mod remote_vehicles;
 mod render_control;
 mod render_tick;
+mod replay_mode;
 mod respawn_anchor;
 mod saves_control;
 mod saving;
@@ -324,6 +325,7 @@ mod tweaks;
 mod ui_control;
 mod vault;
 mod villagers;
+mod volt_extras;
 mod wandering_trader;
 mod win;
 mod wind;
@@ -459,6 +461,8 @@ struct Options {
     window_size: [u32; 2],
     /// Multiplayer: `--server HOST[:PORT]` joins at start; `--name` is the offline player name.
     server: Option<String>,
+    /// Replay Mod: `--replay PATH` opens a `.mcpr` recording in Replay Viewer mode.
+    pub replay: Option<PathBuf>,
     /// `--name`, `HORIZON_PLAYER_NAME` or the signed-in account's name; else
     /// [`Options::player_name`] uses the kept offline name.
     player_name: Option<String>,
@@ -617,6 +621,7 @@ impl Options {
                 .ok()
                 .and_then(|v| v.parse().ok()),
             server: None,
+            replay: None,
             player_name: std::env::var("HORIZON_PLAYER_NAME")
                 .ok()
                 .filter(|n| !n.is_empty()),
@@ -740,6 +745,7 @@ impl Options {
                                 o.benchmark = Some(value);
                             }
                             "--server" | "--quickPlayMultiplayer" => o.server = Some(value),
+                            "--replay" => o.replay = Some(value.into()),
                             "--name" => o.player_name = Some(value),
                             "--session-file" => o.session_file = Some(value),
                             "--control-socket" => o.control = Some(value.into()),
@@ -2439,6 +2445,7 @@ struct Game<'a> {
     hand: Hand,
     /// The shield's item cooldown after an axe disabled it (ticks).
     shield_cooldown: u32,
+    prev_shield_cooldown: u32,
     /// `Player.getCooldowns()`: the `use_cooldown` component's entries, what
     /// `itemDecorations` shades a slot by. A server's players have their own
     /// (`GuestPlay::cooldowns`), swapped in for their turn.
@@ -2590,6 +2597,7 @@ struct Game<'a> {
     fight: dragon::Fight,
     dragon: Option<dragon::Dragon>,
     crystals: Vec<dragon::Crystal>,
+    pending_crystal_breaks: Vec<(dragon::Crystal, Instant)>,
     dragon_fireballs: Vec<dragon::DragonFireball>,
     breath_clouds: Vec<dragon::Breath>,
     dragon_model: Option<horizon_client::mobs::Part>,
@@ -2708,6 +2716,12 @@ struct Game<'a> {
     persist: persist::EntityMemory,
     /// Connected to a server: the world comes from the network (game/remote.rs).
     remote: Option<remote::Remote>,
+    replay: Option<horizon_client::replay::ReplayPlayer>,
+    replay_seeking: bool,
+    replay_last_step: Option<std::time::Instant>,
+    replay_render_wait_frames: u32,
+    replay_swing_main: bool,
+    replay_swing_off: bool,
     /// This world is open to the network (game/lan.rs).
     lan: Option<lan::LanHost>,
     /// Single player's server thread, which `remote` is connected to.
@@ -3725,6 +3739,11 @@ impl Game<'_> {
         }
         let spectator = self.spectator();
         let sel = self.selected.min(self.inventory.len().saturating_sub(1));
+        if let Some(cur) = self.inventory[sel].clone()
+            && !self.volt_drop_guard_allows(&cur)
+        {
+            return;
+        }
         let Some(thrown) = horizon_client::items::take_held_drop(
             &mut self.inventory[sel],
             all,
@@ -5438,6 +5457,8 @@ impl Game<'_> {
         self.stats.add("used", &stack.item, 1);
     }
     fn break_block(&mut self, pos: [i32; 3]) -> Result<()> {
+        self.extras.volt.session_blocks_mined =
+            self.extras.volt.session_blocks_mined.saturating_add(1);
         self.lan_break_pos = Some(pos);
         let broken = self.with_player_actor(|game| game.break_block_as_player(pos));
         self.lan_break_pos = None;
@@ -6176,6 +6197,8 @@ impl Game<'_> {
             return Ok(true);
         };
         let target = [pos.x, pos.y, pos.z];
+        self.extras.volt.session_blocks_placed =
+            self.extras.volt.session_blocks_placed.saturating_add(1);
         let state = self.apply_item_block_state(target, state, &stack)?;
         self.mod_block_event(target, state, true);
         let name = self.res.facts().get(state).name.clone();
@@ -6365,7 +6388,7 @@ impl Game<'_> {
             }
         }
     }
-    fn tick_using(&mut self) {
+    pub(super) fn tick_using(&mut self) {
         let Some(hand) = self.used_hand() else {
             return;
         };
@@ -6849,6 +6872,7 @@ impl Game<'_> {
         self.tick_debug_keys()?;
         self.tick_debug_charts();
         self.tick_tutorial();
+        self.volt_extras_tick();
         if self.screen == Screen::Creative {
             self.refresh_creative_tabs();
             // CreativeModeInventoryScreen.containerTick: a player without
@@ -6928,6 +6952,8 @@ impl Game<'_> {
         self.tick_totem();
         self.update_totem_ready();
         self.tick_command_extras();
+        self.crystal_opt_tick();
+        self.tick_shield_status();
         self.tick_mods();
         self.native_tick();
         self.tick_server_mods();
@@ -7276,6 +7302,7 @@ impl Game<'_> {
                 self.death_focus = None;
                 self.capture(false);
                 self.ui.death_time = 0;
+                self.volt_on_player_death();
             }
         } else if dead {
             // LivingEntity.tickDeath: 20 ticks after dying the player is
@@ -7312,7 +7339,11 @@ impl Game<'_> {
         // items, popped crops) moves on the tick it appears, as in vanilla.
         // On the server thread the window is a hub guest: drain its packets
         // here too, before falling-block schedules run (#4510).
+        #[cfg(target_os = "android")]
+        self.android_flush_late_custom_releases();
         horizon_client::spans::time("tick_local_hand", || self.tick_local_hand())?;
+        #[cfg(target_os = "android")]
+        self.android_drain_deferred_custom_events();
         horizon_client::spans::time("postprocess_chunks", || self.postprocess_chunks())?;
         if running {
             horizon_client::spans::time("tick_lan_packets", || self.tick_lan_packets());
@@ -7654,14 +7685,24 @@ impl Game<'_> {
             .is_some_and(|t| t.elapsed() > Duration::from_millis(500))
             && self.control.is_none()
             && self.screen == Screen::Playing
+            && !self
+                .replay
+                .as_ref()
+                .is_some_and(|r| r.render_job.is_some())
             && self.player.is_some()
             && !self.options.no_pause
             && self.settings.file.bool("pauseOnLostFocus")
             && self.book.is_none()
             && self.sign_edit.is_none()
             && self.server_packs.prompt.is_none()
+            && !self.pad.touch_ui.floating_menu
+            && self.pad.touch.editor.is_none()
             && !self.dialog_open()
         {
+            #[cfg(target_os = "android")]
+            if crate::documents::busy() {
+                return;
+            }
             self.pause_focus = None;
             self.screen = Screen::Paused;
         }
@@ -7722,6 +7763,7 @@ impl Game<'_> {
             {
                 self.os_mouse_captured = false;
                 let _ = crate::platform::capture_mouse(false);
+                crate::platform::hide_os_pointer();
             }
         }
         // The real pointer takes over from an agent's.
@@ -7730,6 +7772,8 @@ impl Game<'_> {
         if !self.keyboard_mouse {
             self.captured = false;
             self.os_mouse_captured = false;
+            #[cfg(target_os = "android")]
+            crate::platform::hide_os_pointer();
             return;
         }
         if capture && !self.captured && !cfg!(target_os = "macos") {
@@ -7819,9 +7863,10 @@ impl Game<'_> {
             self.cursor = pos;
         }
         if !self.options.offscreen {
-            let pointer = !self.captured;
             #[cfg(target_os = "android")]
-            let pointer = pointer && (!crate::touch_visible() || self.settings.keypad.enabled);
+            let pointer = false;
+            #[cfg(not(target_os = "android"))]
+            let pointer = !self.captured;
             window.set_cursor_visible(pointer);
         }
     }
@@ -7841,6 +7886,7 @@ impl Game<'_> {
         if effective == self.cursor_icon || !self.keyboard_mouse {
             return;
         }
+        #[cfg(not(target_os = "android"))]
         if let Some(window) = &self.window {
             window.set_cursor(match effective {
                 Cursor::Arrow => winit::window::CursorIcon::Default,
@@ -8012,6 +8058,17 @@ impl Game<'_> {
         }
     }
     fn hud(&mut self, size: [u32; 2]) -> HudBatch {
+        if self.replay.is_some()
+            && (self.screen == Screen::Playing
+                || self
+                    .replay
+                    .as_ref()
+                    .is_some_and(|r| r.render_job.is_some()))
+        {
+            self.flush_skin_slots();
+            self.update_remote_skins();
+            return HudBatch::new(size);
+        }
         #[cfg(target_os = "android")]
         if let Some(batch) = self.smartf3_hud(size) {
             return batch;
@@ -8053,6 +8110,8 @@ impl Game<'_> {
     fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {
         let margins = self.hud_safe_margins();
         let mut batch = HudBatch::new(size);
+        batch.glint_alpha = self.glint_frame.alpha;
+        batch.glint_color = self.volt_glint_color();
         // GlobalSettingsUniform's GameTime, for a resource pack's text shader.
         batch.game_time = ((self.world.game_time.rem_euclid(24000)) as f32
             + self.clock.fraction() as f32)
@@ -8155,10 +8214,11 @@ impl Game<'_> {
         // the sleep overlay, debug screen and open screens still draw.
         let spectator = self.spectator();
         let (wi, hi) = (w as i32, h as i32);
-        let show_hud = !self.ui.hide_gui;
+        let show_hud = !self.volt_effective_hide_gui();
         // max(Hud.leftHeight, Hud.rightHeight) after the bars: the item name and
         // the action bar sit above it.
         let mut bar_height = 39;
+        let mut br_reserved = 0.0_f32;
         if show_hud {
             self.draw_spyglass(&mut batch);
             // Hud.extractCrosshair / extractItemHotbar / extractPlayerHealth /
@@ -8227,10 +8287,21 @@ impl Game<'_> {
                     }
                 }
             }
-            horizon_client::hud::inset_overlay(&mut batch, margins, |b| self.draw_effect_icons(b));
+            if !(self.settings.extras.volt.uku_hud.enabled
+                && self.settings.extras.volt.uku_hud.potion_enabled)
+            {
+                horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
+                    self.draw_effect_icons(b)
+                });
+            }
             // Hud: the action bar and titles draw over the hotbar (nextStratum).
             horizon_client::hud::inset_overlay(&mut batch, margins, |b| self.draw_boss_bars(b));
-            horizon_client::hud::inset_overlay(&mut batch, margins, |b| self.draw_extras(b));
+            horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
+                br_reserved = self.draw_extras(b);
+            });
+            horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
+                self.draw_volt_extras_hud(b, wi, hi)
+            });
             self.draw_mod_shapes(&mut batch);
         }
         if show_hud {
@@ -8271,6 +8342,7 @@ impl Game<'_> {
                     u32::MAX,
                 );
             }
+            let mut appleskin_frame: Option<(hud_layout::HealthInputs, f32)> = None;
             if !self.creative
                 && !spectator
                 && let Some(p) = &mut self.player
@@ -8299,6 +8371,7 @@ impl Game<'_> {
                 // Hud.extractAirBubbles: `isEyeInFluidMatching`, so the eyes are below
                 // the surface, not merely in the water block.
                 let under_water = p.is_eye_in_fluid(horizon_client::motion::WATER);
+                let exhaustion = p.health.food.exhaustion;
                 let inputs = hud_layout::HealthInputs {
                     tick: self.ticks as i32,
                     millis: self.started.elapsed().as_millis() as i64,
@@ -8333,6 +8406,7 @@ impl Game<'_> {
                 // A fresh borrow: the hook ran with all of `self`.
                 let atlas = &self.gui.atlas;
                 hud_layout::paint(&mut batch, atlas, &draws);
+                appleskin_frame = Some((inputs, exhaustion));
                 bar_height = self
                     .health_hud
                     .left_height
@@ -8350,6 +8424,9 @@ impl Game<'_> {
                     self.audio.capture = capture;
                 }
             }
+            if let Some((inputs, exhaustion)) = appleskin_frame {
+                self.draw_appleskin_hud(&mut batch, &inputs, exhaustion, wi, hi);
+            }
             if contextual == ContextualBar::Locator {
                 let draws = self.locator_bar_draws(wi, hi);
                 hud_layout::paint(&mut batch, &self.gui.atlas, &draws);
@@ -8365,7 +8442,7 @@ impl Game<'_> {
             horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
                 self.draw_titles(b, bar_height);
                 self.draw_scoreboard(b);
-                self.draw_subtitles(b);
+                self.draw_subtitles(b, br_reserved);
             });
         }
         let atlas = &self.gui.atlas;
@@ -8373,8 +8450,20 @@ impl Game<'_> {
             && let Some((text, at)) = &self.message
             && at.elapsed() < Duration::from_secs(3)
         {
+            let mut msg_from_bottom = bar_height.max(59) as f32;
+            if !spectator && self.tool_highlight.timer > 0 && self.tool_highlight.last.is_some() {
+                let name_top = if self.creative {
+                    bar_height.max(59)
+                } else {
+                    bar_height.max(59) + 14
+                };
+                msg_from_bottom = msg_from_bottom.max(name_top as f32);
+            }
+            if self.titles.overlay.is_some() && self.titles.overlay_time > 0 {
+                msg_from_bottom = msg_from_bottom.max(((bar_height + 9).max(68) + 16) as f32);
+            }
             let tw = HudBatch::text_width(atlas, text);
-            batch.text(atlas, text, (w - tw) / 2.0, h - 59.0, u32::MAX, true);
+            batch.text(atlas, text, (w - tw) / 2.0, h - msg_from_bottom, u32::MAX, true);
         }
         self.draw_chat(&mut batch);
         self.draw_tab_list(&mut batch);
@@ -8428,6 +8517,12 @@ impl Game<'_> {
             Screen::Chat => self.draw_chat_screen(&mut batch),
             Screen::Mod => self.draw_mod_screen(&mut batch),
             Screen::Playing | Screen::Options | Screen::Win => {}
+        }
+        if matches!(
+            screen,
+            Screen::Inventory | Screen::Creative | Screen::Playing
+        ) {
+            self.draw_volt_jei_overlay(&mut batch);
         }
         self.fire_screen_render_post(&mut batch);
         horizon_client::hud::inset_overlay(&mut batch, margins, |b| self.draw_saving_indicator(b));
@@ -11249,6 +11344,12 @@ impl Game<'_> {
             None => horizon_client::mobs::Damage::of(horizon_client::mobs::DamageKind::Generic),
         };
         let landed = self.hurt_by_player(index, amount, source);
+        if landed {
+            let m = &self.mobs[index];
+            let mid = m.id;
+            let mpos = [m.position.x, m.position.y + m.kind.eye_height, m.position.z];
+            self.volt_on_attack_hit(Some(mid), Some(mpos));
+        }
         if landed && old_health > 0.0 && !self.mobs[index].alive() {
             self.native_kill_event(index);
         }
@@ -12106,6 +12207,9 @@ impl Game<'_> {
         if self.title.is_some() || self.saved_for_exit {
             return Ok(());
         }
+        if self.replay.is_none() && !self.options.split_guest {
+            let _ = horizon_client::replay::global_recorder().stop_and_save(None, None);
+        }
         if let Some(server) = self.integrated.take() {
             // The server thread saves the world.
             server.stop()?;
@@ -12129,6 +12233,9 @@ impl Game<'_> {
         Ok(())
     }
     fn close_world(&mut self) -> Result<()> {
+        if self.replay.is_some() {
+            return self.exit_replay_to_title();
+        }
         self.clear_waypoints();
         self.post_effects.clear();
         self.spectated_post_effect = None;
@@ -13342,9 +13449,13 @@ impl Game<'_> {
     /// both hands in view space, converted to camera-relative world space.
     fn hand_geometry(&mut self, alpha: f64) -> Vec<Vertex> {
         let mut out = Vec::new();
-        // GameRenderer.renderItemInHand: F1 hides the hand with the HUD.
+        // GameRenderer.renderItemInHand: F1 hides the hand with the HUD, and
+        // detached cinematic/freecam cameras never render the floating first-person hand.
         if self.spectator()
-            || self.ui.hide_gui
+            || self.volt_effective_hide_gui()
+            || self.extras.volt.timelapse_active
+            || self.extras.volt.freecam_active
+            || self.view.detached
             || self.sleeping.is_some()
             || !self.camera_type.first_person()
             || self
@@ -13526,8 +13637,31 @@ impl Game<'_> {
                 }
                 _ => ItemPose::Swing,
             };
-            let m = to_world
+            let mut m = to_world
                 * horizon_client::first_person::item_pose(left, inverse_height, attack, pose);
+            let ls = &self.settings.extras.volt.low_shield;
+            if ls.enabled {
+                let drop_pct = if &*stack.item == "minecraft:shield" {
+                    if using && ls.hide_blocking_tilt {
+                        0
+                    } else {
+                        ls.shield_drop_pct
+                    }
+                } else if left {
+                    ls.offhand_drop_pct
+                } else {
+                    ls.mainhand_drop_pct
+                };
+                if drop_pct > 0 {
+                    let drop_y = (f32::from(drop_pct.clamp(0, 60)) / 100.0) * 0.42;
+                    m = m * glam::Mat4::from_translation(glam::Vec3::new(0.0, -drop_y, 0.0));
+                }
+            }
+            if self.settings.extras.volt.custom_glint.enabled
+                && self.settings.extras.volt.custom_glint.compact_item_scale
+            {
+                m = m * glam::Mat4::from_scale(glam::Vec3::splat(0.84));
+            }
             // Seeded by the player id plus the context ordinal.
             let (context, seed) = if left {
                 (
@@ -14698,6 +14832,10 @@ impl Game<'_> {
     }
     fn render(&mut self) -> Result<bool> {
         #[cfg(target_os = "android")]
+        if self.renderer.as_ref().is_some_and(|r| r.suspended) {
+            return Ok(false);
+        }
+        #[cfg(target_os = "android")]
         let device_preferences = crate::device_runtime::preferences();
         #[cfg(target_os = "android")]
         let _native_frame = crate::device_runtime::frame(
@@ -14841,16 +14979,26 @@ impl Game<'_> {
         // Load the profile's scheme before drawing the first frame or outline.
         #[cfg(target_os = "android")]
         self.pad.touch.viewport(size[0], size[1]);
-        let raw_menu_blur = self.menu_blur();
+        let exporting_replay = self
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.render_job.is_some());
+        let raw_menu_blur = if exporting_replay {
+            None
+        } else {
+            self.menu_blur()
+        };
         #[cfg(target_os = "android")]
-        let in_world_stationary_overlay = !self.shows_panorama()
+        let in_world_stationary_overlay = !exporting_replay
+            && !self.shows_panorama()
             && self.player.is_some()
-            && !self.pad.touch_ui.floating_menu
             && (self.singleplayer_paused()
                 || self.screen.blurs_background(self.pause_menu)
-                || self.pad.touch.editor.is_some())
+                || self.pad.touch.editor.is_some()
+                || self.pad.touch_ui.floating_menu)
             && (self.singleplayer_paused()
                 || self.pad.touch.editor.is_some()
+                || self.pad.touch_ui.floating_menu
                 || self.pad.touch.state().left == [0.0, 0.0]);
         #[cfg(not(target_os = "android"))]
         let in_world_stationary_overlay = false;
@@ -14859,10 +15007,11 @@ impl Game<'_> {
         } else {
             raw_menu_blur
         };
-        let menu_blur_cache = ((self.singleplayer_paused() || self.screen == Screen::Options)
-            && !self.shows_panorama()
-            && menu_blur.is_some())
-            || in_world_stationary_overlay;
+        let menu_blur_cache = !exporting_replay
+            && (((self.singleplayer_paused() || self.screen == Screen::Options)
+                && !self.shows_panorama()
+                && menu_blur.is_some())
+                || in_world_stationary_overlay);
         if !menu_blur_cache || !self.was_menu_blurred {
             if let Some(renderer) = self.renderer.as_mut() {
                 renderer.invalidate_menu_blur();
@@ -14958,12 +15107,14 @@ impl Game<'_> {
         );
         // visual/water_fog_color: no dimension sets it, its default is #050533.
         let water_fog = blend(|b| Some(b.water_fog), [0.0; 3]);
-        let mut sky = environment.sample(self.world.day_time, Some(biome_sky), Some(biome_fog));
-        let (rain, thunder) = if self.dim == Dim::Overworld {
+        let (raw_rain, raw_thunder) = if self.dim == Dim::Overworld {
             self.world.weather.levels(alpha as f32)
         } else {
             (0.0, 0.0)
         };
+        let (effective_day_time, rain, thunder) =
+            self.replay_sky_overrides(self.world.day_time, raw_rain, raw_thunder);
+        let mut sky = environment.sample(effective_day_time, Some(biome_sky), Some(biome_fog));
         horizon_client::environment::apply_weather(&mut sky, rain, thunder);
         self.end_flash_sky(&mut sky, alpha);
         if self.flash > 0 && !self.settings.file.bool("hideLightningFlashes") {
@@ -14979,7 +15130,8 @@ impl Game<'_> {
         let mut lines = self.fishing_line(alpha, size);
         let g = self.debug_gizmos(alpha as f32, camera.to_array());
         lines.extend(g.lines);
-        let on_top = g.on_top;
+        lines.extend(self.replay_gizmos());
+        let mut on_top = g.on_top;
         let colored_lights = if self.title.is_none() {
             self.native_frame_visuals(camera, &mut lines)
         } else {
@@ -15010,9 +15162,6 @@ impl Game<'_> {
             let scale = HudBatch::new(size).scale;
             crosshair.debug_crosshair(at, view_pitch, view_yaw, scale);
         }
-        let debug_lines = horizon_client::gizmos::camera_relative(&lines, at, view);
-        let debug_lines_on_top = horizon_client::gizmos::camera_relative(&on_top, at, view);
-        let debug_crosshair = horizon_client::gizmos::camera_relative(&crosshair.on_top, at, view);
         // LevelExtractor.extractBlockOutline: model translucency controls draw order.
         let mut outline_after_terrain = false;
         let touch_target_visible = self.interaction_crosshair() || {
@@ -15031,7 +15180,9 @@ impl Game<'_> {
         // does not open menus for spectators, so those never show it. An open
         // screen does not hide it: vanilla checks the HUD and the game mode, not the screen.
         let adventure = self.mode == horizon_client::command::args::GameMode::Adventure;
-        let outline = if !skip_world_for_blur
+        let mut outline_fill_box: Option<([f64; 6], u32, bool)> = None;
+        let mut outline = if !skip_world_for_blur
+            && self.replay.is_none()
             && touch_target_visible
             && !self.ui.hide_gui
             && (self.may_build() || adventure)
@@ -15071,8 +15222,20 @@ impl Game<'_> {
                         [0.0; 3]
                     };
                     let p = h.pos.map(f64::from);
-                    if let Some(b) = self.context_outline(h.pos, state) {
-                        return horizon_client::blocks::cube_edges()
+                    let mut segs: Vec<[f64; 6]> = if let Some(b) = self.context_outline(h.pos, state) {
+                        outline_fill_box = Some((
+                            [
+                                p[0] + b[0],
+                                p[1] + b[1],
+                                p[2] + b[2],
+                                p[0] + b[3],
+                                p[1] + b[4],
+                                p[2] + b[5],
+                            ],
+                            0,
+                            false,
+                        ));
+                        horizon_client::blocks::cube_edges()
                             .iter()
                             .map(|e| {
                                 std::array::from_fn(|i| {
@@ -15080,18 +15243,123 @@ impl Game<'_> {
                                     p[k] + b[k] + e[i] * (b[k + 3] - b[k])
                                 })
                             })
-                            .collect();
+                            .collect()
+                    } else {
+                        outline_fill_box = Some((
+                            [
+                                p[0] + o[0],
+                                p[1] + o[1],
+                                p[2] + o[2],
+                                p[0] + o[0] + 1.0,
+                                p[1] + o[1] + 1.0,
+                                p[2] + o[2] + 1.0,
+                            ],
+                            0,
+                            false,
+                        ));
+                        f.outline_edges
+                            .iter()
+                            .map(|e| std::array::from_fn(|i| p[i % 3] + o[i % 3] + e[i]))
+                            .collect()
+                    };
+                    let bo = &self.settings.extras.volt.blocks_outline;
+                    if bo.enabled && bo.inflate_pct > 0 && !segs.is_empty() {
+                        let expand = f64::from(bo.inflate_pct.min(6)) * 0.001;
+                        let center = if let Some((b, _, _)) = outline_fill_box {
+                            [
+                                (b[0] + b[3]) * 0.5,
+                                (b[1] + b[4]) * 0.5,
+                                (b[2] + b[5]) * 0.5,
+                            ]
+                        } else {
+                            [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5]
+                        };
+                        for seg in &mut segs {
+                            for i in 0..6 {
+                                let k = i % 3;
+                                let dir = seg[i] - center[k];
+                                if dir.abs() > 1e-4 {
+                                    seg[i] += dir.signum() * expand;
+                                }
+                            }
+                        }
                     }
-                    f.outline_edges
-                        .iter()
-                        .map(|e| std::array::from_fn(|i| p[i % 3] + o[i % 3] + e[i]))
-                        .collect()
+                    segs
                 })
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
+        let bo = &self.settings.extras.volt.blocks_outline;
+        let outline_style = if bo.enabled && !outline.is_empty() {
+            let t = self.world.game_time as f32 / 20.0 + alpha as f32 / 20.0;
+            let rgb = bo.active_rgb(t);
+            let pulse_mul = if bo.pulse {
+                0.62 + 0.38 * (t * 3.8).sin().abs()
+            } else {
+                1.0
+            };
+            let alpha_u8 = (f32::from(bo.alpha_pct.clamp(10, 100)) / 100.0 * pulse_mul * 255.0)
+                .round()
+                .clamp(16.0, 255.0) as u8;
+            let width = f32::from(bo.line_width.clamp(1, 10))
+                * if bo.pulse {
+                    0.85 + 0.25 * (t * 3.8).sin().abs()
+                } else {
+                    1.0
+                };
+            let argb = horizon_client::extras::BlocksOutlineConfig::to_argb(rgb, alpha_u8);
+            if bo.fill_overlay {
+                if let Some((bounds, ref mut fill_col, ref mut fill_on_top)) = outline_fill_box {
+                    let _ = bounds;
+                    let fill_rgb = bo.active_fill_rgb(t);
+                    let fill_a = (f32::from(bo.fill_alpha_pct.clamp(5, 80)) / 100.0 * pulse_mul * 255.0)
+                        .round()
+                        .clamp(10.0, 230.0) as u8;
+                    *fill_col = horizon_client::extras::BlocksOutlineConfig::to_argb(fill_rgb, fill_a);
+                    *fill_on_top = bo.see_through;
+                }
+            } else {
+                outline_fill_box = None;
+            }
+            if bo.see_through {
+                if bo.high_contrast_backing {
+                    let back_w = (width + 4.0).max(6.0);
+                    for seg in &outline {
+                        on_top.push(horizon_client::gizmos::Line {
+                            start: [seg[0], seg[1], seg[2]],
+                            end: [seg[3], seg[4], seg[5]],
+                            color: 0xFF00_0000,
+                            width: back_w,
+                        });
+                    }
+                }
+                for seg in outline.drain(..) {
+                    on_top.push(horizon_client::gizmos::Line {
+                        start: [seg[0], seg[1], seg[2]],
+                        end: [seg[3], seg[4], seg[5]],
+                        color: argb,
+                        width,
+                    });
+                }
+                None
+            } else {
+                Some(horizon_client::gfx::OutlineStyle {
+                    color: argb,
+                    width,
+                    high_contrast: bo.high_contrast_backing
+                        || self.settings.file.bool("highContrastBlockOutline"),
+                })
+            }
+        } else {
+            outline_fill_box = None;
+            None
+        };
+        let debug_lines = horizon_client::gizmos::camera_relative(&lines, at, view);
+        let debug_lines_on_top = horizon_client::gizmos::camera_relative(&on_top, at, view);
+        let debug_crosshair = horizon_client::gizmos::camera_relative(&crosshair.on_top, at, view);
         let mut hud = horizon_client::spans::time("hud", || self.hud(size));
+        hud.controls_at = Some(hud.vertices.len() as u32);
         #[cfg(target_os = "android")]
         {
             self.pad.touch.auxiliary_only =
@@ -15128,49 +15396,51 @@ impl Game<'_> {
             // Draw the virtual mouse pointer directly above the vanilla game/menu GUI layer
             // and strictly underneath our touch controls and floating menu overlays.
             #[cfg(target_os = "android")]
-            if self.pad.touch_ui.virtual_mouse && crate::touch_visible() {
-                horizon_client::touch_ui::draw_pointer(
+            if self.pad.touch_ui.virtual_mouse
+                || (self.volt_jei_visible() && !self.captured)
+                || (self.pad_in_menu() && !self.captured && crate::keyboard_mouse_input())
+            {
+                horizon_client::touch_ui::draw_pointer_styled(
                     &mut hud,
                     &self.gui.atlas,
                     self.cursor,
                     self.pad.touch.settings.virtual_mouse_pointer_scale,
+                    self.pad.touch.settings.virtual_mouse_opacity,
+                    self.pad.touch.settings.virtual_mouse_cursor,
                 );
             }
             let in_menu = self.pad_in_menu();
             let waiting_for_key = self.screen == Screen::Options && self.options_waiting_for_key();
-            let hud_in_menu = in_menu && !waiting_for_key;
-            // The key picker keeps menu mode on so the virtual mouse still moves.
+            let show_controls = (!in_menu
+                || self.pad.touch.settings.overlay_show_controls_in_menus
+                || self.pad.touch.has_menu_visible_custom())
+                && !waiting_for_key
+                && (!self.ui.hide_gui || in_menu)
+                && self.replay.is_none();
             self.pad.touch.in_menu = in_menu;
             self.pad.touch.in_inventory =
                 matches!(self.screen, Screen::Inventory | Screen::Creative);
             self.pad.touch.goy_rendered_by_ui = true;
-            if !waiting_for_key && (in_menu || !self.ui.hide_gui)
-                && (self.player.is_some() || self.settings.keypad.enabled)
-                && (!hud_in_menu
-                    || self.android_inventory_controls()
-                    || self.pad.touch.in_inventory
-                    || self.pad.touch.settings.layouts[self.pad.touch.settings.mode.index()]
-                        .iter()
-                        .any(|p| p.visible_in_menu)
-                    || (0..self.pad.touch.settings.custom_buttons.len())
-                        .any(|i| self.pad.touch.custom_visible_for_state(i, hud_in_menu)))
-            {
-                self.pad.touch.context_use =
-                    self.pad.touch.settings.contextual_interact && self.touch_context_use();
-                self.pad.touch.vertical_movement = self.player.as_ref().is_some_and(|p| p.flying);
-                self.pad.touch.swimming = self.player.as_ref().is_some_and(|p| p.swimming);
-                self.pad.touch.mounted = self.riding.is_some();
-                self.pad.touch.shield_available = self.touch_shield_available();
-                self.pad.touch.sneaking = self.keys.contains(&KeyCode::ShiftLeft);
-                self.pad.touch.break_progress = self.touch_mining_progress();
+            if show_controls && (self.player.is_some() || self.settings.keypad.enabled) {
+                if !in_menu {
+                    self.pad.touch.context_use =
+                        self.pad.touch.settings.contextual_interact && self.touch_context_use();
+                    self.pad.touch.vertical_movement =
+                        self.player.as_ref().is_some_and(|p| p.flying);
+                    self.pad.touch.swimming = self.player.as_ref().is_some_and(|p| p.swimming);
+                    self.pad.touch.mounted = self.riding.is_some();
+                    self.pad.touch.shield_available = self.touch_shield_available();
+                    self.pad.touch.sneaking = self.keys.contains(&KeyCode::ShiftLeft);
+                    self.pad.touch.break_progress = self.touch_mining_progress();
+                }
                 self.pad.touch.draw(&mut hud, &self.gui.atlas);
             }
-            if !waiting_for_key && !self.settings.keypad.enabled && (in_menu || !self.ui.hide_gui) {
+            if show_controls && !self.settings.keypad.enabled {
                 horizon_client::touch_ui::draw_goy_hud(
                     &self.pad.touch,
                     &mut hud,
                     &self.gui.atlas,
-                    hud_in_menu,
+                    in_menu,
                     self.pad.touch_ui.virtual_mouse,
                 );
             }
@@ -15184,16 +15454,31 @@ impl Game<'_> {
                 self.pad
                     .touch_ui
                     .draw(&mut hud, &self.gui.atlas, self.pad_in_menu());
-                // The overlay button belongs to the menus: it is drawn on the title
-                // screen, the options, the pause menu and the dashboard, and it stays out
-                // of the way during play unless a raw recording has hidden the controls.
-                if self.pad_in_menu() || horizon_client::recorder::hiding_controls() {
+                if self.replay.is_some()
+                    && (self.screen == Screen::Playing || exporting_replay)
+                {
+                    self.pad.touch_ui.draw_replay_hud(&mut hud, &self.gui.atlas);
+                } else if self.replay.is_none() && self.screen == Screen::Playing && !self.ui.hide_gui {
+                    horizon_client::touch_ui::draw_recording_badge(&mut hud, &self.gui.atlas);
+                }
+                // The overlay button belongs to the menus by default, and also responds to
+                // the Overlay Menu settings (hide completely, hide in menus, show in gameplay).
+                if self.replay.is_none()
+                    && self.pad.touch_ui.overlay_button_visible(
+                    &self.pad.touch.settings,
+                    self.pad_in_menu(),
+                    horizon_client::recorder::hiding_controls(),
+                ) {
+                    self.pad
+                        .touch_ui
+                        .sync_volt_extras(&self.settings.extras.volt);
                     self.pad.touch_ui.draw_floating_menu(
                         &mut hud,
                         &self.gui.atlas,
                         &self.pad.touch.settings,
                     );
                 }
+                self.android_draw_updater_modal(&mut hud);
                 if let Some(status) = shader_packs::pending_shader_pack_status() {
                     let mut ui =
                         horizon_client::ui_theme::Ui::mobile(&self.gui.atlas, &mut hud, (0.0, 0.0));
@@ -15230,23 +15515,35 @@ impl Game<'_> {
         } else {
             (view_yaw, view_pitch)
         };
+        let replay_cam = if title {
+            None
+        } else {
+            self.replay_camera_override(camera_alpha as f32)
+        };
         let fov_degrees = if title {
             85.0
+        } else if let Some((_, _, _, _, fov)) = replay_cam {
+            fov
         } else {
             self.fov_degrees(camera_alpha as f32, camera.to_array())
         };
         self.locator_camera =
             (!title).then_some((camera.to_array(), view_yaw, view_pitch, fov_degrees));
-        let bob = if title {
+        let bob = if title || replay_cam.is_some() {
             glam::Mat4::IDENTITY
         } else {
             self.bob_matrix(camera_alpha as f32)
         };
-        let spin = if title {
+        let mut spin = if title || replay_cam.is_some() {
             glam::Mat4::IDENTITY
         } else {
             self.spinning_matrix(camera_alpha as f32)
         };
+        if let Some((_, _, _, roll, _)) = replay_cam
+            && roll.abs() > 0.001
+        {
+            spin *= glam::Mat4::from_rotation_z(-roll.to_radians());
+        }
         let requested_post_effects = self.requested_post_effects();
         let terrain_distance = self.terrain_distance();
         let distance = (terrain_distance * 16) as f32;
@@ -15293,19 +15590,19 @@ impl Game<'_> {
         } else {
             (Vec::new(), None)
         };
-        let mut hand = if skip_world || self.scoping() {
+        let mut hand = if skip_world || self.scoping() || self.replay.is_some() {
             Vec::new()
         } else {
             self.hand_geometry(camera_alpha)
         };
         // GameRenderer.render3dHud: the screen effects after the hand, in
         // its pass (the hand pass draws with `bob * view`).
-        if !skip_world {
+        if !skip_world && self.replay.is_none() {
             let view = bob * horizon_client::camera::view_matrix(yaw, pitch);
             let aspect = size[0] as f32 / size[1].max(1) as f32;
             self.item_activation_geometry(camera_alpha as f32, view, aspect, &mut hand);
         }
-        let screen = if skip_world {
+        let screen = if skip_world || self.replay.is_some() {
             Vec::new()
         } else {
             let scale = self
@@ -15327,7 +15624,76 @@ impl Game<'_> {
         let border = (!skip_world)
             .then(|| self.border_draw(camera.to_array(), alpha as f32))
             .flatten();
-        let see_through = std::mem::take(&mut self.see_through_vertices);
+        let mut see_through = std::mem::take(&mut self.see_through_vertices);
+        if let Some((b, fill_argb, fill_on_top)) = outline_fill_box {
+            let eps = 0.0012;
+            let x0 = b[0] - eps;
+            let y0 = b[1] - eps;
+            let z0 = b[2] - eps;
+            let x1 = b[3] + eps;
+            let y1 = b[4] + eps;
+            let z1 = b[5] + eps;
+            let faces: [[[f64; 3]; 4]; 6] = [
+                // Top (+Y)
+                [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]],
+                // Bottom (-Y)
+                [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+                // North (-Z)
+                [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+                // South (+Z)
+                [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+                // West (-X)
+                [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
+                // East (+X)
+                [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
+            ];
+            let mut white = HudBatch::new([1, 1]);
+            white.fill(
+                &self.gui.atlas,
+                0.0,
+                0.0,
+                1.0,
+                1.0,
+                horizon_client::hud_layout::abgr(fill_argb),
+            );
+            if let Some(v) = white.vertices.first().copied() {
+                let light = horizon_client::block_entity_render::vertex_light(0xFF);
+                if fill_on_top {
+                    for quad in faces {
+                        for corner in quad {
+                            see_through.push(Vertex {
+                                normal: [0; 4],
+                                pos: (glam::DVec3::from_array(corner) - camera)
+                                    .as_vec3()
+                                    .to_array(),
+                                uv: v.uv,
+                                layer: 0,
+                                color: v.color,
+                                light,
+                                glint_uv: [0.0, 0.0],
+                            });
+                        }
+                    }
+                } else {
+                    self.mark_translucent_entity(entities.len(), "");
+                    for quad in faces {
+                        for corner in quad {
+                            entities.push(Vertex {
+                                normal: [0; 4],
+                                pos: (glam::DVec3::from_array(corner) - camera)
+                                    .as_vec3()
+                                    .to_array(),
+                                uv: v.uv,
+                                layer: 0,
+                                color: v.color,
+                                light,
+                                glint_uv: [0.0, 0.0],
+                            });
+                        }
+                    }
+                }
+            }
+        }
         if skip_world {
             self.dynamic_lights.clear();
         } else {
@@ -15405,12 +15771,14 @@ impl Game<'_> {
             outline,
             outline_after_terrain,
             outline_high_contrast: self.settings.file.bool("highContrastBlockOutline"),
+            outline_style,
             debug_lines: &debug_lines,
             debug_lines_on_top: &debug_lines_on_top,
             debug_crosshair: &debug_crosshair,
             hud: &hud,
             glint_alpha: self.glint_frame.alpha,
             glint_ticks: self.glint_frame.scroll_ticks(),
+            glint_color: self.volt_glint_color(),
             clouds: (!title
                 && self.dim == Dim::Overworld
                 && horizon_client::clouds::visible(&self.settings.clouds, sky.cloud_color[3]))
@@ -15674,6 +16042,9 @@ impl Game<'_> {
             return Ok(());
         }
         if self.sort_key_press(key) || self.hdr_key_press(key) {
+            return Ok(());
+        }
+        if self.is_replay() && self.replay_key(key)? {
             return Ok(());
         }
         if self.remote.is_some() && self.remote_key(key)? {
@@ -16026,7 +16397,12 @@ impl Game<'_> {
                 self.lod_observe.insert((x >> 4, z >> 4));
             }
         }
-        if let Some(p) = &self.player {
+        if let Some((cam_pos, _, _, _, _)) = self.replay_camera_override(1.0) {
+            self.streaming.center = (
+                (cam_pos.x.floor() as i32) >> 4,
+                (cam_pos.z.floor() as i32) >> 4,
+            );
+        } else if let Some(p) = &self.player {
             self.streaming.center = (
                 (p.position.x.floor() as i32) >> 4,
                 (p.position.z.floor() as i32) >> 4,
@@ -16101,12 +16477,32 @@ impl Game<'_> {
             log::warn!("Horizon: failed to save unloaded chunks: {e}");
         }
         let (far_distance, far_reduced) = self.far_terrain_choice();
+        let exporting_replay = self
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.render_job.is_some());
         if let Some(renderer) = self.renderer.as_mut() {
             let g = &self.settings.horizon;
             let mobile_uploads =
                 cfg!(target_os = "android") && self.options.execution_role.is_client();
-            let budgeted = g.chunk_updates > 0 || g.upload_budget_kib > 0 || mobile_uploads;
-            if !budgeted && self.pending_uploads.is_empty() && uploads.len() <= AUTO_UPLOADS_AT_ONCE
+            let budgeted =
+                !exporting_replay && (g.chunk_updates > 0 || g.upload_budget_kib > 0 || mobile_uploads);
+            if exporting_replay {
+                let pending = std::mem::take(&mut self.pending_uploads);
+                let chunks = &self.world.chunks;
+                horizon_client::spans::time("upload", || {
+                    for (key, mesh) in &pending {
+                        if chunks.contains_key(&(key.0, key.2)) {
+                            renderer.upload(*key, mesh);
+                        }
+                    }
+                    for (key, mesh) in &uploads {
+                        renderer.upload(*key, mesh);
+                    }
+                });
+                self.streaming.free(pending);
+                self.streaming.free(uploads);
+            } else if !budgeted && self.pending_uploads.is_empty() && uploads.len() <= AUTO_UPLOADS_AT_ONCE
             {
                 horizon_client::spans::time("upload", || {
                     for (key, mesh) in &uploads {
@@ -16230,7 +16626,12 @@ impl ApplicationHandler for Game<'_> {
         self.keys.clear();
         self.physical_keys.clear();
         self.pad.touch.clear();
-        if self.title.is_none() && self.screen == Screen::Playing {
+        if self.title.is_none()
+            && self.screen == Screen::Playing
+            && !self.pad.touch_ui.floating_menu
+            && self.pad.touch.editor.is_none()
+            && !crate::documents::busy()
+        {
             self.screen = Screen::Paused;
         }
         if let Some(renderer) = &mut self.renderer {
@@ -16337,24 +16738,84 @@ impl ApplicationHandler for Game<'_> {
                     return;
                 }
                 crate::touch_input(false);
+                self.android_sync_pointer();
                 if self.pad.touch_ui.virtual_mouse {
-                    self.android_sync_pointer();
+                    if self.os_mouse_captured {
+                        self.os_mouse_captured = false;
+                        let _ = crate::platform::capture_mouse(false);
+                        if let Some(b) = self.gui_scale() {
+                            let sens = f64::from(
+                                self.pad
+                                    .touch
+                                    .settings
+                                    .virtual_mouse_sensitivity
+                                    .clamp(0.25, 4.0),
+                            );
+                            let nx = (f64::from(self.cursor.0) + x * sens / f64::from(b.scale))
+                                .clamp(0.0, f64::from((b.width - 1.0).max(0.0))) as f32;
+                            let ny = (f64::from(self.cursor.1) + y * sens / f64::from(b.scale))
+                                .clamp(0.0, f64::from((b.height - 1.0).max(0.0))) as f32;
+                            self.cursor = (nx, ny);
+                            self.pad.touch_ui.cursor_initialized = true;
+                            self.pad.touch_ui.cancel_relative();
+                        }
+                    }
+                    self.last_input = Instant::now();
+                    return;
                 }
                 if crate::keyboard_mouse_input() && self.captured && !self.os_mouse_captured {
                     self.os_mouse_captured = crate::platform::capture_mouse(true);
                 }
-                let otg_boost = 2.6
-                    * f64::from(
+                let otg_boost = f64::from(
+                    self.pad
+                        .touch
+                        .settings
+                        .virtual_mouse_sensitivity
+                        .clamp(0.25, 4.0),
+                );
+                (x * otg_boost, y * otg_boost)
+            };
+            self.mouse.on_move(0.0, 0.0, x, y, true, true);
+            self.last_input = Instant::now();
+        } else if cfg!(target_os = "android")
+            && self.pending_save.is_none()
+            && !self.captured
+            && self.focused
+            && !self.options.offscreen
+            && let DeviceEvent::MouseMotion { delta: (x, y) } = event
+        {
+            #[cfg(target_os = "android")]
+            {
+                if !horizon_client::android_runtime::note_input(
+                    horizon_client::android_gamepad::InputMode::KeyboardMouse,
+                ) {
+                    return;
+                }
+                crate::touch_input(false);
+                // When OS mouse is not captured, WindowEvent::CursorMoved already drives
+                // the unified cursor directly at the OS pointer's position. Only integrate
+                // relative deltas here if pointer capture is still transitioning off.
+                if self.os_mouse_captured
+                    && let Some(b) = self.gui_scale()
+                {
+                    let sens = f64::from(
                         self.pad
                             .touch
                             .settings
                             .virtual_mouse_sensitivity
                             .clamp(0.25, 4.0),
                     );
-                (x * otg_boost, y * otg_boost)
-            };
-            self.mouse.on_move(0.0, 0.0, x, y, true, true);
-            self.last_input = Instant::now();
+                    let nx = (f64::from(self.cursor.0) + x * sens / f64::from(b.scale))
+                        .clamp(0.0, f64::from((b.width - 1.0).max(0.0))) as f32;
+                    let ny = (f64::from(self.cursor.1) + y * sens / f64::from(b.scale))
+                        .clamp(0.0, f64::from((b.height - 1.0).max(0.0))) as f32;
+                    self.cursor = (nx, ny);
+                    self.pad.touch_ui.cursor_initialized = true;
+                    self.pad.touch_ui.cancel_relative();
+                }
+                self.android_sync_pointer();
+                self.last_input = Instant::now();
+            }
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -16407,15 +16868,34 @@ impl Game<'_> {
             return;
         }
         #[cfg(target_os = "android")]
-        if let WindowEvent::KeyboardInput { event, .. } = &event
+        if let WindowEvent::KeyboardInput {
+            device_id,
+            event,
+            is_synthetic,
+        } = &event
             && let PhysicalKey::Code(key) = event.physical_key
         {
-            let _ = horizon_client::android_runtime::note_input(
-                horizon_client::android_gamepad::InputMode::KeyboardMouse,
-            );
-            crate::touch_input(false);
-            if self.pad.touch_ui.virtual_mouse {
-                self.android_sync_pointer();
+            let is_system_or_virtual = *is_synthetic
+                || winit::platform::android::native_device_id(*device_id) <= 0
+                || matches!(
+                    key,
+                    KeyCode::AudioVolumeUp
+                        | KeyCode::AudioVolumeDown
+                        | KeyCode::AudioVolumeMute
+                        | KeyCode::BrowserBack
+                        | KeyCode::MediaPlayPause
+                        | KeyCode::MediaStop
+                        | KeyCode::MediaTrackNext
+                        | KeyCode::MediaTrackPrevious
+                );
+            if !is_system_or_virtual && event.state == ElementState::Pressed {
+                let _ = horizon_client::android_runtime::note_input(
+                    horizon_client::android_gamepad::InputMode::KeyboardMouse,
+                );
+                crate::touch_input(false);
+                if self.pad.touch_ui.virtual_mouse {
+                    self.android_sync_pointer();
+                }
             }
             if event.state == ElementState::Pressed {
                 self.pad.hardware_keys.insert(key);
@@ -16436,10 +16916,13 @@ impl Game<'_> {
                 horizon_client::android_gamepad::InputMode::KeyboardMouse,
             );
             crate::touch_input(false);
+            self.android_sync_pointer();
             if self.pad.touch_ui.virtual_mouse {
-                self.android_sync_pointer();
-            }
-            if self.captured && !self.os_mouse_captured {
+                if self.os_mouse_captured {
+                    self.os_mouse_captured = false;
+                    let _ = crate::platform::capture_mouse(false);
+                }
+            } else if self.captured && !self.os_mouse_captured {
                 self.os_mouse_captured = crate::platform::capture_mouse(true);
             }
         }
@@ -16457,7 +16940,20 @@ impl Game<'_> {
                 event,
                 is_synthetic: false,
             } if event.state == ElementState::Pressed
-                && winit::platform::android::native_device_id(*device_id) > 0 =>
+                && winit::platform::android::native_device_id(*device_id) > 0
+                && !matches!(
+                    event.physical_key,
+                    PhysicalKey::Code(
+                        KeyCode::AudioVolumeUp
+                            | KeyCode::AudioVolumeDown
+                            | KeyCode::AudioVolumeMute
+                            | KeyCode::BrowserBack
+                            | KeyCode::MediaPlayPause
+                            | KeyCode::MediaStop
+                            | KeyCode::MediaTrackNext
+                            | KeyCode::MediaTrackPrevious
+                    )
+                ) =>
             {
                 crate::touch_input(false);
                 if self.pad.touch_ui.virtual_mouse {
@@ -16569,6 +17065,28 @@ impl Game<'_> {
                     return;
                 }
             }
+            if self.pad.touch_ui.volt_key_picker.is_some() {
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && let Some(volt) = self.pad.touch_ui.capture_volt_key_picker_key(code)
+                {
+                    crate::platform::hide();
+                    self.settings.extras.volt = volt;
+                    self.settings.extras.save(std::path::Path::new("."));
+                    self.apply_ui_settings();
+                    self.sync_volt_touch_ui();
+                    return;
+                }
+                if let Some(txt) = event.text.as_deref()
+                    && let Some(volt) = self.pad.touch_ui.capture_volt_key_picker_text(txt)
+                {
+                    crate::platform::hide();
+                    self.settings.extras.volt = volt;
+                    self.settings.extras.save(std::path::Path::new("."));
+                    self.apply_ui_settings();
+                    self.sync_volt_touch_ui();
+                    return;
+                }
+            }
             if self.pad.touch_ui.custom_input_picker != horizon_client::touch::PickerStep::None {
                 if let PhysicalKey::Code(code) = event.physical_key
                     && let Some(token) = self.pad.touch_ui.capture_custom_input_key(code)
@@ -16675,7 +17193,10 @@ impl Game<'_> {
                 return;
             };
             self.pad.touch.viewport(size.width, size.height);
-            if self.screen == Screen::Options && self.options_waiting_for_key() {
+            if self.screen == Screen::Options
+                && self.options_waiting_for_key()
+                && !self.pad.touch_ui.virtual_mouse
+            {
                 let b = HudBatch::new([size.width, size.height]);
                 let at = [
                     touch.location.x as f32 / b.scale,
@@ -16707,6 +17228,9 @@ impl Game<'_> {
             }
             if self.pad.touch.editor.is_some() {
                 let ended = matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                if self.pad.touch.consume_ignored(touch.id, ended) {
+                    return;
+                }
                 let mut b = HudBatch::new([size.width, size.height]);
                 if horizon_client::touch_ui::touch_hud_editor(
                     &mut self.pad.touch,
@@ -16738,7 +17262,17 @@ impl Game<'_> {
                 }
             }
             if touch.phase == TouchPhase::Cancelled {
+                self.pad.hotbar_finger = None;
+                self.pad.hotbar_finger_slot = None;
+                self.pad.hotbar_finger_moved = false;
+                self.pad.last_hotbar_tap = None;
                 self.pad.touch.clear();
+                self.pad.touch_ui.replay_look_finger = None;
+                self.pad.touch_ui.replay_fly_pad = None;
+                self.pad.touch_ui.replay_fly_vert = None;
+                self.pad.touch_ui.replay_timeline_drag = None;
+                self.pad.touch_ui.replay_scrub_preview_ms = None;
+                self.pad.touch_ui.replay_last_seek_at = None;
                 return;
             }
             let overlay_point = [
@@ -16746,106 +17280,105 @@ impl Game<'_> {
                 touch.location.y as f32 / size.height.max(1) as f32,
             ];
             let in_menu = self.pad_in_menu();
-            // The key picker keeps menu mode on: the virtual mouse has to keep
-            // moving over it, or a touchscreen cannot reach the grid at all.
+            // Gameplay controls never render in menus, so menu touches always go straight to the menu.
             self.pad.touch.in_menu = in_menu;
             self.pad.touch.in_inventory =
                 matches!(self.screen, Screen::Inventory | Screen::Creative);
             let touch_controls_hidden = !crate::touch_visible()
                 && self.pad.touch.hud_opacity_scale <= 0.01
                 && self.pad.touch.editor.is_none();
-            if in_menu
-                && self.pad.touch.consume_ignored(
-                    touch.id,
-                    matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled),
-                )
-            {
-                return;
+            if in_menu {
+                self.pad.hotbar_finger = None;
+                self.pad.hotbar_finger_slot = None;
+                self.pad.hotbar_finger_moved = false;
+                self.pad.last_hotbar_tap = None;
             }
-            let menu_custom_hit = !touch_controls_hidden
-                && in_menu
-                && !self.settings.keypad.enabled
-                && (self.pad.touch.owns_pointer(touch.id)
-                    || (touch.phase == TouchPhase::Started
-                        && self.pad.touch.custom_at(overlay_point).is_some()));
-            let inventory_control = !touch_controls_hidden
-                && (self.android_inventory_controls() || self.pad.touch.in_menu)
-                && (self.pad.touch.owns_pointer(touch.id)
-                    || (touch.phase == TouchPhase::Started
-                        && self.pad.touch.control_at_point(overlay_point)));
-            if inventory_control
-                && touch.phase == TouchPhase::Started
-                && self.pad.touch.custom_at(overlay_point).is_none()
-                && self.pad.touch.control_at(overlay_point)
-                    == Some(horizon_client::touch::Control::Sneak)
-            {
-                self.pad.touch.inventory_shift ^= true;
-                self.audio.play_button_click();
-                self.android_touch_haptic(10);
-                self.pad.touch.ignore(touch.id);
-                return;
-            }
-            if (menu_custom_hit || inventory_control)
-                && self.pad.touch.menu_update(
-                    touch.id,
-                    overlay_point,
-                    touch.phase == TouchPhase::Started,
-                    matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled),
-                )
-            {
-                self.android_custom_events();
-                if std::mem::take(&mut self.pad.touch.clicked) {
-                    self.audio.play_button_click();
-                }
-                return;
-            }
-            if inventory_control
-                && touch.phase == TouchPhase::Started
-                && self.pad.touch.custom_at(overlay_point).is_none()
-                && let Some(control) = self.pad.touch.control_at(overlay_point)
-                && !matches!(
-                    control,
-                    horizon_client::touch::Control::Debug
-                        | horizon_client::touch::Control::Settings
-                        | horizon_client::touch::Control::Perspective
-                )
-            {
-                self.pad.touch.ignore(touch.id);
-                if matches!(
-                    control,
-                    horizon_client::touch::Control::Inventory
-                        | horizon_client::touch::Control::Pause
-                ) && let Err(error) = self.pad_back()
-                {
-                    log::warn!("Touch inventory close: {error}");
-                }
-                return;
-            }
-            if !self.pad_in_menu() || (inventory_control && self.android_inventory_controls()) {
-                if touch_controls_hidden
-                    || (!crate::touch_visible() && !self.settings.keypad.enabled)
+            if !self.pad_in_menu() {
+                if self.replay.is_none()
+                    && (touch_controls_hidden
+                        || (!crate::touch_visible() && !self.settings.keypad.enabled))
                 {
                     return;
                 }
                 self.pad.in_use = true;
-                if !self.pad_in_menu() && !self.captured && self.focused {
+                if !self.captured && self.focused {
                     self.capture(true);
                 }
-                if touch.phase == TouchPhase::Started {
+                if self.pad.hotbar_finger == Some(touch.id) {
+                    if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                        if touch.phase == TouchPhase::Ended && !self.pad.hotbar_finger_moved {
+                            self.pad.last_hotbar_tap =
+                                self.pad.hotbar_finger_slot.map(|slot| (slot, Instant::now()));
+                        } else {
+                            self.pad.last_hotbar_tap = None;
+                        }
+                        self.pad.hotbar_finger = None;
+                        self.pad.hotbar_finger_slot = None;
+                        self.pad.hotbar_finger_moved = false;
+                        return;
+                    }
                     let batch = HudBatch::new([size.width, size.height]);
                     let point = [
                         touch.location.x as f32 / batch.scale,
                         touch.location.y as f32 / batch.scale,
                     ];
+                    let clamped = [point[0], point[1].max(batch.height - 20.0).min(batch.height - 1.0)];
+                    if point[1] >= batch.height - 32.0
+                        && let Some(slot) =
+                            horizon_client::touch::hotbar_slot(batch.width, batch.height, clamped)
+                    {
+                        if self.pad.hotbar_finger_slot != Some(slot) {
+                            self.pad.hotbar_finger_moved = true;
+                        }
+                        self.selected = slot;
+                    } else {
+                        self.pad.hotbar_finger_moved = true;
+                    }
+                    return;
+                }
+                if touch.phase == TouchPhase::Started && self.replay.is_none() {
+                    let batch = HudBatch::new([size.width, size.height]);
+                    let point = [
+                        touch.location.x as f32 / batch.scale,
+                        touch.location.y as f32 / batch.scale,
+                    ];
+                    if self.volt_jei_contains_point(batch.width, batch.height, point) {
+                        self.cursor = (point[0], point[1]);
+                        let _ = self.volt_jei_click(batch.width, batch.height, false);
+                        return;
+                    }
                     if let Some(slot) =
                         horizon_client::touch::hotbar_slot(batch.width, batch.height, point)
-                        && !self.pad.touch.control_at_point([
-                            touch.location.x as f32 / size.width.max(1) as f32,
-                            touch.location.y as f32 / size.height.max(1) as f32,
-                        ])
+                        && !self.pad.touch.control_at_point(overlay_point)
+                        && self.pad.touch.custom_at(overlay_point).is_none()
                     {
                         self.selected = slot;
-                        self.pad.touch.ignore(touch.id);
+                        self.pad.hotbar_finger = Some(touch.id);
+                        self.pad.hotbar_finger_slot = Some(slot);
+                        let is_double_tap = self.pad.last_hotbar_tap.is_some_and(|(prev, at)| {
+                            prev == slot && at.elapsed() <= std::time::Duration::from_millis(350)
+                        });
+                        if is_double_tap {
+                            self.pad.last_hotbar_tap = None;
+                            self.pad.hotbar_finger_moved = true;
+                            if self.stack_in(slot).is_some() || self.offhand.is_some() {
+                                let _ = self.key_pressed(KeyCode::KeyF);
+                                self.android_touch_haptic(12);
+                            }
+                        } else {
+                            self.pad.hotbar_finger_moved = false;
+                        }
+                        return;
+                    }
+                }
+                if !matches!(touch.phase, TouchPhase::Started) && self.volt_jei_visible() {
+                    let batch = HudBatch::new([size.width, size.height]);
+                    let point = [
+                        touch.location.x as f32 / batch.scale,
+                        touch.location.y as f32 / batch.scale,
+                    ];
+                    if self.volt_jei_contains_point(batch.width, batch.height, point) {
+                        self.cursor = (point[0], point[1]);
                         return;
                     }
                 }
@@ -16853,15 +17386,21 @@ impl Game<'_> {
                     self.pad.touch.projectile_crosshair = self.touch_projectile_crosshair();
                     self.pad.touch.hold_uses_item = self.touch_item_held_use();
                 }
-                let raw_delta = self.pad.touch.update(
-                    touch.id,
-                    [
-                        touch.location.x as f32 / size.width.max(1) as f32,
-                        touch.location.y as f32 / size.height.max(1) as f32,
-                    ],
-                    touch.phase == TouchPhase::Started,
-                    matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled),
-                );
+                let raw_delta = if self.replay.is_some() {
+                    self.pad.touch_ui.replay_look_update(
+                        touch.id,
+                        overlay_point,
+                        touch.phase == TouchPhase::Started,
+                        matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled),
+                    )
+                } else {
+                    self.pad.touch.update(
+                        touch.id,
+                        overlay_point,
+                        touch.phase == TouchPhase::Started,
+                        matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled),
+                    )
+                };
                 if self.pad.touch.has_pending_key_events() {
                     self.android_custom_events();
                     self.pad.touch.projectile_crosshair = self.touch_projectile_crosshair();
@@ -16926,6 +17465,24 @@ impl Game<'_> {
                     self.pad.touch.clear_world_gesture();
                 }
                 self.android_sync_pointer();
+                if !touch_controls_hidden
+                    && (self.pad.touch.owns_pointer(touch.id)
+                        || (touch.phase == TouchPhase::Started
+                            && self.pad.touch.custom_at(overlay_point).is_some()))
+                    && self.pad.touch.menu_update(
+                        touch.id,
+                        overlay_point,
+                        touch.phase == TouchPhase::Started,
+                        matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled),
+                    )
+                {
+                    self.android_custom_events();
+                    if std::mem::take(&mut self.pad.touch.clicked) {
+                        self.audio.play_button_click();
+                        self.android_touch_haptic(10);
+                    }
+                    return;
+                }
                 if !matches!(self.screen, Screen::Inventory | Screen::Creative) {
                     self.android_menu_touch(touch, event_loop, id);
                     return;
@@ -17386,10 +17943,38 @@ impl Game<'_> {
                         self.capture(false);
                     }
                 }
-                WindowEvent::CursorMoved { position, .. } => {
+                WindowEvent::CursorMoved {
+                    device_id,
+                    position,
+                } => {
+                    #[cfg(target_os = "android")]
+                    let native_pointer = winit::platform::android::native_pointer_device(device_id);
+                    #[cfg(target_os = "android")]
+                    {
+                        if self.captured
+                            && self.screen == Screen::Playing
+                            && !self.pad.touch_ui.virtual_mouse
+                            && !self.volt_jei_visible()
+                        {
+                            return Ok(());
+                        }
+                        if native_pointer {
+                            if horizon_client::android_runtime::note_input(
+                                horizon_client::android_gamepad::InputMode::KeyboardMouse,
+                            ) {
+                                crate::touch_input(false);
+                            }
+                            self.android_sync_pointer();
+                        }
+                    }
                     if let Some(r) = &self.renderer {
                         let b = HudBatch::new([r.config.width, r.config.height]);
                         self.cursor = (position.x as f32 / b.scale, position.y as f32 / b.scale);
+                        #[cfg(target_os = "android")]
+                        if native_pointer {
+                            self.pad.touch_ui.cursor_initialized = true;
+                            self.pad.touch_ui.cancel_relative();
+                        }
                         if self.dialog_open() {
                             self.dialog_drag();
                         }
@@ -17554,6 +18139,10 @@ impl Game<'_> {
                     if self.screen == Screen::Advancements {
                         self.advancements_scroll(scaled(raw_x) as f32, d);
                     }
+                    if d != 0.0 && matches!(self.screen, Screen::Inventory | Screen::Creative | Screen::Playing) {
+                        let (w, h) = self.gui_size();
+                        let _ = self.volt_jei_scroll(d, w, h);
+                    }
                 }
                 WindowEvent::MouseInput { state, button, .. } if self.link_prompt.is_some() => {
                     if state == ElementState::Pressed && button == MouseButton::Left {
@@ -17696,15 +18285,32 @@ impl Game<'_> {
                     if pressed && (self.sort_mouse_press(button) || self.hdr_mouse_press(button)) {
                         return Ok(());
                     }
+                    if matches!(button, MouseButton::Left | MouseButton::Right)
+                        && matches!(self.screen, Screen::Inventory | Screen::Creative | Screen::Playing)
+                    {
+                        let (w, h) = self.gui_size();
+                        if pressed {
+                            if self.volt_jei_click(w, h, button == MouseButton::Right) {
+                                return Ok(());
+                            }
+                        } else if self.volt_jei_contains(w, h) {
+                            return Ok(());
+                        }
+                    }
                     match self.screen {
                         Screen::Playing => {
-                            if pressed && !self.captured {
+                            if pressed && !self.captured && !self.extras.volt.jei_open {
                                 self.capture(true);
                                 #[cfg(not(target_os = "android"))]
                                 return Ok(());
                             }
                             self.extras_mouse(button, pressed);
                             self.mod_mouse_key(button, pressed);
+                            let _ = self.volt_handle_key_token(
+                                &horizon_client::keybinds::mouse_name(button),
+                                pressed,
+                                false,
+                            );
                             if pressed
                                 && self.settings.keys.get("key.smoothCamera")
                                     == horizon_client::keybinds::mouse_name(button)
@@ -18084,8 +18690,46 @@ impl Game<'_> {
                     let PhysicalKey::Code(key) = event.physical_key else {
                         return Ok(());
                     };
+                    #[cfg(target_os = "android")]
+                    if event.state == ElementState::Pressed
+                        && self.pad.touch_ui.floating_menu
+                        && self.pad.touch_ui.volt_extras_search_focused
+                    {
+                        match key {
+                            KeyCode::Escape | KeyCode::Enter | KeyCode::NumpadEnter => {
+                                self.pad.touch_ui.volt_extras_search_focused = false;
+                            }
+                            KeyCode::Backspace => {
+                                self.pad.touch_ui.volt_extras_search.pop();
+                                self.pad.touch_ui.hub_scroll = 0.0;
+                            }
+                            _ => {
+                                if let Some(txt) = event.text.as_deref() {
+                                    for ch in txt.chars().filter(|c| !c.is_control()) {
+                                        self.pad.touch_ui.volt_extras_search.push(ch);
+                                    }
+                                    self.pad.touch_ui.hub_scroll = 0.0;
+                                }
+                            }
+                        }
+                        return Ok(());
+                    }
+                    if event.state == ElementState::Pressed
+                        && self.volt_jei_key(key, event.text.as_deref())
+                    {
+                        return Ok(());
+                    }
                     self.mod_key(key, event.state == ElementState::Pressed, event.repeat);
                     self.native_key_event(key, event.state == ElementState::Pressed, event.repeat);
+                    if self.screen == Screen::Playing
+                        && let Some(tok) = horizon_client::keybinds::key_name(key)
+                    {
+                        let _ = self.volt_handle_key_token(
+                            tok,
+                            event.state == ElementState::Pressed,
+                            event.repeat,
+                        );
+                    }
                     // Screen.keyPressed sees the physical key, repeats included.
                     if event.state == ElementState::Pressed
                         && self.screen == Screen::Inventory
@@ -18183,6 +18827,9 @@ impl Game<'_> {
                         }
                     }
                     if self.title.is_none() {
+                        if let Err(e) = self.poll_replay(elapsed) {
+                            log::warn!("Replay poll error: {e}");
+                        }
                         horizon_client::spans::time("update_world", || self.update_world());
                         horizon_client::spans::time("spawn_player", || self.spawn_player())?;
                     }
@@ -18192,13 +18839,23 @@ impl Game<'_> {
                     // For the "I'm playing" ping: an atomic, sent on when it changes.
                     horizon_client::heartbeat::set_lan(self.is_published());
                     self.update_discord_presence();
-                    let steps = self.clock.advance(elapsed);
+                    let clock_elapsed = if let Some(r) = self.replay.as_ref() {
+                        if r.playing || r.path_playing {
+                            elapsed.mul_f32(r.speed.clamp(0.05, 8.0))
+                        } else {
+                            Duration::ZERO
+                        }
+                    } else {
+                        elapsed
+                    };
+                    let clock_elapsed = clock_elapsed.min(Duration::from_millis(250));
+                    let steps = self.clock.advance(clock_elapsed);
                     // The world ticking in the frame: once its ticks took a
                     // tick's length, the rest are dropped (`FixedStep::tick_fits`).
                     let in_frame = self.remote.is_none();
                     let mut spent = Duration::ZERO;
                     for step in 0..steps {
-                        if in_frame && !self.clock.tick_fits(spent) {
+                        if (in_frame || step > 0) && !self.clock.tick_fits(spent) {
                             if let Some(warning) = self.clock.drop_ticks(steps - step) {
                                 log::warn!("{warning}");
                             }
@@ -18233,10 +18890,16 @@ impl Game<'_> {
                     self.extras_retry()?;
                     self.apply_mouse_look();
                     self.pad_look(elapsed.as_secs_f32());
+                    self.replay_update_freecam(elapsed.as_secs_f32());
+                    if let Err(e) = self.replay_step_render_pre_frame() {
+                        log::warn!("Replay render step error: {e}");
+                    }
+                    self.replay_publish_hud_snapshot();
                     self.advance_flight();
                     self.tick_world_icon();
                     let ticked = Instant::now();
                     let rendered = self.render()?;
+                    self.replay_step_render_post_frame();
                     self.apply_cursor_icon();
                     if let Some(threshold) = self.options.spikes
                         && let Some(r) = self.renderer.as_ref()
@@ -18411,8 +19074,12 @@ impl Game<'_> {
         #[cfg(target_os = "android")]
         {
             if !self.focused { horizon_client::java_controls::release_tokens(); }
-            for (token, down) in horizon_client::java_controls::drain_tokens() {
-                self.android_custom_token_edge(token, down);
+            let tokens: Vec<(String, bool)> = horizon_client::java_controls::drain_tokens()
+                .into_iter()
+                .map(|(token, down)| (token.to_owned(), down))
+                .collect();
+            if !tokens.is_empty() {
+                self.android_process_custom_events(tokens);
             }
         }
         #[cfg(target_os = "android")]
@@ -18461,7 +19128,7 @@ impl Game<'_> {
             && let Err(error) = self.open_world(&folder, None, None, false, None)
         {
             self.error = Some(error);
-            event_loop.exit();
+            self.exit_on_error(event_loop);
             return;
         }
         self.tick_server_packs();
@@ -18476,6 +19143,13 @@ impl Game<'_> {
             crate::game::exit_app(event_loop);
             return;
         }
+        #[cfg(target_os = "android")]
+        if self.renderer.as_ref().is_some_and(|r| r.suspended) {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(50),
+            ));
+            return;
+        }
         if let Some(w) = &self.window {
             if self.options.offscreen {
                 // Offscreen frames don't wait for the window to be drawn: an
@@ -18483,18 +19157,6 @@ impl Game<'_> {
                 let id = w.id();
                 self.handle_window_event(event_loop, id, WindowEvent::RedrawRequested);
             } else {
-                #[cfg(target_os = "android")]
-                {
-                    let uncapped = (!self.settings.vsync || self.settings.max_fps >= 260)
-                        && !self.settings.horizon.battery;
-                    if uncapped {
-                        let id = w.id();
-                        self.handle_window_event(event_loop, id, WindowEvent::RedrawRequested);
-                    } else {
-                        w.request_redraw();
-                    }
-                }
-                #[cfg(not(target_os = "android"))]
                 w.request_redraw();
             }
         } else if self.options.headless {
@@ -18760,6 +19422,7 @@ impl<'a> Game<'a> {
             hotbar_pop: [0; 10],
             hand: Hand::Main,
             shield_cooldown: 0,
+            prev_shield_cooldown: 0,
             cooldowns: Default::default(),
             command_source: None,
             titles: Default::default(),
@@ -18848,6 +19511,7 @@ impl<'a> Game<'a> {
             fight: dragon::Fight::default(),
             dragon: None,
             crystals: Vec::new(),
+            pending_crystal_breaks: Vec::new(),
             dragon_fireballs: Vec::new(),
             breath_clouds: Vec::new(),
             dragon_model: prepared.dragon_model,
@@ -18924,6 +19588,12 @@ impl<'a> Game<'a> {
             water_plane_scan: Default::default(),
             persist: Default::default(),
             remote: None,
+            replay: None,
+            replay_seeking: false,
+            replay_last_step: None,
+            replay_render_wait_frames: 0,
+            replay_swing_main: false,
+            replay_swing_off: false,
             lan: None,
             integrated: None,
             level_shapes: Default::default(),
@@ -19102,6 +19772,9 @@ enum PendingWorldEntry {
         /// A transfer's carried-over server cookies (`TransferState`).
         cookies: Option<horizon_client::net::Cookies>,
     },
+    Replay {
+        path: PathBuf,
+    },
 }
 
 struct WorldRestLoader {
@@ -19200,6 +19873,27 @@ impl Game<'_> {
                 lan,
             }) => {
                 self.connect_server_with_options(&address, &name, cookies, lan)?;
+            }
+            Some(PendingWorldEntry::Replay { path }) => {
+                if let Err(error) = self.open_replay(&path) {
+                    log::warn!("Horizon: could not open replay {}: {error}", path.display());
+                    self.replay = None;
+                    self.replay_seeking = false;
+                    self.replay_last_step = None;
+                    self.remote = None;
+                    self.player = None;
+                    if self.title.is_none() {
+                        self.title = Some(
+                            Title::new(
+                                std::env::current_dir()?.join("saves"),
+                                &self.options.resources,
+                            )
+                            .with_user(|| self.options.player_name()),
+                        );
+                    }
+                    self.screen = Screen::Playing;
+                    self.message = Some((format!("Could not open replay: {error}"), Instant::now()));
+                }
             }
             None => {}
         }
@@ -19692,7 +20386,11 @@ fn load_resources(
     progress: &Progress,
     publish: &mut dyn FnMut(UiResources, &std::path::Path),
 ) -> Result<Loaded> {
-    let threads = settings.horizon.worker_threads();
+    let threads = if cfg!(target_os = "android") && settings.horizon.workers == 0 {
+        std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(1).clamp(2, 6))
+    } else {
+        settings.horizon.worker_threads()
+    };
     horizon_client::sprites::set_texture_budget(settings.horizon.texture_budget_mib);
     horizon_client::sprites::set_labpbr_maps(shader_packs::picks_native_pack(settings));
     // Stage A: the menu bundle (atlas and panorama). With a loading screen it is
@@ -19826,8 +20524,29 @@ fn load_resources(
     // Finish fallible CPU preparation before starting the tail, so an error
     // cannot detach a tail worker that races the next pack-loader generation.
     let prepared_at = Instant::now();
-    let game_cpu = menu.then(|| GameCpuResources::load(&root)).transpose()?;
-    let renderer_cpu = menu.then(|| prepare_renderer_textures(&pack));
+    let (game_cpu, renderer_cpu) = if menu {
+        if parallel {
+            std::thread::scope(|scope| {
+                let cpu = scope.spawn(|| GameCpuResources::load(&root).map_err(|e| e.to_string()));
+                let tex = prepare_renderer_textures(&pack);
+                (
+                    cpu.join()
+                        .unwrap()
+                        .map(Some)
+                        .map_err(|e| -> Box<dyn std::error::Error> { e.into() }),
+                    Some(tex),
+                )
+            })
+        } else {
+            (
+                GameCpuResources::load(&root).map(Some),
+                Some(prepare_renderer_textures(&pack)),
+            )
+        }
+    } else {
+        (Ok(None), None)
+    };
+    let game_cpu = game_cpu?;
     if menu {
         log::info!(
             "Horizon: handoff CPU resources prepared on worker in {} ms",
@@ -19837,9 +20556,9 @@ fn load_resources(
     // The block entity renderer's face visibility: the meshes' own, whose
     // shapes already hold their faces, not a second load of the same tables.
     let visibility = pack.context.tables.visibility.clone();
-    // On Android, complete all rest resources and worldgen preload on the loading worker
-    // before transitioning to the MC Title Menu so the title menu never freezes on handoff.
-    let rest_loader = if menu && !cfg!(target_os = "android") {
+    // Run rest resource loading on a background worker during menu startup on all platforms
+    // so the Mojang Studios loading screen finishes as soon as core tables are ready.
+    let rest_loader = if menu {
         let resources = resources.clone();
         let root = root.clone();
         let rest_progress = progress.clone();
@@ -20248,12 +20967,14 @@ pub(crate) fn loading_frame(hud: &HudBatch) -> Frame<'_> {
         outline: Vec::new(),
         outline_after_terrain: false,
         outline_high_contrast: false,
+        outline_style: None,
         debug_lines: &[],
         debug_lines_on_top: &[],
         debug_crosshair: &[],
         hud,
         glint_alpha: 0.75,
         glint_ticks: 0.0,
+        glint_color: [1.0, 1.0, 1.0, 0.0],
         nether_lighting: false,
         entities: &[],
         entity_spans: &[],
@@ -20378,6 +21099,11 @@ fn start_game<'a>(
         return Ok(None);
     }
     match game.options.world.clone() {
+        _ if game.options.replay.is_some() => {
+            if let Some(path) = game.options.replay.clone() {
+                game.open_replay(&path)?;
+            }
+        }
         _ if game.options.server.is_some() => {
             let (address, name) = (
                 game.options.server.clone().unwrap_or_default(),
@@ -20818,12 +21544,28 @@ impl Loading {
             ));
             return;
         }
+        #[cfg(target_os = "android")]
+        if self.renderer.as_ref().is_some_and(|r| r.suspended) {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(50),
+            ));
+            return;
+        }
         if let Some(w) = &self.window {
             if self.options.as_ref().is_some_and(|o| o.offscreen) {
                 self.draw();
             } else {
                 w.request_redraw();
             }
+        }
+        #[cfg(target_os = "android")]
+        if self.shown && self.loaded.is_none() {
+            // Avoid burning main-thread CPU/GPU redrawing the static boot overlay at
+            // 120fps so the resource-loader workers finish faster.
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(33),
+            ));
+            return;
         }
         event_loop.set_control_flow(ControlFlow::Poll);
     }
@@ -20904,9 +21646,10 @@ impl Loading {
         let handoff_at = Instant::now();
         let mut options = self.options.take().ok_or("loading already finished")?;
         options.resources = loaded.root.clone();
-        // StartupMenu owns world selection until it can hand it to Game.
+        // StartupMenu owns world/server/replay selection until it can hand it to Game.
         options.world = None;
         options.server = None;
+        options.replay = None;
         let gui = self.gui.take().ok_or("missing menu bundle")?;
         let window = self.window.clone().ok_or("window closed")?;
         let renderer_at = Instant::now();

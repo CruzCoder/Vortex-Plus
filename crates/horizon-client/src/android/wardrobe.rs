@@ -18,12 +18,103 @@ use horizon_client::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, Condvar, Mutex, mpsc},
 };
+
+struct RenderJob {
+    skin: Arc<image::RgbaImage>,
+    cape: Option<Arc<image::RgbaImage>>,
+    model: Model,
+    camera: preview::Camera,
+    size: [u32; 2],
+    generation: u64,
+    wavey: bool,
+    anim_t: f32,
+}
+
+struct PersistentRenderWorker {
+    latest: Arc<(Mutex<Option<RenderJob>>, Condvar)>,
+    results: mpsc::Receiver<(u64, image::RgbaImage)>,
+    in_flight: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl PersistentRenderWorker {
+    fn spawn() -> Self {
+        let latest = Arc::new((Mutex::new(None::<RenderJob>), Condvar::new()));
+        let in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let latest_bg = latest.clone();
+        let in_flight_bg = in_flight.clone();
+        std::thread::Builder::new()
+            .name("wardrobe-preview".into())
+            .spawn(move || {
+                let (lock, cvar) = &*latest_bg;
+                loop {
+                    let job = {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while guard.is_none() {
+                            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                        guard.take()
+                    };
+                    let Some(job) = job else {
+                        continue;
+                    };
+                    in_flight_bg.store(true, std::sync::atomic::Ordering::Release);
+                    let image = preview::render_prepared(
+                        &job.skin,
+                        job.cape.as_deref(),
+                        job.model,
+                        job.camera,
+                        job.size,
+                        job.wavey,
+                        job.anim_t,
+                    );
+                    in_flight_bg.store(false, std::sync::atomic::Ordering::Release);
+                    if tx.send((job.generation, image)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
+        Self {
+            latest,
+            results: rx,
+            in_flight,
+        }
+    }
+
+    fn submit(&self, job: RenderJob) {
+        let (lock, cvar) = &*self.latest;
+        if let Ok(mut guard) = lock.lock() {
+            *guard = Some(job);
+            cvar.notify_one();
+        }
+    }
+
+    fn try_recv_latest(&self) -> Option<(u64, image::RgbaImage)> {
+        let mut latest = None;
+        while let Ok(item) = self.results.try_recv() {
+            latest = Some(item);
+        }
+        latest
+    }
+
+    fn busy(&self) -> bool {
+        self.in_flight.load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .latest
+                .0
+                .try_lock()
+                .map(|g| g.is_some())
+                .unwrap_or(true)
+    }
+}
 
 pub(super) enum CloudAction {
     Upload,
     Cape(usize),
+    DeactivateCape,
 }
 pub(super) struct Wardrobe {
     pub root: PathBuf,
@@ -38,11 +129,11 @@ pub(super) struct Wardrobe {
     worker: Option<mpsc::Receiver<(String, Result<(cloud::Cache, bool), String>)>>,
     bitmap: image::RgbaImage,
     bitmap_revision: u64,
-    preview_skin: Option<std::sync::Arc<image::RgbaImage>>,
-    preview_cape: Option<std::sync::Arc<image::RgbaImage>>,
+    preview_skin: Option<Arc<image::RgbaImage>>,
+    preview_cape_frames: Vec<Arc<image::RgbaImage>>,
     preview_model: Model,
     appearance_generation: u64,
-    render_worker: Option<mpsc::Receiver<(u64, image::RgbaImage)>>,
+    render_worker: PersistentRenderWorker,
     render_pending: bool,
     head_bitmap: Vec<([f32; 4], u32)>,
     rect: [f32; 4],
@@ -53,6 +144,9 @@ pub(super) struct Wardrobe {
     name: String,
     /// Decoded head of the selected appearance, drawn by the launcher header.
     head: Option<HeadSkin>,
+    anim_origin: std::time::Instant,
+    last_anim_frame: usize,
+    last_wavey_step: std::time::Instant,
     pub tab_changed_at: Option<std::time::Instant>,
     pub selection_changed_at: Option<std::time::Instant>,
 }
@@ -62,13 +156,16 @@ impl Wardrobe {
         let loaded = Library::load(&root);
         let damaged = loaded.is_err();
         let note = loaded.as_ref().err().cloned().unwrap_or_default();
+        let library = loaded.unwrap_or_default();
+        horizon_client::skins::appearance::set_wavey_capes(library.wavey_capes);
+        let now = std::time::Instant::now();
         let mut value = Self {
             root,
             default_skin: home
                 .join(".local/horizon-client")
                 .join(horizon_core::VANILLA_VERSION)
                 .join("assets/minecraft/textures/entity/player/wide/steve.png"),
-            library: loaded.unwrap_or_default(),
+            library,
             key: String::new(),
             provider: None,
             capes: false,
@@ -78,10 +175,10 @@ impl Wardrobe {
             bitmap: image::RgbaImage::new(384, 480),
             bitmap_revision: 0,
             preview_skin: None,
-            preview_cape: None,
+            preview_cape_frames: Vec::new(),
             preview_model: Model::Classic,
             appearance_generation: 0,
-            render_worker: None,
+            render_worker: PersistentRenderWorker::spawn(),
             render_pending: false,
             head_bitmap: vec![],
             rect: [0.0; 4],
@@ -91,6 +188,9 @@ impl Wardrobe {
             damaged,
             name: String::new(),
             head: None,
+            anim_origin: now,
+            last_anim_frame: 0,
+            last_wavey_step: now,
             tab_changed_at: None,
             selection_changed_at: None,
         };
@@ -131,6 +231,7 @@ impl Wardrobe {
     pub fn reload(&mut self) {
         match Library::load(&self.root) {
             Ok(value) => {
+                horizon_client::skins::appearance::set_wavey_capes(value.wavey_capes);
                 self.library = value;
                 self.damaged = false;
                 self.preview();
@@ -140,6 +241,111 @@ impl Wardrobe {
                 self.note = error;
             }
         }
+    }
+    pub fn wavey_capes(&self) -> bool {
+        self.library.wavey_capes
+    }
+    pub fn toggle_wavey_capes(&mut self) {
+        self.library.wavey_capes = !self.library.wavey_capes;
+        horizon_client::skins::appearance::set_wavey_capes(self.library.wavey_capes);
+        self.note = if self.library.wavey_capes {
+            "Wavey Capes enabled (16-slice cloth physics in preview & in-game).".into()
+        } else {
+            "Wavey Capes disabled (classic rigid cape).".into()
+        };
+        self.save();
+    }
+    pub fn cape_fps(&self) -> u8 {
+        self.library
+            .selections
+            .get(&self.key)
+            .map_or(10, |s| if s.cape_fps == 0 { 10 } else { s.cape_fps })
+    }
+    pub fn cycle_cape_fps(&mut self) {
+        let selection = self.library.selections.entry(self.key.clone()).or_default();
+        selection.cape_fps = match selection.cape_fps {
+            0..=6 => 10,
+            7..=11 => 15,
+            12..=17 => 20,
+            _ => 6,
+        };
+        let fps = selection.cape_fps;
+        self.note = format!("Animated cape speed set to {fps} FPS.");
+        self.save();
+    }
+    pub fn status_note(&self) -> &str {
+        &self.note
+    }
+    pub fn is_busy(&self) -> bool {
+        self.worker.is_some()
+    }
+    pub fn wait_pending_sync(&mut self, timeout: std::time::Duration) {
+        if let Some(rx) = &self.worker {
+            if let Ok((key, result)) = rx.recv_timeout(timeout) {
+                self.worker = None;
+                if key == self.key {
+                    match result {
+                        Ok((cache, _)) => {
+                            self.cache = cache;
+                            self.preview();
+                        }
+                        Err(err) => {
+                            self.note = err;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pub fn is_slim(&self) -> bool {
+        self.library
+            .selections
+            .get(&self.key)
+            .is_some_and(|s| s.model == Model::Slim)
+    }
+    pub fn is_cape_hidden(&self) -> bool {
+        self.library
+            .selections
+            .get(&self.key)
+            .is_some_and(|s| s.hide_cape)
+    }
+    pub fn equip_online_skin(
+        &mut self,
+        title: &str,
+        png_bytes: &[u8],
+        slim: bool,
+        client_id: &str,
+    ) -> Result<(), String> {
+        let id = self
+            .library
+            .import(&self.root, title, Kind::Skin, png_bytes)?;
+        {
+            let selection = self.library.selections.entry(self.key.clone()).or_default();
+            selection.model = if slim { Model::Slim } else { Model::Classic };
+        }
+        self.library.select(&self.root, &self.key, &id, Kind::Skin)?;
+        self.selection_changed_at = Some(std::time::Instant::now());
+        self.preview();
+        if self.provider == Some(Provider::Microsoft) {
+            self.cloud(client_id, Some(CloudAction::Upload));
+        } else {
+            self.note = format!(
+                "Equipped '{title}' locally & in Horizon multiplayer servers."
+            );
+        }
+        Ok(())
+    }
+    pub fn equip_online_cape(&mut self, title: &str, png_bytes: &[u8]) -> Result<(), String> {
+        let id = self
+            .library
+            .import(&self.root, title, Kind::Cape, png_bytes)?;
+        self.library.select(&self.root, &self.key, &id, Kind::Cape)?;
+        self.selection_changed_at = Some(std::time::Instant::now());
+        self.preview();
+        self.note = format!(
+            "Equipped cape '{title}' locally & in Horizon multiplayer servers."
+        );
+        Ok(())
     }
     pub fn poll(&mut self) {
         if let Some((key, result)) = self.worker.as_ref().and_then(|r| r.try_recv().ok()) {
@@ -167,8 +373,12 @@ impl Wardrobe {
                         }
                     }
                     self.cache = cache;
-                    self.note =
-                        "Cloud profile synchronized. Local overrides are kept separate.".into();
+                    self.note = if activated_cape {
+                        "Cape equipped on client and Microsoft profile (visible to all players)."
+                            .into()
+                    } else {
+                        "Cloud profile synchronized (visible to all players).".into()
+                    };
                     self.preview();
                 }
                 Err(error) => self.note = error,
@@ -184,20 +394,35 @@ impl Wardrobe {
         }
         self.preview();
     }
-    pub fn select(&mut self, index: usize) {
+    pub fn select_and_sync(&mut self, index: usize, client_id: &str) {
         if self.damaged || crate::documents::busy() {
             return;
         }
-        if let Some(entry) = self.library.entries.get(index).cloned() {
-            self.note = match self
-                .library
-                .select(&self.root, &self.key, &entry.id, entry.kind)
-            {
-                Ok(()) => "Applied locally. The account's cloud profile is unchanged.".into(),
-                Err(error) => error,
-            };
-            self.selection_changed_at = Some(std::time::Instant::now());
-            self.preview();
+        let Some(entry) = self.library.entries.get(index).cloned() else {
+            return;
+        };
+        match self
+            .library
+            .select(&self.root, &self.key, &entry.id, entry.kind)
+        {
+            Ok(()) => {
+                self.selection_changed_at = Some(std::time::Instant::now());
+                self.preview();
+                if entry.kind == Kind::Skin && self.provider == Some(Provider::Microsoft) {
+                    self.cloud(client_id, Some(CloudAction::Upload));
+                } else if entry.kind == Kind::Skin && self.provider == Some(Provider::Ely) {
+                    self.note =
+                        "Equipped locally. Ely.by server skins are managed at ely.by/skins."
+                            .into();
+                } else if entry.kind == Kind::Cape && self.provider == Some(Provider::Microsoft) {
+                    self.note =
+                        "Custom cape applied locally (official Microsoft capes above sync to servers)."
+                            .into();
+                } else {
+                    self.note = "Applied locally.".into();
+                }
+            }
+            Err(error) => self.note = error,
         }
     }
     pub fn import(&mut self) {
@@ -240,6 +465,17 @@ impl Wardrobe {
         };
         self.save();
     }
+    pub fn model_and_sync(&mut self, client_id: &str) {
+        self.model();
+        let has_local_skin = self
+            .library
+            .selections
+            .get(&self.key)
+            .is_some_and(|s| s.skin.is_some());
+        if has_local_skin && self.provider == Some(Provider::Microsoft) {
+            self.cloud(client_id, Some(CloudAction::Upload));
+        }
+    }
     pub fn hide_cape(&mut self) {
         if self.damaged || crate::documents::busy() {
             return;
@@ -248,9 +484,37 @@ impl Wardrobe {
         selection.hide_cape = !selection.hide_cape;
         self.save();
     }
+    pub fn hide_cape_and_sync(&mut self, client_id: &str) {
+        if self.damaged || crate::documents::busy() {
+            return;
+        }
+        self.hide_cape();
+        let hidden = self
+            .library
+            .selections
+            .get(&self.key)
+            .is_some_and(|s| s.hide_cape);
+        if self.provider == Some(Provider::Microsoft) {
+            if hidden {
+                self.cloud(client_id, Some(CloudAction::DeactivateCape));
+            } else if let Some(idx) = self
+                .cache
+                .snapshot
+                .capes
+                .iter()
+                .position(|c| c.active)
+                .or_else(|| (!self.cache.snapshot.capes.is_empty()).then_some(0))
+            {
+                self.cloud(client_id, Some(CloudAction::Cape(idx)));
+            }
+        }
+    }
     pub fn cloud(&mut self, client_id: &str, action: Option<CloudAction>) {
         if self.worker.is_some() {
-            return;
+            if action.is_none() {
+                return;
+            }
+            self.worker = None;
         }
         let Some(provider) = self.provider else {
             self.note = "Offline appearance is local to this installation.".into();
@@ -289,7 +553,12 @@ impl Wardrobe {
         }
         let (sender, receiver) = mpsc::channel();
         self.worker = Some(receiver);
-        self.note = "Contacting account service...".into();
+        self.note = match action {
+            Some(CloudAction::Upload) => "Equipping skin on client & Microsoft server profile...".into(),
+            Some(CloudAction::Cape(_)) => "Equipping cape on client & Microsoft server profile...".into(),
+            Some(CloudAction::DeactivateCape) => "Hiding cape on client & Microsoft server profile...".into(),
+            None => "Contacting account service...".into(),
+        };
         std::thread::spawn(move || {
             let result = (|| {
                 let (account, secrets) = Login::session(&id)?
@@ -312,6 +581,9 @@ impl Wardrobe {
                     }
                     Some(CloudAction::Cape(_)) => {
                         cloud::activate_cape(&account, &secrets, cape.as_deref())?
+                    }
+                    Some(CloudAction::DeactivateCape) => {
+                        cloud::activate_cape(&account, &secrets, None)?
                     }
                     None => {}
                 }
@@ -377,6 +649,13 @@ impl Wardrobe {
         }
     }
 
+    pub fn release_runtime_cache(&mut self) {
+        self.preview_cape_frames.clear();
+        self.preview_cape_frames.shrink_to_fit();
+        self.preview_skin = None;
+        self.render_pending = false;
+    }
+
     pub fn preview(&mut self) {
         let selection = self
             .library
@@ -419,7 +698,7 @@ impl Wardrobe {
             path(&selection.cape)
                 .or_else(|| self.cache.cape.clone())
                 .and_then(|p| skins::read_file(&p).ok())
-                .and_then(|b| skins::read_cape(&b).ok())
+                .and_then(|b| skins::read_cape_sheet(&b).ok().map(|(img, _)| img))
         };
         let model = selection.model;
         let head = preview::render_head(&skin, 48);
@@ -436,57 +715,117 @@ impl Wardrobe {
         }
         // Rasterize at more than twice the former dimensions. The skin's own
         // Minecraft texels remain sharp; model edges no longer use large quads.
-        // Invalidate any in-flight render from the previous appearance.
+        // Pre-normalize skin and cape frames once per appearance change so dragging/animation
+        // does zero per-frame image conversion or pixel copying.
         self.appearance_generation = self.appearance_generation.wrapping_add(1);
         self.render_pending = false;
-        self.preview_skin = Some(std::sync::Arc::new(skin));
-        self.preview_cape = cape.map(std::sync::Arc::new);
+        let normalized_skin = horizon_core::player_texture::process_legacy_skin(
+            skin.width(),
+            skin.height(),
+            skin.as_raw(),
+        )
+        .and_then(|bytes| image::RgbaImage::from_raw(64, 64, bytes))
+        .unwrap_or(skin);
+        self.preview_skin = Some(Arc::new(normalized_skin));
+
+        self.preview_cape_frames = cape
+            .map(|c| {
+                let count = skins::cape_frame_count(&c).max(1);
+                (0..count)
+                    .filter_map(|i| {
+                        let raw = skins::cape_frame_raw(&c, i);
+                        if raw.width() > 64 {
+                            Some(Arc::new(raw))
+                        } else {
+                            horizon_core::player_texture::process_cape(
+                                raw.width(),
+                                raw.height(),
+                                raw.as_raw(),
+                            )
+                            .and_then(|bytes| image::RgbaImage::from_raw(64, 64, bytes))
+                            .map(Arc::new)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
         self.preview_model = model;
-        self.bitmap = preview::render(self.preview_skin.as_ref().unwrap(), self.preview_cape.as_deref(), model, self.camera, [384, 480]);
+        let anim_t = self.anim_origin.elapsed().as_secs_f32();
+        let frame_idx = self.current_cape_frame(anim_t);
+        self.last_anim_frame = frame_idx;
+        let cape_frame = self.preview_cape_frames.get(frame_idx).map(|f| &**f);
+        self.bitmap = preview::render_prepared(
+            self.preview_skin.as_ref().unwrap(),
+            cape_frame,
+            model,
+            self.camera,
+            [384, 480],
+            self.library.wavey_capes,
+            anim_t,
+        );
         self.bitmap_revision = self.bitmap_revision.wrapping_add(1);
     }
-    // One worker at a time; movements are coalesced to the most recent camera.
-    // No filesystem reads, skin decode or head reconstruction on pointer events.
+    fn current_cape_frame(&self, anim_t: f32) -> usize {
+        let frames = self.preview_cape_frames.len();
+        if frames <= 1 {
+            return 0;
+        }
+        let fps = f32::from(self.cape_fps().max(1));
+        ((anim_t * fps) as usize) % frames
+    }
+    // Single persistent worker; movements coalesce into the latest job slot with
+    // zero thread creation, zero skin/cape normalization, and fast interactive sizing.
     fn queue_camera_render(&mut self) {
         self.render_pending = true;
         self.start_camera_render();
     }
     fn start_camera_render(&mut self) {
-        if self.render_worker.is_some() || !self.render_pending { return; }
-        let Some(skin) = self.preview_skin.clone() else { return; };
-        let cape = self.preview_cape.clone();
-        let model = self.preview_model;
-        let camera = self.camera;
-        let generation = self.appearance_generation;
+        if !self.render_pending {
+            return;
+        }
+        let Some(skin) = self.preview_skin.clone() else {
+            return;
+        };
+        let anim_t = self.anim_origin.elapsed().as_secs_f32();
+        let frame_idx = self.current_cape_frame(anim_t);
+        let cape = self.preview_cape_frames.get(frame_idx).cloned();
+        let size = if self.fingers.is_empty() {
+            [384, 480]
+        } else {
+            [240, 300]
+        };
         self.render_pending = false;
-        let (tx, rx) = mpsc::channel();
-        self.render_worker = Some(rx);
-        std::thread::spawn(move || {
-            let image = preview::render(&skin, cape.as_deref(), model, camera, [384, 480]);
-            let _ = tx.send((generation, image));
+        self.render_worker.submit(RenderJob {
+            skin,
+            cape,
+            model: self.preview_model,
+            camera: self.camera,
+            size,
+            generation: self.appearance_generation,
+            wavey: self.library.wavey_capes,
+            anim_t,
         });
     }
     fn poll_camera_render(&mut self) {
-        let result = self.render_worker.as_ref().and_then(|worker| match worker.try_recv() {
-            Ok(result) => Some(Some(result)),
-            Err(mpsc::TryRecvError::Disconnected) => Some(None),
-            Err(mpsc::TryRecvError::Empty) => None,
-        });
-        if let Some(result) = result {
-            self.render_worker = None;
-            if let Some((generation, image)) = result {
-                if generation == self.appearance_generation {
-                    self.bitmap = image;
-                    self.bitmap_revision = self.bitmap_revision.wrapping_add(1);
-                }
+        if let Some((generation, image)) = self.render_worker.try_recv_latest() {
+            if generation == self.appearance_generation {
+                self.bitmap = image;
+                self.bitmap_revision = self.bitmap_revision.wrapping_add(1);
             }
-            self.start_camera_render();
         }
+        self.start_camera_render();
     }
     pub fn is_animating(&self) -> bool {
         let now = std::time::Instant::now();
+        let has_animated_cape = self.preview_cape_frames.len() > 1;
+        let has_wavey_cape = !self.preview_cape_frames.is_empty() && self.library.wavey_capes;
         self.worker.is_some()
-            || self.render_worker.is_some() || self.render_pending
+            || !self.fingers.is_empty()
+            || self.render_worker.busy()
+            || self.render_pending
+            || has_animated_cape
+            || has_wavey_cape
             || crate::documents::busy()
             || self
                 .tab_changed_at
@@ -524,6 +863,18 @@ impl Wardrobe {
     /// Keeping the hit rectangle here makes drag/pinch orbit work on the dashboard too.
     pub fn draw_scene(&mut self, ui: &mut Ui, rect: [f32; 4]) {
         self.poll_camera_render();
+        if !self.preview_cape_frames.is_empty() && self.fingers.is_empty() {
+            let anim_t = self.anim_origin.elapsed().as_secs_f32();
+            let frame_idx = self.current_cape_frame(anim_t);
+            let animated = self.preview_cape_frames.len() > 1;
+            let wavey_step = self.library.wavey_capes
+                && self.last_wavey_step.elapsed().as_millis() >= 95;
+            if (animated && frame_idx != self.last_anim_frame) || wavey_step {
+                self.last_anim_frame = frame_idx;
+                self.last_wavey_step = std::time::Instant::now();
+                self.queue_camera_render();
+            }
+        }
         self.rect = rect;
         let [x, y, w, h] = rect;
         let scale = (w / 160.0).min(h / 200.0);
@@ -534,10 +885,11 @@ impl Wardrobe {
         if !ui.scene_avatar(self.bitmap.width(), self.bitmap.height(), self.bitmap.as_raw(), self.bitmap_revision,
             ox, oy, 160.0 * scale, 200.0 * scale) {
             // Small boot atlases have no room for the reserved slot.
-            for y in (0..self.bitmap.height()).step_by(3) {
-                for x in (0..self.bitmap.width()).step_by(3) {
-                    let [r, g, b, a] = self.bitmap.get_pixel(x, y).0;
-                    if a > 0 { ui.rounded(ox + x as f32 / 2.4 * scale, oy + y as f32 / 2.4 * scale,
+            let ratio = self.bitmap.width().max(1) as f32 / 160.0;
+            for py in (0..self.bitmap.height()).step_by(3) {
+                for px in (0..self.bitmap.width()).step_by(3) {
+                    let [r, g, b, a] = self.bitmap.get_pixel(px, py).0;
+                    if a > 0 { ui.rounded(ox + px as f32 / ratio * scale, oy + py as f32 / ratio * scale,
                         1.25 * scale, 1.25 * scale, 0.0, rgba(r, g, b, a)); }
                 }
             }
@@ -563,6 +915,10 @@ impl Wardrobe {
         };
         if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             self.fingers.remove(&touch.id);
+            if self.fingers.is_empty() {
+                // Upgrade interactive drag resolution back to crisp full resolution on release.
+                self.queue_camera_render();
+            }
             return true;
         }
         if let Some(other) = self
@@ -603,32 +959,108 @@ impl Wardrobe {
         let h = ui.h;
 
         // 1. Header & Segmented Skins / Capes Switcher
+        let compact = w < 430.0;
+        let header_title = if compact {
+            ui.fit_text(Face::SemiBold, 17.5, "Skins & Capes Studio", w)
+        } else {
+            ui.fit_text(
+                Face::SemiBold,
+                19.0,
+                "Skins & Capes Studio",
+                (w - 224.0).max(80.0),
+            )
+        };
         ui.text(
             Face::SemiBold,
-            19.0,
+            if compact { 17.5 } else { 19.0 },
             x,
             top,
             theme.text_primary,
-            "Skins & Capes Studio",
+            &header_title,
         );
-        let subtitle = ui.fit_text(
-            Face::Regular,
-            11.5,
-            if self.capes {
-                "Preview 3D capes, manage local cape overrides, or activate cloud account capes."
-            } else {
-                "Inspect your 3D character model, switch arm styles, and manage local or cloud skins."
-            },
-            w,
-        );
-        ui.text(
-            Face::Regular,
-            11.5,
-            x,
-            top + 24.0,
-            theme.text_muted,
-            &subtitle,
-        );
+        if compact {
+            let subtitle = ui.fit_text(
+                Face::Regular,
+                11.0,
+                if self.capes {
+                    "Preview 3D capes & cloud capes."
+                } else {
+                    "Preview 3D character & skins."
+                },
+                w,
+            );
+            ui.text(
+                Face::Regular,
+                11.0,
+                x,
+                top + 22.0,
+                theme.text_muted,
+                &subtitle,
+            );
+            let btn_y = top + 39.0;
+            let half_w = ((w - 6.0) * 0.5).max(76.0);
+            button(
+                ui,
+                targets,
+                [x, btn_y, half_w, 28.0],
+                if self.library.wavey_capes {
+                    "Wavey: ON"
+                } else {
+                    "Wavey: OFF"
+                },
+                Action::SkinOnlineToggleWavey,
+                self.library.wavey_capes,
+            );
+            button(
+                ui,
+                targets,
+                [x + half_w + 6.0, btn_y, half_w, 28.0],
+                "Skin Online",
+                Action::OpenSkinOnline,
+                true,
+            );
+        } else {
+            let online_w = 104.0;
+            let wavey_w = 104.0;
+            button(
+                ui,
+                targets,
+                [x + w - online_w, top, online_w, 28.0],
+                "Skin Online",
+                Action::OpenSkinOnline,
+                true,
+            );
+            button(
+                ui,
+                targets,
+                [x + w - online_w - wavey_w - 6.0, top, wavey_w, 28.0],
+                if self.library.wavey_capes {
+                    "Wavey: ON"
+                } else {
+                    "Wavey: OFF"
+                },
+                Action::SkinOnlineToggleWavey,
+                self.library.wavey_capes,
+            );
+            let subtitle = ui.fit_text(
+                Face::Regular,
+                11.5,
+                if self.capes {
+                    "Preview 3D capes, manage local cape overrides, or activate cloud account capes."
+                } else {
+                    "Inspect your 3D character model, switch arm styles, and manage local or cloud skins."
+                },
+                w,
+            );
+            ui.text(
+                Face::Regular,
+                11.5,
+                x,
+                top + 24.0,
+                theme.text_muted,
+                &subtitle,
+            );
+        }
 
         let skin_count = self
             .library
@@ -648,7 +1080,7 @@ impl Wardrobe {
                 0
             };
 
-        let tabs_y = top + 46.0;
+        let tabs_y = if compact { top + 73.0 } else { top + 46.0 };
         ui.rounded(x, tabs_y, w, 38.0, 8.0, theme.surface_dim);
         ui.border(x, tabs_y, w, 38.0, 8.0, theme.border);
         let tw = (w - 8.0) * 0.5;
@@ -728,7 +1160,7 @@ impl Wardrobe {
         let detail_h = 46.0;
         ui.rounded(lx, listtop, lw, detail_h, 12.0, theme.surface);
         ui.border(lx, listtop, lw, detail_h, 12.0, theme.border);
-        let import_w = (lw * 0.42).clamp(118.0, 168.0);
+        let import_w = (lw * 0.44).clamp(88.0, 168.0);
         let info_w = (lw - import_w - 24.0).max(60.0);
         let fitted_active = ui.fit_text(Face::SemiBold, 11.5, &active_title, info_w);
         ui.text(

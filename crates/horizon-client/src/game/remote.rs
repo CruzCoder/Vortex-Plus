@@ -427,6 +427,8 @@ enum OwnProfile {
 pub(super) struct Remote {
     pub session: Session,
     pub brand: String,
+    /// Display name from `servers.dat` matching the connected server address, if any.
+    pub server_display_name: Option<String>,
     /// The server announced it runs mods' quiet commands.
     pub quiet_commands: bool,
     /// The server announced it carries mod messages.
@@ -552,6 +554,12 @@ pub(super) struct Remote {
     tab_players: HashMap<u128, horizon_client::tab_list::TabPlayer>,
     /// Each listed profile's unpacked `textures` property.
     skin_textures: HashMap<u128, horizon_client::skins::Textures>,
+    /// Synced custom appearances (`horizon:appearance`), keyed by player UUID.
+    synced_appearances: HashMap<u128, horizon_client::skins::appearance::NetAppearance>,
+    /// Last uploaded animated cape frame index per atlas cape location.
+    cape_anim_frame: HashMap<String, usize>,
+    /// Start timestamp for animated cape frame timing.
+    cape_anim_origin: std::time::Instant,
     /// Active skin and cape from the services profile when the server sent none.
     own_profile: OwnProfile,
     /// The skin texture each profile's players show, once its download is ready.
@@ -594,7 +602,7 @@ pub(super) struct Remote {
     /// same block and item sends no new START and the server keeps its clock (#4124).
     is_destroying: bool,
     destroy_delay: u32,
-    input: horizon_client::interaction_input::InteractionInput,
+    pub(super) input: horizon_client::interaction_input::InteractionInput,
     /// Keys whose presses send a packet (swap hands, drop, a mount's
     /// inventory): like the click queue, they wait for the tick's
     /// `handleKeybinds` phase rather than going out between window events.
@@ -787,6 +795,35 @@ impl Game<'_> {
         let builtin = Builtin::find(&root)
             .and_then(|p| Builtin::load(&p).ok())
             .ok_or("Resources are incomplete: registries.json is missing or invalid. Click \"Prepare again\" in the launcher (or run horizon-prepare), then try again.")?;
+        if !self.options.split_guest && self.replay.is_none() {
+            let game_dir = Self::game_dir();
+            horizon_client::replay::init_settings(&game_dir);
+            let rs = horizon_client::replay::settings();
+            let singleplayer = local.is_some();
+            let should_auto = if singleplayer {
+                rs.auto_record_sp
+            } else {
+                rs.auto_record_mp
+            };
+            if should_auto {
+                let label = if singleplayer {
+                    name.to_owned()
+                } else {
+                    horizon_client::net::shown_address(address)
+                };
+                let player_type_id = builtin
+                    .get("minecraft:entity_type")
+                    .and_then(|t| t.id("minecraft:player"));
+                if let Err(err) = horizon_client::replay::global_recorder().start(
+                    &game_dir,
+                    singleplayer,
+                    &label,
+                    player_type_id,
+                ) {
+                    log::warn!("Replay auto-record failed: {err}");
+                }
+            }
+        }
         let lang = Arc::new(horizon_client::net::load_language(&root));
         // Options.createInformation: what the server learns about this player,
         // sent again when one of those options changes.
@@ -811,7 +848,8 @@ impl Game<'_> {
             },
             |a| (a.name.clone(), a.uuid),
         );
-        self.server_packs_connect(local.is_none().then_some(address), user);
+        let is_local = local.is_some();
+        self.server_packs_connect((!is_local).then_some(address), user);
         let session = match local {
             Some(pipe) => {
                 Session::connect_local(pipe, name, info.clone(), lang.clone(), root.clone())
@@ -941,9 +979,28 @@ impl Game<'_> {
                     }
                 };
             });
+        let server_display_name = if !is_local {
+            let file = horizon_client::multiplayer::servers_file(&super::server_packs::saves());
+            let target_key = horizon_protocol::servers::parse_address(address)
+                .map(|(h, p)| (h.to_ascii_lowercase(), p));
+            horizon_protocol::servers::load(&file)
+                .into_iter()
+                .find(|s| {
+                    s.ip.eq_ignore_ascii_case(address)
+                        || (target_key.is_some()
+                            && horizon_protocol::servers::parse_address(&s.ip)
+                                .map(|(h, p)| (h.to_ascii_lowercase(), p))
+                                == target_key)
+                })
+                .map(|s| s.name.trim().to_owned())
+                .filter(|n| !n.is_empty())
+        } else {
+            None
+        };
         self.remote = Some(Remote {
             session,
             brand: "unknown".into(),
+            server_display_name,
             quiet_commands: false,
             mod_net: false,
             builtin: Arc::new(builtin),
@@ -1011,6 +1068,9 @@ impl Game<'_> {
             players: HashMap::new(),
             tab_players: HashMap::new(),
             skin_textures: HashMap::new(),
+            synced_appearances: HashMap::new(),
+            cape_anim_frame: HashMap::new(),
+            cape_anim_origin: std::time::Instant::now(),
             own_profile: OwnProfile::Idle,
             skins: HashMap::new(),
             listed: Default::default(),
@@ -1081,6 +1141,9 @@ impl Game<'_> {
         self.clear_narrator();
         // A world is leaving either way: its icon attempt goes with it.
         self.world_icon = None;
+        if self.replay.is_none() && !self.options.split_guest {
+            let _ = horizon_client::replay::global_recorder().stop_and_save(None, None);
+        }
         if let Some(mut r) = self.remote.take() {
             r.session.disconnect();
         }
@@ -1691,6 +1754,304 @@ impl Game<'_> {
         Ok(())
     }
 
+    pub(super) fn init_replay_remote(&mut self, title_name: &str) -> Result<()> {
+        self.reset_tutorial();
+        self.world_biomes = None;
+        let root = self.options.resources.clone();
+        let builtin = Builtin::find(&root)
+            .and_then(|p| Builtin::load(&p).ok())
+            .ok_or("Resources are incomplete: registries.json is missing or invalid.")?;
+        let lang = Arc::new(horizon_client::net::load_language(&root));
+        let info = self
+            .settings
+            .client_information(client_view_distance(self.settings.render_distance));
+        let session = Session::replay(title_name);
+        let player_type = super::perspective::player_type(&root);
+        let streaming_threads = if cfg!(target_os = "android") {
+            self.res.threads().min(4)
+        } else {
+            self.res.threads()
+        };
+        let mut streaming = Streaming::new(
+            Arc::new(NoTerrain),
+            self.pack.context.clone(),
+            streaming_threads,
+        );
+        streaming.remote = true;
+        streaming.radius = self.settings.render_distance;
+        self.streaming = streaming;
+        self.world = World::new(self.res.facts().air, 0);
+        self.save = Arc::new(SaveDir::new(
+            std::env::temp_dir().join("horizon-replay-unused"),
+            horizon_client::save::LevelShape::OVERWORLD,
+        ));
+        self.potions = Default::default();
+        self.inventory = vec![None; 36];
+        self.armor = [None, None, None, None];
+        self.offhand = None;
+        self.selected = 0;
+        self.carried = None;
+        self.player = None;
+        self.mobs.clear();
+        self.clear_remote_objects();
+        self.clear_remote_projectiles();
+        self.dropped.clear();
+        self.particles.clear();
+        self.pickups.clear();
+        self.ui.registries = Default::default();
+        self.build_registries();
+        self.ui.registries.permission = 0;
+        self.ui.chat.clear();
+        self.screen = Screen::Playing;
+        self.title = None;
+        self.dim = Dim::Overworld;
+        self.clear_lod();
+        self.pending_uploads.clear();
+        if let Some(r) = self.renderer.as_mut() {
+            r.clear_sections(self.world.layout());
+        }
+        self.apply_settings();
+        self.clear_waypoints();
+        self.boss_overlay.reset();
+        let chat_tree = self.chat_tree_for(None);
+        let services_keys = Arc::new(std::sync::Mutex::new(ServicesKeys::Missing));
+        self.remote = Some(Remote {
+            session,
+            brand: "replay".into(),
+            server_display_name: None,
+            quiet_commands: false,
+            mod_net: false,
+            builtin: Arc::new(builtin),
+            status: "Opening replay...".into(),
+            lang,
+            registries: Arc::new(Dynamic::default()),
+            joined: false,
+            reconfiguring: None,
+            logged_in: false,
+            entity_id: 0,
+            camera: None,
+            use_item: None,
+            dimension: DimensionType::vanilla("minecraft:overworld"),
+            chunk_format: Arc::new(ChunkFormat::new(
+                &DimensionType::vanilla("minecraft:overworld"),
+                Vec::new(),
+                7,
+            )),
+            decoder: ChunkDecoder::new(),
+            view_distance: self.settings.render_distance,
+            simulation_distance: self.settings.simulation_distance,
+            sequence: 0,
+            position_sender: Default::default(),
+            last_input: 0,
+            was_sprinting: false,
+            carried: None,
+            abilities: None,
+            loaded_sent: true,
+            level_load: horizon_client::level_loading::LevelLoadTracker::new(0),
+            sent_info: info,
+            predictions: HashMap::new(),
+            menu: None,
+            menu_title: None,
+            state_id: 0,
+            use_target: None,
+            entities: HashMap::new(),
+            lerps: HashMap::new(),
+            cart_lerps: HashMap::new(),
+            stepped: HashMap::new(),
+            head_lerps: HashMap::new(),
+            ghast_dismount: None,
+            first_passenger: false,
+            pending_items: HashMap::new(),
+            health: (20.0, 20, 5.0),
+            flash_on_set_health: false,
+            game_mode: 0,
+            chat: Vec::new(),
+            chat_received: 0,
+            chat_queue: VecDeque::new(),
+            signatures: Default::default(),
+            chat_previous: None,
+            next_chat_index: 0,
+            enforces_secure_chat: false,
+            services_keys,
+            chat_sessions: HashMap::new(),
+            chat_validators: HashMap::new(),
+            joining_narrated: None,
+            chat_tree,
+            chat_tree_received: false,
+            secure_chat: Default::default(),
+            custom_completions: Default::default(),
+            players: HashMap::new(),
+            tab_players: HashMap::new(),
+            skin_textures: HashMap::new(),
+            synced_appearances: HashMap::new(),
+            cape_anim_frame: HashMap::new(),
+            cape_anim_origin: std::time::Instant::now(),
+            own_profile: OwnProfile::Idle,
+            skins: HashMap::new(),
+            listed: Default::default(),
+            online_mode: false,
+            level_players: HashMap::new(),
+            level_player_names: HashMap::new(),
+            level_player_textures: HashMap::new(),
+            glowing: Default::default(),
+            own_invisible: false,
+            own_arrows: 0,
+            own_stingers: 0,
+            own_shoulders: [None; 2],
+            profile: 0,
+            profile_name: String::new(),
+            destroying: None,
+            destroying_item: String::new(),
+            is_destroying: false,
+            destroy_delay: 0,
+            input: Default::default(),
+            pending_keys: Vec::new(),
+            swap_answer: [false; 2],
+            stop_mining: false,
+            placing: None,
+            flat: false,
+            death_message: None,
+            show_death_screen: false,
+            player_type,
+            synced: vec![None; CREATIVE_SYNCED],
+            decode_errors: 0,
+            clock: None,
+            clock_rate: 1.0,
+            clock_partial: 0.0,
+            clock_game_time: 0,
+            chunk_center: (0, 0),
+            backlog: VecDeque::new(),
+            backlog_since: None,
+            server_links: Vec::new(),
+            debug_query: Default::default(),
+            transfer: None,
+        });
+        self.clock = horizon_client::clock::FixedStep::client();
+        self.adv = Default::default();
+        self.stats = Default::default();
+        Ok(())
+    }
+
+    pub(super) fn reset_remote_for_replay_rewind(&mut self) {
+        self.streaming.reset_remote_state();
+        self.streaming.remote = true;
+        self.streaming.radius = self.settings.render_distance;
+        self.streaming.paused = false;
+        let old = std::mem::take(&mut self.world.chunks);
+        let count = old.len();
+        horizon_client::chunk::free_columns(old, count);
+        self.world = World::new(self.res.facts().air, 0);
+        self.clock = Default::default();
+        self.replay_last_step = None;
+        self.mobs.clear();
+        self.clear_remote_objects();
+        self.clear_remote_projectiles();
+        self.dropped.clear();
+        self.particles.clear();
+        self.pickups.clear();
+        self.orbs.clear();
+        self.falling.clear();
+        self.player = None;
+        self.clear_lod();
+        self.pending_uploads.clear();
+        self.boss_overlay.reset();
+        self.clear_waypoints();
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.clear_sections(self.world.layout());
+        }
+        if let Some(r) = self.remote.as_mut() {
+            r.joined = false;
+            r.logged_in = false;
+            r.reconfiguring = None;
+            r.entity_id = 0;
+            r.camera = None;
+            r.decoder = ChunkDecoder::new();
+            r.entities.clear();
+            r.lerps.clear();
+            r.cart_lerps.clear();
+            r.stepped.clear();
+            r.head_lerps.clear();
+            r.pending_items.clear();
+            r.players.clear();
+            r.tab_players.clear();
+            r.listed.clear();
+            r.level_players.clear();
+            r.level_player_names.clear();
+            r.level_player_textures.clear();
+            r.backlog.clear();
+            r.chunk_center = (0, 0);
+            r.level_load.finish();
+        }
+    }
+
+    pub(super) fn handle_replay_joined(&mut self, registries: Arc<Dynamic>, uuid: u128, name: String) {
+        self.set_registries(registries);
+        self.close_dialogs();
+        if let Some(r) = self.remote.as_mut() {
+            r.joined = true;
+            r.reconfiguring = None;
+            r.profile = uuid;
+            r.profile_name = name;
+            r.level_load.finish();
+        }
+    }
+
+    pub(super) fn handle_replay_reconfiguring(&mut self) {
+        self.player = None;
+        let ticks = self.ticks;
+        if let Some(r) = self.remote.as_mut() {
+            r.reconfiguring = Some(ticks);
+            r.chat_tree_received = false;
+        }
+    }
+
+    pub(super) fn handle_replay_reconfigured(&mut self, registries: Arc<Dynamic>) {
+        self.score.board = Default::default();
+        self.clear_waypoints();
+        if let Some(r) = self.remote.as_mut() {
+            r.players.clear();
+            r.tab_players.clear();
+            r.listed.clear();
+            r.signatures = Default::default();
+            r.custom_completions.clear();
+        }
+        self.ui.registries.custom_completions.clear();
+        self.set_registries(registries);
+    }
+
+    pub(super) fn handle_replay_packet(&mut self, packet: C) -> Result<()> {
+        if let C::LevelChunkWithLight(p) = packet {
+            self.remote_chunk(&p, None);
+            return Ok(());
+        }
+        self.handle_packet(packet)
+    }
+
+    pub(super) fn replay_player_rows(&self) -> Vec<horizon_client::replay::ReplayPlayerRow> {
+        let Some(r) = self.remote.as_ref() else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for m in &self.mobs {
+            let eid = m.id as i32;
+            let uuid = r.level_players.get(&eid).copied();
+            let name = uuid
+                .and_then(|u| r.tab_players.get(&u))
+                .map(|t| t.name.clone())
+                .or_else(|| r.level_player_names.get(&eid).cloned());
+            let Some(name) = name else {
+                continue;
+            };
+            rows.push(horizon_client::replay::ReplayPlayerRow {
+                entity_id: m.id,
+                name,
+                pos: [m.position.x, m.position.y, m.position.z],
+                is_self: uuid == Some(r.profile) || eid >= 1_000_000_000,
+            });
+        }
+        rows
+    }
+
     /// Process what the network thread received (once per frame, like the
     /// client's packet processor), in order. Chunk packets get
     /// `CHUNK_PACKETS_PER_FRAME`: once a frame has spent it, the events from
@@ -1699,6 +2060,9 @@ impl Game<'_> {
     /// A chunk packet still decoding holds
     /// back what follows it.
     pub(super) fn poll_remote(&mut self) -> Result<()> {
+        if self.replay.is_some() {
+            return Ok(());
+        }
         let Some(r) = self.remote.as_mut() else {
             return Ok(());
         };
@@ -2027,8 +2391,12 @@ impl Game<'_> {
             self.loading_progress = 0.0;
         }
         // startWaitingForNewLevel: `LevelLoadTracker.startClientLoad` and the
-        // `LevelLoadingScreen`.
+        // `LevelLoadingScreen`. In replay mode, terrain loads straight from the
+        // recorded packets without ever replacing the world with the loading panorama.
         r.level_load.start_client_load(client_millis(), reason);
+        if self.replay.is_some() {
+            r.level_load.finish();
+        }
         // A replacement LocalPlayer has a fresh sendPosition baseline.
         r.position_sender = Default::default();
         r.predictions.clear();
@@ -2049,21 +2417,28 @@ impl Game<'_> {
         if !same {
             // A new ClientLevel: Minecraft.setLevel stops every sound.
             self.stop_sounds_for_new_level();
-            let streaming_threads = if cfg!(target_os = "android") && self.integrated.is_some() {
-                (self.res.threads() / 2).max(2)
-            } else if cfg!(target_os = "android") {
-                self.res.threads().min(4)
+            if self.replay.is_some() {
+                self.streaming.reset_remote_state();
+                self.streaming.remote = true;
+                self.streaming.radius = self.settings.render_distance;
+                self.streaming.paused = false;
             } else {
-                self.res.threads()
-            };
-            let mut streaming = Streaming::new(
-                Arc::new(NoTerrain),
-                self.pack.context.clone(),
-                streaming_threads,
-            );
-            streaming.remote = true;
-            streaming.radius = self.streaming.radius;
-            self.streaming = streaming;
+                let streaming_threads = if cfg!(target_os = "android") && self.integrated.is_some() {
+                    (self.res.threads() / 2).max(2)
+                } else if cfg!(target_os = "android") {
+                    self.res.threads().min(4)
+                } else {
+                    self.res.threads()
+                };
+                let mut streaming = Streaming::new(
+                    Arc::new(NoTerrain),
+                    self.pack.context.clone(),
+                    streaming_threads,
+                );
+                streaming.remote = true;
+                streaming.radius = self.streaming.radius;
+                self.streaming = streaming;
+            }
             let (time, day, weather) = (
                 self.world.game_time,
                 self.world.day_time,
@@ -2908,6 +3283,20 @@ impl Game<'_> {
             C::CustomPayload(p) if p.channel == horizon_protocol::mod_net::CHANNEL => {
                 self.remote_native_net(&p.data);
             }
+            C::CustomPayload(p)
+                if p.channel == horizon_client::skins::appearance::APPEARANCE_CHANNEL =>
+            {
+                if let Some(net) = horizon_client::skins::appearance::decode_net_payload(&p.data)
+                    && let Some(r) = self.remote.as_mut()
+                {
+                    match r.synced_appearances.get_mut(&net.uuid) {
+                        Some(existing) => existing.merge(net),
+                        None => {
+                            r.synced_appearances.insert(net.uuid, net);
+                        }
+                    }
+                }
+            }
             // PingDebugMonitor.onPongReceived.
             C::PongResponse(p) => {
                 let delay = self.debug_millis() - p.time;
@@ -2955,6 +3344,7 @@ impl Game<'_> {
                     r.sent_info = info.clone();
                 }
                 self.send(S::ClientInformation(info));
+                self.send_own_appearance();
                 self.remote_chat_login();
             }
             C::Respawn(p) => {
@@ -2999,6 +3389,7 @@ impl Game<'_> {
                     r.camera = None;
                 }
                 self.capture(true);
+                self.send_own_appearance();
             }
             C::PlayerPosition(p) => self.remote_teleport(&p)?,
             C::PlayerRotation(p) => {
@@ -3924,7 +4315,14 @@ impl Game<'_> {
                     duration: p.duration,
                 };
                 if self.remote.as_ref().is_some_and(|r| r.entity_id == p.id) {
-                    self.swing_hand(hand, animation);
+                    let hand_has_spear = match hand {
+                        Hand::Main => self.held(),
+                        Hand::Off => self.offhand.as_ref(),
+                    }
+                    .is_some_and(|s| horizon_client::spear::Kinetic::of(&s.item).is_some());
+                    if animation.kind != 2 || hand_has_spear {
+                        self.swing_hand(hand, animation);
+                    }
                 } else if let Some(m) = self.mobs.iter_mut().find(|m| m.id == p.id as u32) {
                     m.swing_hand_modified(hand == Hand::Off, animation);
                 }
@@ -3973,6 +4371,7 @@ impl Game<'_> {
                     self.ui.death_time = 0;
                     self.ui.death_confirm = None;
                     self.capture(false);
+                    self.volt_on_player_death();
                 }
             }
             C::PlayerCombatKill(p) => {
@@ -3994,6 +4393,7 @@ impl Game<'_> {
                         self.ui.death_time = 0;
                         self.ui.death_confirm = None;
                         self.capture(false);
+                        self.volt_on_player_death();
                     } else {
                         self.respawn_player()?;
                     }
@@ -4832,11 +5232,65 @@ impl Game<'_> {
             OwnProfile::Done(_) => {}
         }
     }
+    /// Encodes the local player's active skin/cape textures into a Mojang
+    /// `textures` `PlayerInfo` property so Replay Mod archives preserve the
+    /// recording player's appearance.
+    pub(super) fn own_textures_property(&self) -> Vec<horizon_protocol::packets::login::Property> {
+        let Some(r) = self.remote.as_ref() else {
+            return Vec::new();
+        };
+        let tex = r.skin_textures.get(&r.profile).cloned().or_else(|| {
+            match &r.own_profile {
+                OwnProfile::Done(Some(t)) => Some(t.clone()),
+                _ => None,
+            }
+        });
+        let Some(t) = tex else {
+            return Vec::new();
+        };
+        if t.skin.is_none() && t.cape.is_none() {
+            return Vec::new();
+        }
+        let mut textures_obj = serde_json::Map::new();
+        if let Some(url) = &t.skin {
+            let mut skin_obj = serde_json::Map::new();
+            skin_obj.insert("url".into(), serde_json::Value::String(url.clone()));
+            if t.slim {
+                skin_obj.insert(
+                    "metadata".into(),
+                    serde_json::json!({ "model": "slim" }),
+                );
+            }
+            textures_obj.insert("SKIN".into(), serde_json::Value::Object(skin_obj));
+        }
+        if let Some(url) = &t.cape {
+            textures_obj.insert("CAPE".into(), serde_json::json!({ "url": url }));
+        }
+        let payload = serde_json::json!({ "textures": textures_obj }).to_string();
+        let encoded = horizon_client::lan::base64(payload.as_bytes());
+        vec![horizon_protocol::packets::login::Property {
+            name: "textures".into(),
+            value: encoded,
+            signature: None,
+        }]
+    }
+
     /// `PlayerInfo.getSkin` for every player entity, including NPCs that are
     /// never in the tab list: resolve each profile's textures and give the
     /// level's player models their skin.
     pub(super) fn update_remote_skins(&mut self) {
-        let local = self.remote.as_ref().map(|r| r.profile);
+        let recorded_self = self.replay.as_ref().and_then(|rp| {
+            let self_id = rp.meta.self_id;
+            self.remote.as_ref().and_then(|r| {
+                r.level_players.get(&self_id).copied().or_else(|| {
+                    rp.meta
+                        .players
+                        .first()
+                        .and_then(|s| u128::from_str_radix(&s.replace('-', ""), 16).ok())
+                })
+            })
+        });
+        let local = recorded_self.or_else(|| self.remote.as_ref().map(|r| r.profile));
         self.poll_own_profile();
         let Some(r) = self.remote.as_mut() else {
             return;
@@ -4894,6 +5348,83 @@ impl Game<'_> {
                 resolved.push((uuid, skin));
             }
         }
+        // Apply multiplayer-synced custom appearances (`horizon:appearance`) for remote players
+        // (and offline accounts on Horizon servers).
+        let synced_list: Vec<(
+            u128,
+            Option<(Vec<u8>, bool)>,
+            Vec<Vec<u8>>,
+            u8,
+            bool,
+        )> = self
+            .remote
+            .as_ref()
+            .map(|r| {
+                r.synced_appearances
+                    .iter()
+                    .map(|(&uuid, net)| {
+                        (
+                            uuid,
+                            net.skin.clone(),
+                            net.cape_frames.clone(),
+                            net.cape_fps,
+                            net.hide_cape,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let elapsed_ms = self
+            .remote
+            .as_ref()
+            .map_or(0, |r| r.cape_anim_origin.elapsed().as_millis() as u64);
+        for (uuid, net_skin, net_cape_frames, net_fps, net_hide_cape) in synced_list {
+            if uuid == local && horizon_client::skins::appearance::current().is_some() {
+                continue;
+            }
+            if let Some((rgba, is_slim)) = net_skin {
+                let loc = format!("horizon/net_skin/{uuid:032x}");
+                if !self.skin_slots.contains(&loc) || !self.gui.atlas.sprites.contains_key(&loc) {
+                    self.store_skin(loc.clone(), rgba);
+                }
+                resolved.retain(|(u, _)| *u != uuid);
+                resolved.push((uuid, loc));
+                slim.remove(&uuid);
+                if is_slim {
+                    slim.insert(uuid);
+                }
+            }
+            if net_hide_cape {
+                capes.remove(&uuid);
+            } else if !net_cape_frames.is_empty() {
+                let loc = format!("capes/net/{uuid:032x}");
+                let frame_idx = if net_cape_frames.len() > 1 {
+                    ((elapsed_ms * u64::from(net_fps.max(1))) / 1000) as usize
+                        % net_cape_frames.len()
+                } else {
+                    0
+                };
+                let frame_rgba = &net_cape_frames[frame_idx];
+                if !self.skin_slots.contains(&loc) || !self.gui.atlas.sprites.contains_key(&loc) {
+                    self.store_skin(loc.clone(), frame_rgba.clone());
+                    if let Some(r) = self.remote.as_mut() {
+                        r.cape_anim_frame.insert(loc.clone(), frame_idx);
+                    }
+                } else if net_cape_frames.len() > 1 {
+                    let prev_idx = self
+                        .remote
+                        .as_ref()
+                        .and_then(|r| r.cape_anim_frame.get(&loc).copied());
+                    if prev_idx != Some(frame_idx) {
+                        self.patch_skin_in_place(&loc, frame_rgba);
+                        if let Some(r) = self.remote.as_mut() {
+                            r.cape_anim_frame.insert(loc.clone(), frame_idx);
+                        }
+                    }
+                }
+                capes.insert(uuid, loc);
+            }
+        }
         // A frontend's local override changes this viewer only, never the
         // server's profile properties or the account's cloud appearance.
         if let Some(appearance) = horizon_client::skins::appearance::current() {
@@ -4911,6 +5442,88 @@ impl Game<'_> {
             }
             if appearance.hide_cape {
                 capes.remove(&local);
+            } else if !appearance.cape_hd_frames.is_empty()
+                && appearance.cape_hd_size == (256, 128)
+                && (self.gui.atlas.sprites.contains_key("capes/local-hd")
+                    || self.gui.atlas.sprites.contains_key("horizon/hd-cape0"))
+            {
+                const LOCAL_HD: &str = "capes/local-hd";
+                let frame_idx = if appearance.cape_hd_frames.len() > 1 {
+                    ((elapsed_ms * u64::from(appearance.cape_fps.max(1))) / 1000) as usize
+                        % appearance.cape_hd_frames.len()
+                } else {
+                    0
+                };
+                let frame_rgba = &appearance.cape_hd_frames[frame_idx];
+                if frame_rgba.len() == 256 * 128 * 4 {
+                    if !self.gui.atlas.sprites.contains_key(LOCAL_HD) {
+                        if let Some(rect) = self.gui.atlas.sprites.get("horizon/hd-cape0").copied()
+                        {
+                            let (w, h) =
+                                (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
+                            self.map_patches.push(horizon_client::font::Patch {
+                                x: (rect.u0 * w).round() as u32,
+                                y: (rect.v0 * h).round() as u32,
+                                width: 256,
+                                height: 128,
+                                rgba: frame_rgba.clone(),
+                            });
+                            self.gui.atlas.sprites.insert(LOCAL_HD.into(), rect);
+                            if let Some(r) = self.remote.as_mut() {
+                                r.cape_anim_frame.insert(LOCAL_HD.into(), frame_idx);
+                            }
+                        }
+                    } else if appearance.cape_hd_frames.len() > 1 {
+                        let prev_idx = self
+                            .remote
+                            .as_ref()
+                            .and_then(|r| r.cape_anim_frame.get(LOCAL_HD).copied());
+                        if prev_idx != Some(frame_idx) {
+                            if let Some(rect) = self.gui.atlas.sprites.get(LOCAL_HD).copied() {
+                                let (w, h) =
+                                    (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
+                                self.map_patches.push(horizon_client::font::Patch {
+                                    x: (rect.u0 * w).round() as u32,
+                                    y: (rect.v0 * h).round() as u32,
+                                    width: 256,
+                                    height: 128,
+                                    rgba: frame_rgba.clone(),
+                                });
+                            }
+                            if let Some(r) = self.remote.as_mut() {
+                                r.cape_anim_frame.insert(LOCAL_HD.into(), frame_idx);
+                            }
+                        }
+                    }
+                    capes.insert(local, LOCAL_HD.into());
+                }
+            } else if !appearance.cape_frames.is_empty() {
+                const LOCAL: &str = "capes/local";
+                let frame_idx = if appearance.cape_frames.len() > 1 {
+                    ((elapsed_ms * u64::from(appearance.cape_fps.max(1))) / 1000) as usize
+                        % appearance.cape_frames.len()
+                } else {
+                    0
+                };
+                let frame_rgba = &appearance.cape_frames[frame_idx];
+                if !self.skin_slots.contains(LOCAL) || !self.gui.atlas.sprites.contains_key(LOCAL) {
+                    self.store_skin(LOCAL.into(), frame_rgba.clone());
+                    if let Some(r) = self.remote.as_mut() {
+                        r.cape_anim_frame.insert(LOCAL.into(), frame_idx);
+                    }
+                } else if appearance.cape_frames.len() > 1 {
+                    let prev_idx = self
+                        .remote
+                        .as_ref()
+                        .and_then(|r| r.cape_anim_frame.get(LOCAL).copied());
+                    if prev_idx != Some(frame_idx) {
+                        self.patch_skin_in_place(LOCAL, frame_rgba);
+                        if let Some(r) = self.remote.as_mut() {
+                            r.cape_anim_frame.insert(LOCAL.into(), frame_idx);
+                        }
+                    }
+                }
+                capes.insert(local, LOCAL.into());
             } else if let Some(rgba) = &appearance.cape {
                 const LOCAL: &str = "capes/local";
                 if !self.skin_slots.contains(LOCAL) || !self.gui.atlas.sprites.contains_key(LOCAL) {
@@ -5068,6 +5681,42 @@ impl Game<'_> {
             }
         }
     }
+    fn send_own_appearance(&self) {
+        let Some(appearance) = horizon_client::skins::appearance::current() else {
+            return;
+        };
+        if appearance.skin_png.is_none()
+            && appearance.cape_png.is_none()
+            && !appearance.hide_cape
+        {
+            return;
+        }
+        let mut reg = Vec::with_capacity(horizon_client::skins::appearance::APPEARANCE_CHANNEL.len() + 1);
+        reg.extend_from_slice(horizon_client::skins::appearance::APPEARANCE_CHANNEL.as_bytes());
+        reg.push(0);
+        self.send(S::CustomPayload(
+            horizon_protocol::packets::configuration::CustomPayload {
+                channel: "minecraft:register".into(),
+                data: reg,
+            },
+        ));
+        let slim = appearance.skin.as_ref().is_some_and(|(_, s)| *s);
+        for payload in horizon_client::skins::appearance::encode_net_payloads(
+            0,
+            slim,
+            appearance.hide_cape,
+            appearance.cape_fps,
+            appearance.skin_png.as_deref(),
+            appearance.cape_png.as_deref(),
+        ) {
+            self.send(S::CustomPayload(
+                horizon_protocol::packets::configuration::CustomPayload {
+                    channel: horizon_client::skins::appearance::APPEARANCE_CHANNEL.into(),
+                    data: payload,
+                },
+            ));
+        }
+    }
     /// Puts a downloaded skin in an atlas skin slot (`SkinSlots::place`),
     /// unless every slot holds a skin drawn in the last frame.
     pub(super) fn store_skin(&mut self, location: String, rgba: Vec<u8>) {
@@ -5100,10 +5749,27 @@ impl Game<'_> {
         }
         self.gui.atlas.sprites.insert(location, rect);
     }
+    /// Updates an already-allocated atlas skin/cape slot in-place (used for animated capes).
+    fn patch_skin_in_place(&mut self, location: &str, rgba: &[u8]) {
+        let Some(rect) = self.gui.atlas.sprites.get(location).copied() else {
+            return;
+        };
+        let (w, h) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
+        self.map_patches.push(horizon_client::font::Patch {
+            x: (rect.u0 * w).round() as u32,
+            y: (rect.v0 * h).round() as u32,
+            width: 64,
+            height: 64,
+            rgba: rgba.to_vec(),
+        });
+    }
     /// Whether a downloaded skin or cape is in the atlas to draw, marking it
     /// drawn; if not (new, or its slot taken), its image is queued for upload
     /// again and it is drawn from the next frame.
     fn again_skin(&mut self, location: &str) -> bool {
+        if location == "capes/local-hd" && self.gui.atlas.sprites.contains_key(location) {
+            return true;
+        }
         let mut downloads = self.skin_downloads.borrow_mut();
         // A slot without its sprite (the atlas was rebuilt, or the upload
         // never happened) counts as missing, so the skin is stored again.
@@ -5444,8 +6110,16 @@ impl Game<'_> {
 
     /// One client tick while connected (Minecraft.tick with a ClientLevel).
     pub(super) fn tick_remote(&mut self) -> Result<()> {
+        if let Some(replay) = self.replay.as_ref() {
+            if (replay.playing || replay.path_playing) && !self.replay_seeking {
+                self.tick_remote_level()?;
+            }
+            return Ok(());
+        }
         self.tick_remote_level()?;
         // Client mods tick on any server, single player's own included.
+        self.crystal_opt_tick();
+        self.tick_shield_status();
         self.tick_mods();
         self.native_net.to_server = 0;
         self.native_tick();
@@ -5455,6 +6129,7 @@ impl Game<'_> {
         if self.remote.as_ref().is_some_and(|r| r.joined) {
             self.send(S::ClientTickEnd(Empty));
         }
+        self.sync_replay_local_player();
         Ok(())
     }
 
@@ -5469,15 +6144,17 @@ impl Game<'_> {
         self.tick_bundle_hover();
         // Options.broadcastOptions: a changed render distance or Chat option
         // is sent again.
-        let info = self
-            .settings
-            .client_information(client_view_distance(self.settings.render_distance));
-        if let Some(r) = self.remote.as_mut()
-            && r.joined
-            && r.sent_info != info
-        {
-            r.sent_info = info.clone();
-            self.send(S::ClientInformation(info));
+        if self.replay.is_none() {
+            let info = self
+                .settings
+                .client_information(client_view_distance(self.settings.render_distance));
+            if let Some(r) = self.remote.as_mut()
+                && r.joined
+                && r.sent_info != info
+            {
+                r.sent_info = info.clone();
+                self.send(S::ClientInformation(info));
+            }
         }
         // Minecraft.tick: TickRateManager.tick; ClientLevel.tickTime advances
         // the time only while the level runs normally.
@@ -5498,7 +6175,13 @@ impl Game<'_> {
         // Minecraft.handleKeybinds precedes entity ticking and sendChanges.
         // Window callbacks only queue clicks, so an interaction cannot leak
         // between CLIENT_TICK_END and a later pong.
-        self.remote_handle_input();
+        if self.replay.is_none() {
+            #[cfg(target_os = "android")]
+            self.android_flush_late_custom_releases();
+            self.remote_handle_input();
+            #[cfg(target_os = "android")]
+            self.android_drain_deferred_custom_events();
+        }
         // Player.tick's ItemCooldowns.tick, in ClientLevel.tickEntities after
         // handleKeybinds: this path replaces `tick_world`'s for a server's
         // client (multiplayer and the default single player), so the entries
@@ -5545,6 +6228,9 @@ impl Game<'_> {
         self.tick_hud();
         self.tick_subtitles();
         self.tick_client_load();
+        if self.replay.is_some() {
+            return Ok(());
+        }
         let entity_collisions = self.player_entity_collisions();
         let pushed = self.remote_pushes();
         let sprint_window = self.settings.sprint_window;
@@ -6913,6 +7599,21 @@ impl Game<'_> {
             return;
         }
         self.use_delay = 4;
+        if self.settings.extras.volt.crystal_optimizer.enabled
+            && self.settings.extras.volt.crystal_optimizer.fast_place
+        {
+            let crystal_or_obi = |s: &ItemStack| {
+                matches!(
+                    &*s.item,
+                    "minecraft:end_crystal" | "minecraft:obsidian"
+                )
+            };
+            if self.stack_in(self.selected).is_some_and(crystal_or_obi)
+                || self.offhand.as_ref().is_some_and(crystal_or_obi)
+            {
+                self.use_delay = 0;
+            }
+        }
         // Minecraft.startUseItem: nothing is used while the hands paddle a boat.
         if self.hands_busy() {
             return;
@@ -7763,7 +8464,7 @@ impl Game<'_> {
     /// The rest of Minecraft.startUseItem once the main hand's target passed:
     /// the main hand's item, then the off hand's turn (its block, its item).
     /// The server does each packet's part with that packet's hand only.
-    fn remote_use_hands(&mut self) {
+    pub(super) fn remote_use_hands(&mut self) {
         #[cfg(target_os = "android")]
         if self.pad.touch_shield {
             let hand = if self
@@ -8089,14 +8790,20 @@ impl Game<'_> {
             // VehicleEntity.hurtServer, ItemFrame and ArmorStand hurtServer,
             // a painting broken or an EndCrystal hurtServer: the server decides.
             self.send(S::Attack(play::Attack { id: hit.id }));
+            self.crystal_opt_on_attack(hit.id);
             self.reset_attack_strength();
         } else if let Some((i, distance)) = self.mob_hit()
             && self.before_block(distance)
         {
-            self.send(S::Attack(play::Attack {
-                id: self.mobs[i].id as i32,
-            }));
+            let mid = self.mobs[i].id;
+            let mpos = [
+                self.mobs[i].position.x,
+                self.mobs[i].position.y + self.mobs[i].kind.eye_height,
+                self.mobs[i].position.z,
+            ];
+            self.send(S::Attack(play::Attack { id: mid as i32 }));
             self.remote_player_attack(i);
+            self.volt_on_attack_hit(Some(mid), Some(mpos));
             self.reset_attack_strength();
         } else if !self.entity_targeted()
             && let Some(hit) = self.pick()
@@ -8305,7 +9012,7 @@ impl Game<'_> {
     /// runs the client half of `Item.releaseUsing` (a Riptide launch moves the
     /// player itself). Vanilla reaches it both when the use key is let go and,
     /// in the same tick, when a keybind opens a screen.
-    fn release_remote_use(&mut self) {
+    pub(super) fn release_remote_use(&mut self) {
         self.send(S::PlayerAction(play::PlayerAction {
             action: 6,
             pos: [0; 3],
@@ -8973,6 +9680,14 @@ impl Game<'_> {
     /// `LevelLoadingScreen`, over the panorama with its blur.
     pub(super) fn remote_loading(&self) -> bool {
         use horizon_client::level_loading::Reason;
+        if self
+            .replay
+            .as_ref()
+            .is_some_and(|rp| rp.render_job.is_some() || rp.cam_initialized)
+            || (self.replay.is_some() && self.remote.as_ref().is_some_and(|r| r.joined))
+        {
+            return false;
+        }
         self.remote.as_ref().is_some_and(|r| {
             if r.level_load.is_active() {
                 // The portal screens have no panorama, so no blur.

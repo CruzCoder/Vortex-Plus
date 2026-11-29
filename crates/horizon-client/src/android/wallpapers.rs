@@ -115,6 +115,93 @@ pub fn is_downloaded(home: &Path, index: usize) -> bool {
         .is_some_and(|m| m.len() == item.size)
 }
 
+/// Decode a local preview thumbnail (embedded or cached on disk) without any network I/O.
+pub fn load_local_preview(
+    home: &Path,
+    index: usize,
+) -> Option<(u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)> {
+    let item = WALLPAPERS.get(index)?;
+    let embedded = previews::embedded_preview(item.filename);
+    let raw_bytes = if !embedded.is_empty() {
+        embedded.to_vec()
+    } else if let Some(cp) = preview_path(home, index)
+        && cp.is_file()
+    {
+        std::fs::read(cp).ok().filter(|b| !b.is_empty())?
+    } else {
+        return None;
+    };
+    decode_preview_bytes(&raw_bytes)
+}
+
+fn decode_preview_bytes(
+    raw_bytes: &[u8],
+) -> Option<(u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)> {
+    let img = image::load_from_memory(raw_bytes).ok()?;
+    let resized = if img.width() == PREVIEW_WIDTH && img.height() == PREVIEW_HEIGHT {
+        img.to_rgba8()
+    } else {
+        img.resize_to_fill(
+            PREVIEW_WIDTH,
+            PREVIEW_HEIGHT,
+            image::imageops::FilterType::Triangle,
+        )
+        .to_rgba8()
+    };
+    let (w, h) = (resized.width(), resized.height());
+    let rgba = resized.into_raw();
+    let palette = sample_theme_colors(&rgba);
+    Some((w, h, rgba, palette))
+}
+
+/// Loads a cached `<= 288x162` poster thumbnail for the currently equipped custom wallpaper.
+pub fn load_custom_poster(
+    home: &Path,
+    rel: &str,
+) -> Option<(u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)> {
+    let dir = home.join("custom-wallpapers");
+    let tag = std::fs::read_to_string(dir.join(".custom_poster.tag")).ok()?;
+    if tag.trim() != rel {
+        return None;
+    }
+    let bytes = std::fs::read(dir.join(".custom_poster.jpg")).ok()?;
+    decode_preview_bytes(&bytes)
+}
+
+/// Persists a `<= 288x162` poster thumbnail for a custom wallpaper off the render thread.
+pub fn save_custom_poster_rgba(home: &Path, rel: &str, w: u32, h: u32, rgba: &[u8]) {
+    let Some(img) = image::RgbaImage::from_raw(w, h, rgba.to_vec()) else {
+        return;
+    };
+    let thumb = if w <= PREVIEW_WIDTH && h <= PREVIEW_HEIGHT {
+        img
+    } else {
+        image::DynamicImage::ImageRgba8(img)
+            .resize_to_fill(
+                PREVIEW_WIDTH,
+                PREVIEW_HEIGHT,
+                image::imageops::FilterType::Triangle,
+            )
+            .to_rgba8()
+    };
+    let dir = home.join("custom-wallpapers");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(".custom_poster.jpg.part");
+    let dst = dir.join(".custom_poster.jpg");
+    if image::DynamicImage::ImageRgba8(thumb)
+        .to_rgb8()
+        .save_with_format(&tmp, image::ImageFormat::Jpeg)
+        .is_ok()
+        && std::fs::rename(&tmp, &dst).is_ok()
+    {
+        let _ = std::fs::write(dir.join(".custom_poster.tag"), rel);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 /// Loads (or generates/fetches off-thread) a crisp `288x162` RGBA preview thumbnail
 /// plus its `(base, accent)` theme palette.
 pub fn load_or_fetch_preview(
@@ -187,21 +274,7 @@ pub fn load_or_fetch_preview(
     }
 
     let raw_bytes = bytes?;
-    let img = image::load_from_memory(&raw_bytes).ok()?;
-    let resized = if img.width() == PREVIEW_WIDTH && img.height() == PREVIEW_HEIGHT {
-        img.to_rgba8()
-    } else {
-        img.resize_to_fill(
-            PREVIEW_WIDTH,
-            PREVIEW_HEIGHT,
-            image::imageops::FilterType::Triangle,
-        )
-        .to_rgba8()
-    };
-    let (w, h) = (resized.width(), resized.height());
-    let rgba = resized.into_raw();
-    let palette = sample_theme_colors(&rgba);
-    Some((w, h, rgba, palette))
+    decode_preview_bytes(&raw_bytes)
 }
 
 /// Restore the original, bundled video once, atomically, without a network request.

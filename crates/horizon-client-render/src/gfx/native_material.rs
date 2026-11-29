@@ -11,7 +11,7 @@
 use horizon_shader_api::{StageKind, check::CheckedStage, stages::GROUP};
 
 use super::native_post::{FrameBindings, NativeFrame, present_constants};
-use super::wgsl_prefix::{TERRAIN, prefixed, section};
+use super::wgsl_prefix::prefixed;
 
 const PREFIX: &str = "horizon_terrain_";
 
@@ -38,16 +38,13 @@ fn horizon_material_fogged(color: vec4<f32>, spherical: f32, cylindrical: f32) -
 struct HorizonMaterialOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) layer: u32,
-    @location(2) tint: vec4<f32>,
-    @location(3) light: vec2<f32>,
-    @location(4) lightmap: vec3<f32>,
-    @location(5) position: vec3<f32>,
-    @location(6) spherical: f32,
-    @location(7) cylindrical: f32,
-    @location(8) @interpolate(flat) face: u32,
-    @location(9) @interpolate(flat) fluid_quad: u32,
-    @location(10) @interpolate(flat) emission: f32,
+    @location(1) tint: vec4<f32>,
+    @location(2) lightmap: vec3<f32>,
+    @location(3) position: vec3<f32>,
+    // Packed (light.x, light.y, spherical, cylindrical) to stay within mobile varying limits.
+    @location(4) light_dist: vec4<f32>,
+    // Packed (layer, face, fluid_quad, bitcast<u32>(emission)).
+    @location(5) @interpolate(flat) flat_info: vec4<u32>,
 }
 fn horizon_material_layer_kind(raw_layer: u32) -> u32 {
     let idx = raw_layer & 0x7fffu;
@@ -140,16 +137,11 @@ fn horizon_material_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color
     var out: HorizonMaterialOut;
     out.clip = horizon_terrain_globals.view_proj * vec4(pos, 1.0);
     out.uv = uv;
-    out.layer = layer;
     out.tint = vec4(color.rgb, mat_tag);
-    out.light = light_norm;
     out.lightmap = horizon_terrain_sample_lightmap(sky / 16.0, block / 16.0).rgb;
     out.position = pos;
-    out.spherical = length(pos);
-    out.cylindrical = max(length(pos.xz), abs(pos.y));
-    out.face = face;
-    out.fluid_quad = u32(fluid);
-    out.emission = emission;
+    out.light_dist = vec4(light_norm, length(pos), max(length(pos.xz), abs(pos.y)));
+    out.flat_info = vec4(layer, face, u32(fluid), bitcast<u32>(emission));
     return out;
 }
 @vertex fn horizon_material_vs(
@@ -159,6 +151,8 @@ fn horizon_material_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color
     return horizon_material_vertex(position, horizon_terrain_terrain_uv(uv, origin.w), layer,
         color, light, origin.xyz);
 }
+";
+const ENTRIES_FLAT: &str = "
 @vertex fn horizon_material_vs_flat(
     @builtin(vertex_index) vertex: u32,
     @location(0) position: vec3<f32>, @location(1) uv: vec2<u32>,
@@ -168,6 +162,8 @@ fn horizon_material_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color
     return horizon_material_vertex(position, horizon_terrain_terrain_uv(uv, origin.w), layer,
         color, light, origin.xyz);
 }
+";
+const ENTRIES_SPRITE: &str = "
 fn horizon_block_sprite(uv: vec2<f32>, layer: u32, lod: f32) -> vec4<f32> {
     let s = horizon_terrain_sprite_sampler;
     let idx = layer & 0x7fffu;
@@ -182,6 +178,25 @@ fn horizon_block_sprite(uv: vec2<f32>, layer: u32, lod: f32) -> vec4<f32> {
         case 6u: { return textureSampleLevel(horizon_terrain_sprites_6, s, uv, l, lod); }
         default: { return textureSampleLevel(horizon_terrain_sprites_7, s, uv, l, lod); }
     }
+}
+fn horizon_block_sprite_size() -> vec2<f32> {
+    return vec2<f32>(textureDimensions(horizon_terrain_sprites).xy);
+}
+";
+const ENTRIES_SPRITE_GLES: &str = "
+fn horizon_block_sprite(uv: vec2<f32>, layer: u32, lod: f32) -> vec4<f32> {
+    let s = horizon_terrain_sprite_sampler;
+    let idx = layer & 0x7fffu;
+    let l = i32(idx % horizon_terrain_SPRITE_SPLIT);
+    let array_index = idx / horizon_terrain_SPRITE_SPLIT;
+    if horizon_terrain_SPRITE_ARRAYS == 1u || array_index == 0u { return textureSampleLevel(horizon_terrain_sprites, s, uv, l, lod); }
+    if array_index == 1u { return textureSampleLevel(horizon_terrain_sprites_1, s, uv, l, lod); }
+    if array_index == 2u { return textureSampleLevel(horizon_terrain_sprites_2, s, uv, l, lod); }
+    if array_index == 3u { return textureSampleLevel(horizon_terrain_sprites_3, s, uv, l, lod); }
+    if array_index == 4u { return textureSampleLevel(horizon_terrain_sprites_4, s, uv, l, lod); }
+    if array_index == 5u { return textureSampleLevel(horizon_terrain_sprites_5, s, uv, l, lod); }
+    if array_index == 6u { return textureSampleLevel(horizon_terrain_sprites_6, s, uv, l, lod); }
+    return textureSampleLevel(horizon_terrain_sprites_7, s, uv, l, lod);
 }
 fn horizon_block_sprite_size() -> vec2<f32> {
     return vec2<f32>(textureDimensions(horizon_terrain_sprites).xy);
@@ -228,32 +243,36 @@ fn horizon_block_pbr(uv: vec2<f32>, layer: u32, lod: f32, map: u32) -> vec4<f32>
 
 const ENTRIES_TAIL: &str = "
 fn horizon_material_color(in: HorizonMaterialOut, translucent: bool) -> vec4<f32> {
-    let albedo = horizon_terrain_sprite(in.uv, in.layer & 0x7fffu);
-    horizon_block_layer = in.layer & 0x7fffu;
+    let layer = in.flat_info.x;
+    let face = in.flat_info.y;
+    let fluid_quad = in.flat_info.z;
+    let emission = bitcast<f32>(in.flat_info.w);
+    let albedo = horizon_terrain_sprite(in.uv, layer & 0x7fffu);
+    horizon_block_layer = layer & 0x7fffu;
     // The mip level of this point in the terrain sprite atlas: its own texels, as the sampler would pick.
     let texels = in.uv * horizon_block_sprite_size();
     let footprint = max(dot(dpdx(texels), dpdx(texels)), dot(dpdy(texels), dpdy(texels)));
     horizon_block_lod = max(0.5 * log2(max(footprint, 1e-8)), 0.0);
     // Water draws translucent and lava solid, so the pass resolves the fluid kind.
-    let fluid = select(0u, select(2u, 1u, translucent), in.fluid_quad != 0u);
+    let fluid = select(0u, select(2u, 1u, translucent), fluid_quad != 0u);
     let normal = horizon_material_normal(in.position);
     let tangent = horizon_material_tangent(in.position, in.uv, normal);
     let colored_light = horizon_terrain_native_colored_light(in.position);
-    return material(MaterialInput(albedo, in.tint, in.light, in.lightmap, in.position, in.uv,
-        translucent, horizon_sprite_tags(in.layer & 0x7fffu),
-        horizon_sprite_material(in.layer & 0x7fffu), in.clip.xy / frame.resolution,
-        in.face, fluid, in.emission, normal, tangent, colored_light, 0.0)).color;
+    return material(MaterialInput(albedo, in.tint, in.light_dist.xy, in.lightmap, in.position, in.uv,
+        translucent, horizon_sprite_tags(layer & 0x7fffu),
+        horizon_sprite_material(layer & 0x7fffu), in.clip.xy / frame.resolution,
+        face, fluid, emission, normal, tangent, colored_light, 0.0)).color;
 }
 @fragment fn horizon_material_fs_solid(in: HorizonMaterialOut) -> @location(0) vec4<f32> {
     let color = horizon_material_color(in, false);
     // Bit 15 of the layer marks opaque leaves (forceOpaque): no alpha cutout.
-    if color.a < 0.5 && (in.layer & 0x8000u) == 0u { discard; }
-    return horizon_material_fogged(vec4(color.rgb, 1.0), in.spherical, in.cylindrical);
+    if color.a < 0.5 && (in.flat_info.x & 0x8000u) == 0u { discard; }
+    return horizon_material_fogged(vec4(color.rgb, 1.0), in.light_dist.z, in.light_dist.w);
 }
 @fragment fn horizon_material_fs_translucent(in: HorizonMaterialOut) -> @location(0) vec4<f32> {
     let color = horizon_material_color(in, true);
     if color.a < 0.01 { discard; }
-    return horizon_material_fogged(color, in.spherical, in.cylindrical);
+    return horizon_material_fogged(color, in.light_dist.z, in.light_dist.w);
 }
 ";
 
@@ -269,6 +288,12 @@ pub struct TerrainShape<'a> {
     pub sprites: [f64; 2],
     /// The world target's colour format.
     pub format: wgpu::TextureFormat,
+    /// The intermediate format for post-processing passes (`Rgba16Float` or `Rgba8Unorm`).
+    pub intermediate_format: wgpu::TextureFormat,
+    /// Whether the device is running on the OpenGL ES backend.
+    pub gl: bool,
+    /// Whether low-end terrain sampling compatibility is active.
+    pub low_end: bool,
     /// The pack's tags of each tagged sprite layer, as `(layer, bits)`
     /// (`Manifest::sprite_tags`).
     pub sprite_tags: &'a [(u32, u32)],
@@ -294,9 +319,9 @@ pub struct NativeMaterial {
 
 /// terrain.wgsl's terrain section (its globals, bindings, sampling, lighting and fog), with
 /// every name it declares prefixed.
-fn vanilla_terrain() -> String {
+fn vanilla_terrain(gl: bool, has_flat: bool) -> String {
     prefixed(
-        section(TERRAIN, "struct Globals {", "// Sky (SkyRenderer)"),
+        &super::terrain_source::terrain_for_native(gl, has_flat),
         PREFIX,
     )
 }
@@ -477,6 +502,8 @@ fn shader_source_with(
     tags: &[(u32, u32)],
     materials: &[(u32, u32)],
     bindings: FrameBindings,
+    gl: bool,
+    has_flat: bool,
 ) -> String {
     let filtered = strip_unused_frame_bindings(source, bindings);
     let pbr = if bindings.pbr {
@@ -484,10 +511,16 @@ fn shader_source_with(
     } else {
         PBR_STUB_MATERIAL
     };
+    let flat_entry = if has_flat { ENTRIES_FLAT } else { "" };
+    let sprite_fn = if gl {
+        ENTRIES_SPRITE_GLES
+    } else {
+        ENTRIES_SPRITE
+    };
     format!(
-        "{filtered}\n{}\n// Horizon's terrain (terrain.wgsl)\n{}{}{}{ENTRIES_HEAD}{pbr}{ENTRIES_TAIL}",
+        "{filtered}\n{}\n// Horizon's terrain (terrain.wgsl)\n{}{}{}{ENTRIES_HEAD}{flat_entry}{sprite_fn}{pbr}{ENTRIES_TAIL}",
         vertex_shim(&filtered, vertex),
-        vanilla_terrain(),
+        vanilla_terrain(gl, has_flat),
         layer_table("horizon_sprite_tags", tags),
         layer_table("horizon_sprite_material", materials)
     )
@@ -500,7 +533,7 @@ fn shader_source(
     tags: &[(u32, u32)],
     materials: &[(u32, u32)],
 ) -> String {
-    shader_source_with(source, vertex, tags, materials, FrameBindings::all())
+    shader_source_with(source, vertex, tags, materials, FrameBindings::all(), false, true)
 }
 
 /// The material's naga module, its errors in the stage's file.
@@ -510,8 +543,10 @@ fn module_with(
     tags: &[(u32, u32)],
     materials: &[(u32, u32)],
     bindings: FrameBindings,
+    gl: bool,
+    has_flat: bool,
 ) -> Result<naga::Module, String> {
-    let text = shader_source_with(&stage.source, vertex, tags, materials, bindings);
+    let text = shader_source_with(&stage.source, vertex, tags, materials, bindings, gl, has_flat);
     naga::front::wgsl::parse_str(&text)
         .map_err(|e| format!("{}: {}", stage.file, e.emit_to_string(&text)))
 }
@@ -523,7 +558,7 @@ fn module(
     tags: &[(u32, u32)],
     materials: &[(u32, u32)],
 ) -> Result<naga::Module, String> {
-    module_with(stage, vertex, tags, materials, FrameBindings::all())
+    module_with(stage, vertex, tags, materials, FrameBindings::all(), false, true)
 }
 
 impl NativeMaterial {
@@ -543,6 +578,8 @@ impl NativeMaterial {
             shape.sprite_tags,
             shape.sprite_materials,
             frame.bindings,
+            shape.gl,
+            shape.flat.is_some(),
         )?;
         let mut constants = present_constants(&module, constants);
         let sprite_names = [
@@ -550,8 +587,14 @@ impl NativeMaterial {
             "horizon_terrain_SPRITE_SPLIT",
         ];
         constants.extend(sprite_names.into_iter().zip(shape.sprites));
+        if shape.low_end {
+            constants.push(("horizon_terrain_TERRAIN_SIMPLE_SAMPLE", 1.0));
+        }
+        if cfg!(target_os = "android") {
+            constants.push(("horizon_terrain_TERRAIN_FILTERING", 0.0));
+        }
         constants.push(("horizon_material_fog", f64::from(u8::from(fog))));
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let checks = super::GpuChecks::push(device);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(&stage.label),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
@@ -656,7 +699,7 @@ impl NativeMaterial {
                 ),
             )
         });
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(e) = checks.pop() {
             return Err(format!("{}: {e}", stage.file));
         }
         Ok(Self {
@@ -738,7 +781,7 @@ mod tests {
 
     #[test]
     fn the_terrain_takes_a_prefix_and_validates_with_a_pack() {
-        let terrain = vanilla_terrain();
+        let terrain = vanilla_terrain(false, true);
         for name in [
             "Globals",
             "globals",

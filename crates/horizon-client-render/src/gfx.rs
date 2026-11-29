@@ -704,6 +704,8 @@ pub struct Renderer {
     window: Arc<Window>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    gl_backend: bool,
+    intermediate_format: wgpu::TextureFormat,
     /// Set by the device's lost callback. wgpu reports nothing else when an
     /// operation fails on a lost device (no error scope sees it).
     device_lost: Arc<std::sync::atomic::AtomicBool>,
@@ -1842,6 +1844,11 @@ async fn open_backend(
     };
     match opened {
         Ok((device, queue)) => {
+            // Never let an uncaptured GPU validation, OOM, or driver-internal error
+            // panic and terminate the process (especially on Android low/mid GPUs).
+            device.on_uncaptured_error(Arc::new(|error| {
+                log::error!("Horizon renderer: uncaptured GPU error: {error}");
+            }));
             let device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let lost = device_lost.clone();
             device.set_device_lost_callback(move |reason, message| {
@@ -3850,7 +3857,33 @@ impl Renderer {
                 cull
             });
         let depth = Self::depth(&device, &config);
-        let world_post = world_post::Post::new(&device, config.format.remove_srgb_suffix());
+        let gl_backend = adapter_info.backend == wgpu::Backend::Gl;
+        let rgba16f_features = if device
+            .features()
+            .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+        {
+            adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float)
+        } else {
+            wgpu::TextureFormat::Rgba16Float.guaranteed_format_features(device.features())
+        };
+        let intermediate_format = if rgba16f_features.allowed_usages.contains(
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        ) && rgba16f_features
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+        {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            log::warn!(
+                "Horizon renderer: Rgba16Float is not renderable+filterable on this adapter; falling back to Rgba8Unorm"
+            );
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        let world_post = world_post::Post::with_history_format(
+            &device,
+            config.format.remove_srgb_suffix(),
+            intermediate_format,
+        );
         let uploads = upload::Uploads::new(&device);
         let section_uploads = upload::Uploads::with_chunk(&device, SECTION_UPLOAD_CHUNK);
         let stars = stars::Stars::new(
@@ -3918,6 +3951,8 @@ impl Renderer {
             window,
             device,
             queue,
+            gl_backend,
+            intermediate_format,
             device_lost,
             config,
             solid,
@@ -5732,6 +5767,7 @@ impl Renderer {
         dimension: i32,
         post: Option<pack_post::PackPost>,
     ) -> Option<(Vec<String>, Vec<String>)> {
+        let post = post.filter(|p| !p.failed);
         if post.is_none() {
             self.pack_atlas = None;
         }
@@ -5783,6 +5819,9 @@ impl Renderer {
             flat: self.flat.as_ref().map(|f| &f.draw_layout),
             sprites: self.terrain_sprites,
             format: self.config.format.remove_srgb_suffix(),
+            intermediate_format: self.intermediate_format,
+            gl: self.gl_backend,
+            low_end: low_end_terrain_compat(),
             sprite_tags: &sprite_tags,
             sprite_materials: &sprite_materials,
             entities: &self.entity_bindings,
@@ -5855,7 +5894,8 @@ impl Renderer {
                 .iter()
                 .map(|t| t.depth_or_array_layers())
                 .sum();
-            self.pack_atlas = pack_atlas::PackAtlas::new(
+            let checks = GpuChecks::push(&self.device);
+            let atlas = pack_atlas::PackAtlas::new(
                 &self.device,
                 &mut encoder,
                 &self.sprite_textures,
@@ -5863,7 +5903,15 @@ impl Renderer {
                 layers,
                 self.sprite_textures[0].width(),
             );
-            self.queue.submit([encoder.finish()]);
+            if let Some(err) = checks.pop() {
+                log::warn!("Shader pack block atlas failed on GPU: {err}");
+                self.pack_atlas = None;
+            } else {
+                self.pack_atlas = atlas;
+                if self.pack_atlas.is_some() {
+                    self.queue.submit([encoder.finish()]);
+                }
+            }
         }
         // Flat draws whenever the device has them (`render` keeps them on with a pack).
         self.pack_terrain_flat = self.flat.is_some() && self.flat_on;
@@ -7697,11 +7745,20 @@ impl Renderer {
                 .then(|| pack_timing::PassTiming::new(&self.device, &self.queue))
                 .flatten();
         }
-        let native_material =
-            !frame.title && self.native.as_ref().is_some_and(|n| n.material.is_some());
-        let pack_reads_world = pack_post || native_post || native_material;
+        let native_reads_opaque_color = !frame.title
+            && self
+                .native
+                .as_ref()
+                .is_some_and(|n| n.frame.reads_opaque_color);
+        let native_reads_opaque_depth = !frame.title
+            && self
+                .native
+                .as_ref()
+                .is_some_and(|n| n.frame.reads_opaque_depth);
+        let pack_reads_world = pack_post || native_post || native_reads_opaque_color;
         // Phase 2 of occlusion culling draws over the depth, and a shader pack or TAA reads it.
         let keep_depth = pack_reads_world
+            || native_reads_opaque_depth
             || (taa && self.world_post.taa)
             || oit_on
             || native_render::render_needs().world_depth;
@@ -8090,9 +8147,13 @@ impl Renderer {
             && !frame.title
         {
             let color = scaled.as_ref().map(|(c, _)| c.texture());
-            native
+            if !native
                 .frame
-                .fit_opaque(&self.device, world_depth.texture(), color);
+                .fit_opaque(&self.device, world_depth.texture(), color)
+            {
+                log::warn!("Native shader pack opaque target resize failed on GPU; disabling pack");
+                self.native = None;
+            }
         }
         // One of Horizon's own packs with a material stage: terrain draws with its pipelines,
         // which read the pack's frame at group 3.
@@ -8940,7 +9001,12 @@ impl Renderer {
                 flat_indices,
                 &mut terrain,
             );
-            self.pack_post = Some((dimension, Some(post)));
+            if post.failed {
+                log::warn!("Shader pack failed during GPU target allocation; disabling pack");
+                self.pack_post = None;
+            } else {
+                self.pack_post = Some((dimension, Some(post)));
+            }
         } else if let Some((color, depth)) = &scaled
             && native_post
             && let Some(native) = &mut self.native
@@ -8948,7 +9014,7 @@ impl Renderer {
         {
             let size = self.world_post.size().unwrap_or([1, 1]);
             let history_reset = native.frame.take_history_reset();
-            post.run(
+            if !post.run(
                 &self.device,
                 &mut encoder,
                 (color, depth),
@@ -8956,7 +9022,10 @@ impl Renderer {
                 size,
                 history_reset,
                 native.timing.as_mut(),
-            );
+            ) {
+                log::warn!("Native shader pack post stage failed on GPU; disabling post pass");
+                native.post = None;
+            }
         } else if scaled.is_some() {
             self.world_post
                 .finish(&self.queue, &mut encoder, &view_target);
@@ -9382,21 +9451,29 @@ impl Renderer {
         Ok(true)
     }
 }
-/// Out-of-memory and validation error scopes, popped together: the first error either caught.
-struct GpuChecks {
+/// Out-of-memory, validation, and driver-internal error scopes, popped together:
+/// the first error any of them caught.
+pub(crate) struct GpuChecks {
     memory: wgpu::ErrorScopeGuard,
     validation: wgpu::ErrorScopeGuard,
+    internal: wgpu::ErrorScopeGuard,
 }
 impl GpuChecks {
-    fn push(device: &wgpu::Device) -> Self {
+    pub(crate) fn push(device: &wgpu::Device) -> Self {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        Self { memory, validation }
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        Self {
+            memory,
+            validation,
+            internal,
+        }
     }
-    fn pop(self) -> Option<wgpu::Error> {
+    pub(crate) fn pop(self) -> Option<wgpu::Error> {
+        let internal = pollster::block_on(self.internal.pop());
         let validation = pollster::block_on(self.validation.pop());
         let memory = pollster::block_on(self.memory.pop());
-        memory.or(validation)
+        memory.or(validation).or(internal)
     }
 }
 /// How many times the window's size a scaled screenshot is: the Resolution Scale

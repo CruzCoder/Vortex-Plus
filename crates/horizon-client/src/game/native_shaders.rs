@@ -259,6 +259,11 @@ fn post(input: PostInput) -> vec4<f32> {{
 "#
     );
     let title_lit = serde_json::to_string(name).unwrap_or_else(|_| "\"Shader Pack\"".to_owned());
+    let post_section = if with_post {
+        "[[post]]\nfile = \"post.wgsl\"\n\n"
+    } else {
+        ""
+    };
     let manifest = format!(
         r#"schema = 1
 id = "{id}"
@@ -276,10 +281,7 @@ file = "sky.wgsl"
 [material]
 file = "material.wgsl"
 
-[[post]]
-file = "post.wgsl"
-
-[[options]]
+{post_section}[[options]]
 id = "vibrance"
 name = "Color Vibrance"
 type = "float"
@@ -313,46 +315,60 @@ fn daylight() -> f32 {
     files.insert("common.wgsl".to_owned(), common_wgsl.as_bytes().to_vec());
     files.insert("sky.wgsl".to_owned(), sky_wgsl.as_bytes().to_vec());
     files.insert("material.wgsl".to_owned(), material_wgsl.as_bytes().to_vec());
-    files.insert("post.wgsl".to_owned(), post_wgsl.into_bytes());
+    if with_post {
+        files.insert("post.wgsl".to_owned(), post_wgsl.into_bytes());
+    }
     Pack::from_files(files).expect("fallback native shader manifest is valid")
 }
 
 impl Game<'_> {
     pub(super) fn apply_android_shader_fallback(&mut self, name: &str) -> bool {
-        let pack = android_fallback_native_shader(name);
-        let Ok(report) = check(&pack) else {
-            return false;
-        };
         let Some(renderer) = &mut self.renderer else {
             return false;
         };
-        let options = &pack.manifest.options;
-        let constants = options
-            .iter()
-            .map(|o| {
-                let v = match &o.kind {
-                    horizon_shader_api::OptionKind::Float { default, .. } => f64::from(*default),
-                    horizon_shader_api::OptionKind::Int { default, .. } => f64::from(*default),
-                    horizon_shader_api::OptionKind::Bool { default } => f64::from(u8::from(*default)),
-                    horizon_shader_api::OptionKind::Choice { default, .. } => f64::from(*default),
-                };
-                (o.id.clone(), v)
-            })
-            .collect();
-        let sprites = || {
-            let layers = self.pack.render.sprite_layers.iter();
-            layers.map(|(n, layer)| (n.as_str(), *layer))
-        };
-        let tags = pack.manifest.sprite_tags(sprites());
-        let materials = pack.manifest.sprite_materials(sprites());
-        let lights = horizon_client::gfx::block_light::LightTable::default();
-        match renderer.set_native_shader_pack(Some((report, constants, tags, materials, lights))) {
-            Ok(_) => true,
-            Err(err) => {
-                log::warn!("shader pack {name}: Android compatibility fallback failed: {err}");
-                false
+        for with_post in [true, false] {
+            let pack = android_fallback_native_shader(name, with_post);
+            let Ok(report) = check(&pack) else {
+                continue;
+            };
+            let options = &pack.manifest.options;
+            let constants = options
+                .iter()
+                .map(|o| {
+                    let v = match &o.kind {
+                        horizon_shader_api::OptionKind::Float { default, .. } => {
+                            f64::from(*default)
+                        }
+                        horizon_shader_api::OptionKind::Int { default, .. } => f64::from(*default),
+                        horizon_shader_api::OptionKind::Bool { default } => {
+                            f64::from(u8::from(*default))
+                        }
+                        horizon_shader_api::OptionKind::Choice { default, .. } => {
+                            f64::from(*default)
+                        }
+                    };
+                    (o.id.clone(), v)
+                })
+                .collect();
+            let sprites = || {
+                let layers = self.pack.render.sprite_layers.iter();
+                layers.map(|(n, layer)| (n.as_str(), *layer))
+            };
+            let tags = pack.manifest.sprite_tags(sprites());
+            let materials = pack.manifest.sprite_materials(sprites());
+            let lights = horizon_client::gfx::block_light::LightTable::default();
+            match renderer
+                .set_native_shader_pack(Some((report, constants, tags, materials, lights)))
+            {
+                Ok(_) => return true,
+                Err(err) => {
+                    log::warn!(
+                        "shader pack {name}: Android compatibility fallback (post={with_post}) failed: {err}"
+                    );
+                }
             }
         }
+        false
     }
     /// Builds the pack at `path` when its files changed since it was last read.
     pub(super) fn tick_native_shader_pack(&mut self, path: &Path) {

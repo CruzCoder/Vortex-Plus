@@ -27,21 +27,26 @@ pub struct NativeSky {
 }
 
 /// terrain.wgsl's sky with every name it declares (and `globals`) prefixed.
-fn vanilla_sky() -> String {
+fn vanilla_sky(gl: bool) -> String {
     let text = [
         section(TERRAIN, "struct Globals {", "@group(0) @binding(1)"),
         section(TERRAIN, "fn linear_fog(", "fn apply_fog("),
         section(TERRAIN, "struct SkyOut {", "// rendertype_lines"),
     ]
     .concat();
+    let text = if gl {
+        super::terrain_source::gles_uniforms(&text)
+    } else {
+        text
+    };
     prefixed(&text, PREFIX)
 }
 
 /// The sky shader for the pack's sky stage `source`.
-fn shader_source(source: &str) -> String {
+fn shader_source(source: &str, gl: bool) -> String {
     format!(
         "{source}\n// Horizon's sky (terrain.wgsl)\n{}{PACK_ENTRY}",
-        vanilla_sky()
+        vanilla_sky(gl)
     )
 }
 
@@ -98,8 +103,9 @@ fn build(
     globals: &wgpu::BindGroupLayout,
     frame: &NativeFrame,
     stage: &CheckedStage,
+    gl: bool,
 ) -> Result<(naga::Module, wgpu::PipelineLayout), String> {
-    let text = shader_source(&stage.source);
+    let text = shader_source(&stage.source, gl);
     let module = naga::front::wgsl::parse_str(&text)
         .map_err(|e| format!("{}: {}", stage.file, e.emit_to_string(&text)))?;
     let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] = Default::default();
@@ -123,10 +129,17 @@ impl NativeSky {
         stage: &CheckedStage,
         constants: &[(String, f64)],
         format: wgpu::TextureFormat,
+        gl: bool,
     ) -> Result<Self, String> {
-        let (module, layout) = build(device, globals, frame, stage)?;
+        let checks = super::GpuChecks::push(device);
+        let (module, layout) = match build(device, globals, frame, stage, gl) {
+            Ok(built) => built,
+            Err(err) => {
+                let _ = checks.pop();
+                return Err(err);
+            }
+        };
         let present = present_constants(&module, constants);
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(&stage.label),
             source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
@@ -139,7 +152,7 @@ impl NativeSky {
             &present,
             format,
         );
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(e) = checks.pop() {
             return Err(format!("{}: {e}", stage.file));
         }
         Ok(Self {
@@ -180,7 +193,7 @@ mod tests {
 
     #[test]
     fn the_renderer_s_sky_takes_a_prefix_and_validates_with_a_pack() {
-        let sky = vanilla_sky();
+        let sky = vanilla_sky(false);
         for name in [
             "Globals",
             "SkyOut",
@@ -195,7 +208,7 @@ mod tests {
         // A pack may use the renderer's names for its own things.
         let own = "override gain: f32;\nconst PI: f32 = 3.0;\nfn view_ray() -> f32 { return PI; }\n\
             fn sky(input: SkyInput) -> vec4<f32> { return input.color * gain * view_ray(); }\n";
-        let text = shader_source(&stage(own).source);
+        let text = shader_source(&stage(own).source, false);
         let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| {
             panic!("{}", e.emit_to_string(&text));
         });
@@ -262,7 +275,7 @@ mod tests {
         let gain = [("gain".to_owned(), 1.0)];
         let draw = |stage: &CheckedStage, vanilla: bool| -> Vec<u8> {
             let sky =
-                NativeSky::new(&device, &globals_layout, &frame, stage, &gain, format).unwrap();
+                NativeSky::new(&device, &globals_layout, &frame, stage, &gain, format, false).unwrap();
             let pipeline = if vanilla {
                 let (module, layout) = build(&device, &globals_layout, &frame, stage).unwrap();
                 let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -93,6 +93,8 @@ pub struct NativePost {
     history_valid: bool,
     /// What each pass writes and reads (`[[post]] output`).
     plan: Vec<PassPlan>,
+    /// Intermediate render target format (`Rgba16Float`, or `Rgba8Unorm` on devices lacking half-float render/filter).
+    intermediate: wgpu::TextureFormat,
     /// The pack's targets' scales (`Manifest::post_targets`), and their views for the world's
     /// size.
     scales: Vec<f32>,
@@ -282,6 +284,7 @@ impl NativeFrame {
         pbr: Option<&[wgpu::Texture; 2]>,
     ) -> Self {
         Self::new_for_pack(device, shadow, textures, lights, pbr, FrameBindings::all())
+            .expect("NativeFrame creation")
     }
 
     pub fn new_for_pack(
@@ -291,7 +294,8 @@ impl NativeFrame {
         lights: super::block_light::LightTable,
         pbr: Option<&[wgpu::Texture; 2]>,
         bindings: FrameBindings,
-    ) -> Self {
+    ) -> Result<Self, String> {
+        let checks = super::GpuChecks::push(device);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Native shader pack frame"),
             size: size_of::<FrameInputs>() as u64,
@@ -448,7 +452,10 @@ impl NativeFrame {
             &block_light,
             &pbr,
         );
-        Self {
+        if let Some(e) = checks.pop() {
+            return Err(format!("shader pack frame setup failed: {e}"));
+        }
+        Ok(Self {
             textures,
             block_light,
             pbr,
@@ -476,7 +483,7 @@ impl NativeFrame {
             start: std::time::Instant::now(),
             frames: 0,
             wetness: (0.0, None),
-        }
+        })
     }
 
     /// What the shadow camera sees this frame, for the renderer's shadow lists.
@@ -599,13 +606,13 @@ impl NativeFrame {
 
     /// Keeps the opaque copies the size of the world's depth `depth` and, where the world's
     /// colour `color` can be copied (the scaled target, not the window's own), its size and
-    /// format; the group is made again when they change.
+    /// format; the group is made again when they change. Returns `false` if GPU allocation failed.
     pub fn fit_opaque(
         &mut self,
         device: &wgpu::Device,
         depth: &wgpu::Texture,
         color: Option<&wgpu::Texture>,
-    ) {
+    ) -> bool {
         let size = if self.reads_opaque_depth {
             [depth.width(), depth.height()]
         } else {
@@ -619,8 +626,9 @@ impl NativeFrame {
             && self.opaque_color.format() == format;
         let depth_fits = [self.opaque_depth.width(), self.opaque_depth.height()] == size;
         if depth_fits && color_fits {
-            return;
+            return true;
         }
+        let checks = super::GpuChecks::push(device);
         if !color_fits {
             self.opaque_color = color_copy(device, color_size, format);
         }
@@ -628,6 +636,11 @@ impl NativeFrame {
             self.opaque_depth = depth_copy(device, size);
         }
         self.regroup(device);
+        if let Some(e) = checks.pop() {
+            log::warn!("Native shader pack opaque target allocation failed: {e}");
+            return false;
+        }
+        true
     }
 
     /// Binds `view` as this frame's `reflection` (`None`: the blank). The mirror is drawn
@@ -803,9 +816,19 @@ impl NativePost {
         manifest: &horizon_shader_api::Manifest,
         constants: &[(String, f64)],
         format: wgpu::TextureFormat,
+        intermediate: wgpu::TextureFormat,
         frame: &NativeFrame,
     ) -> Result<Self, String> {
         let targets = manifest.post_targets();
+        let sampled_textures = 8u32
+            .saturating_add(frame.textures.len() as u32)
+            .saturating_add(targets.len() as u32);
+        let max_textures = device.limits().max_sampled_textures_per_shader_stage;
+        if sampled_textures > max_textures {
+            return Err(format!(
+                "post stage uses {sampled_textures} sampled textures, exceeding GPU limit {max_textures}"
+            ));
+        }
         let outputs: Vec<Option<usize>> = manifest
             .post
             .iter()
@@ -835,6 +858,7 @@ impl NativePost {
             .extend((0..targets.len() as u32).map(|j| {
                 texture_entry(horizon_shader_api::stages::POST_TARGET_BINDING + j, float)
             }));
+        let checks = super::GpuChecks::push(device);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Native shader pack post"),
             entries: &entries,
@@ -846,11 +870,14 @@ impl NativePost {
             bind_group_layouts: &groups,
             ..Default::default()
         });
+        if let Some(e) = checks.pop() {
+            return Err(format!("post layout: {e}"));
+        }
         let count = stages.len();
         let mut passes = Vec::with_capacity(count);
         for (i, stage) in stages.into_iter().enumerate() {
             let present = present_constants(&stage.module, constants);
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let checks = super::GpuChecks::push(device);
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(&stage.label),
                 source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(stage.module)),
@@ -879,7 +906,7 @@ impl NativePost {
                         format: if plan[i].writes == Writes::Screen {
                             format
                         } else {
-                            INTERMEDIATE
+                            intermediate
                         },
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
@@ -888,11 +915,12 @@ impl NativePost {
                 multiview_mask: None,
                 cache: None,
             });
-            if let Some(e) = pollster::block_on(scope.pop()) {
+            if let Some(e) = checks.pop() {
                 return Err(format!("{}: {e}", stage.file));
             }
             passes.push((stage.label, pipeline));
         }
+        let checks = super::GpuChecks::push(device);
         let sampler = |label, filter| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
@@ -901,6 +929,27 @@ impl NativePost {
                 ..Default::default()
             })
         };
+        let linear = sampler("Native shader pack linear", wgpu::FilterMode::Linear);
+        let nearest = sampler("Native shader pack nearest", wgpu::FilterMode::Nearest);
+        let history_blank =
+            history_target(device, "Native shader pack history blank", [1, 1], intermediate);
+        let surface_blank = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Native shader pack surface blank"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        if let Some(e) = checks.pop() {
+            return Err(format!("post resources: {e}"));
+        }
         Ok(Self {
             passes,
             layout,
@@ -912,27 +961,15 @@ impl NativePost {
                 frame.shadow_map.translucent_view.clone(),
                 frame.shadow_map.color_view.clone(),
             ),
-            linear: sampler("Native shader pack linear", wgpu::FilterMode::Linear),
-            nearest: sampler("Native shader pack nearest", wgpu::FilterMode::Nearest),
+            linear,
+            nearest,
             targets: None,
             history: None,
-            history_blank: history_target(device, "Native shader pack history blank", [1, 1]),
-            surface_blank: device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("Native shader pack surface blank"),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Uint,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            }),
+            history_blank,
+            surface_blank,
             groups: None,
             history_valid: false,
+            intermediate,
             scales: targets.iter().map(|t| t.1).collect(),
             named: None,
             plan,
@@ -951,7 +988,8 @@ impl NativePost {
         world: (&wgpu::TextureView, &wgpu::TextureView),
         size: [u32; 2],
         history_reset: bool,
-    ) {
+    ) -> bool {
+        let checks = super::GpuChecks::push(device);
         if !self.scales.is_empty() && self.named.as_ref().is_none_or(|n| n.0 != size) {
             let views = self
                 .scales
@@ -969,7 +1007,7 @@ impl NativePost {
                             mip_level_count: 1,
                             sample_count: 1,
                             dimension: wgpu::TextureDimension::D2,
-                            format: INTERMEDIATE,
+                            format: self.intermediate,
                             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                                 | wgpu::TextureUsages::TEXTURE_BINDING,
                             view_formats: &[],
@@ -997,7 +1035,7 @@ impl NativePost {
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
-                        format: INTERMEDIATE,
+                        format: self.intermediate,
                         // COPY_SRC: the last pass's input is kept as next frame's `history`.
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::TEXTURE_BINDING
@@ -1013,7 +1051,12 @@ impl NativePost {
                     target("Native shader pack B"),
                 ],
             ));
-            self.history = Some(history_target(device, "Native shader pack history", size));
+            self.history = Some(history_target(
+                device,
+                "Native shader pack history",
+                size,
+                self.intermediate,
+            ));
             self.history_valid = false;
             self.groups = None;
         }
@@ -1025,7 +1068,15 @@ impl NativePost {
                 color == world.0 && depth == world.1 && *blank == blank_history
             })
         {
-            return;
+            if let Some(e) = checks.pop() {
+                log::warn!("Native shader pack post target allocation failed: {e}");
+                self.targets = None;
+                self.history = None;
+                self.named = None;
+                self.groups = None;
+                return false;
+            }
+            return true;
         }
         let history = if blank_history {
             &self.history_blank
@@ -1117,10 +1168,19 @@ impl NativePost {
             })
             .collect();
         self.groups = Some(((world.0.clone(), world.1.clone()), blank_history, groups));
+        if let Some(e) = checks.pop() {
+            log::warn!("Native shader pack post bind group allocation failed: {e}");
+            self.targets = None;
+            self.history = None;
+            self.named = None;
+            self.groups = None;
+            return false;
+        }
+        true
     }
 
     /// Runs the passes over the world target `world` (colour, depth) of `size`, the last onto
-    /// `screen`, timed by `timing` when it times this frame.
+    /// `screen`, timed by `timing` when it times this frame. Returns `false` if allocation failed.
     pub fn run(
         &mut self,
         device: &wgpu::Device,
@@ -1130,13 +1190,15 @@ impl NativePost {
         size: [u32; 2],
         history_reset: bool,
         mut timing: Option<&mut super::pack_timing::PassTiming>,
-    ) {
-        self.prepare(device, world, size, history_reset);
+    ) -> bool {
+        if !self.prepare(device, world, size, history_reset) {
+            return false;
+        }
         if let Some(t) = timing.as_deref_mut() {
             t.mark(device, encoder, (world.0, self.format));
         }
         let Some((_, _, groups)) = &self.groups else {
-            return;
+            return false;
         };
         for (i, ((label, pipeline), group)) in self.passes.iter().zip(groups).enumerate() {
             let view = match (self.plan[i].writes, &self.targets, &self.named) {
@@ -1179,11 +1241,17 @@ impl NativePost {
             );
             self.history_valid = true;
         }
+        true
     }
 }
 
 /// A target of `size` the post stage's `history` is copied into.
-fn history_target(device: &wgpu::Device, label: &str, size: [u32; 2]) -> wgpu::Texture {
+fn history_target(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
@@ -1194,7 +1262,7 @@ fn history_target(device: &wgpu::Device, label: &str, size: [u32; 2]) -> wgpu::T
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: INTERMEDIATE,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
@@ -1506,6 +1574,7 @@ mod tests {
             &report.manifest,
             &[("gain".into(), 1.0)],
             format,
+            INTERMEDIATE,
             &frame,
         )
         .unwrap();
@@ -1621,6 +1690,7 @@ file = \"b.wgsl\"
             &report.manifest,
             &[],
             format,
+            INTERMEDIATE,
             &frame,
         )
         .unwrap();

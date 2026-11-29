@@ -96,6 +96,23 @@ impl NativePack {
             block_light: reads_non_post("block_light_colors") || reads_non_post("block_light_grid"),
             pbr: uses_pbr,
         };
+        let frame_sampled_textures = u32::from(bindings.reflection)
+            + u32::from(bindings.shadow)
+            + u32::from(bindings.translucent_shadow) * 2
+            + u32::from(bindings.opaque_depth)
+            + u32::from(bindings.opaque_color)
+            + u32::from(bindings.block_light)
+            + u32::from(bindings.pbr) * 2
+            + textures.len() as u32;
+        let max_textures = device.limits().max_sampled_textures_per_shader_stage;
+        if report.stages.iter().any(|s| s.kind == StageKind::Material)
+            && 10u32.saturating_add(frame_sampled_textures) > max_textures
+        {
+            return Err(format!(
+                "material stage uses {} sampled textures, exceeding GPU limit {max_textures}",
+                10 + frame_sampled_textures
+            ));
+        }
         let mut frame = NativeFrame::new_for_pack(
             device,
             settings.as_ref(),
@@ -103,7 +120,7 @@ impl NativePack {
             lights,
             terrain.pbr,
             bindings,
-        );
+        )?;
         frame.reads_opaque_depth = bindings.opaque_depth;
         frame.reads_opaque_color = bindings.opaque_color;
         frame.reads_translucent_shadow = reads_translucent_shadow;
@@ -157,6 +174,7 @@ impl NativePack {
                     stage,
                     constants,
                     format,
+                    terrain.gl,
                 )
             })
             .transpose()?;
@@ -167,7 +185,17 @@ impl NativePack {
             .map(|stage| NativeMaterial::new(device, terrain, &frame, stage, vertex_stage, constants, fog))
             .transpose()?;
         let post = (!post.is_empty())
-            .then(|| NativePost::new(device, post, &report.manifest, constants, format, &frame))
+            .then(|| {
+                NativePost::new(
+                    device,
+                    post,
+                    &report.manifest,
+                    constants,
+                    format,
+                    terrain.intermediate_format,
+                    &frame,
+                )
+            })
             .transpose()?;
         let mut labels: Vec<String> = sky.iter().map(|s| s.label.clone()).collect();
         labels.extend(

@@ -669,6 +669,7 @@ struct ShadowCacheKey {
 
 pub struct PackPost {
     pub notes: Vec<String>,
+    pub failed: bool,
     passes: Vec<Pass>,
     /// Shadow cache for temporal reprojection.
     shadow_cache: ShadowCache,
@@ -945,11 +946,9 @@ fn checked<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> Result<T, St
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let _guard = SCOPE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let checks = super::GpuChecks::push(device);
     let value = crate::crash::contain(create);
-    let internal = pollster::block_on(internal.pop());
-    match pollster::block_on(validation.pop()).or(internal) {
+    match checks.pop() {
         Some(e) => {
             // The details are in the error's description or its sources.
             let mut message = match &e {
@@ -2041,16 +2040,38 @@ impl PackPost {
         let features = device.features();
         let mut formats: [wgpu::TextureFormat; BUFFERS] =
             std::array::from_fn(|i| texture_format(post.config.buffers[i].format, features));
-        if cfg!(target_os = "android") {
+        let rgba16f_features = if features
+            .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+        {
+            adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float)
+        } else {
+            wgpu::TextureFormat::Rgba16Float.guaranteed_format_features(features)
+        };
+        let rgba16f_ok = rgba16f_features.allowed_usages.contains(
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        ) && rgba16f_features
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE);
+        if cfg!(target_os = "android") || !rgba16f_ok {
             for f in &mut formats {
                 *f = match *f {
-                    wgpu::TextureFormat::Rgba32Float => wgpu::TextureFormat::Rgba16Float,
+                    wgpu::TextureFormat::Rgba32Float => {
+                        if rgba16f_ok {
+                            wgpu::TextureFormat::Rgba16Float
+                        } else {
+                            wgpu::TextureFormat::Rgba8Unorm
+                        }
+                    }
+                    wgpu::TextureFormat::Rgba16Float if !rgba16f_ok => {
+                        wgpu::TextureFormat::Rgba8Unorm
+                    }
                     wgpu::TextureFormat::Rg32Float => wgpu::TextureFormat::Rg16Float,
                     wgpu::TextureFormat::R32Float => wgpu::TextureFormat::R16Float,
                     other => other,
                 };
             }
         }
+        let setup_checks = super::GpuChecks::push(device);
         let sky_clear = Some(&post.config.buffers[0])
             .filter(|b| b.clear)
             .and_then(|b| b.clear_color);
@@ -2684,8 +2705,9 @@ impl PackPost {
             });
         }
         let white = [255u8; 4];
-        Self {
+        let mut out = Self {
             notes,
+            failed: false,
             passes,
             terrain,
             water,
@@ -2830,7 +2852,13 @@ impl PackPost {
                 u
             },
             shadow_cache: Default::default(),
+        };
+        if let Some(err) = setup_checks.pop() {
+            log::warn!("Shader pack setup failed on GPU: {err}");
+            out.notes.push(format!("GPU setup error: {err}"));
+            out.failed = true;
         }
+        out
     }
 
     /// Writes `pass`'s uniforms for a target of `out` pixels; its bind group for the buffers'
@@ -3718,11 +3746,17 @@ impl PackPost {
     }
 
     fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+        let checks = super::GpuChecks::push(device);
         if pack_images::resize_images(device, &mut self.images, size) {
             self.forget_groups();
         }
         self.buffers.resize(device, size);
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
+            if let Some(err) = checks.pop() {
+                log::warn!("Shader pack resize failed on GPU: {err}");
+                self.targets = None;
+                self.failed = true;
+            }
             return;
         }
         let sizes: [[u32; 2]; BUFFERS] =
@@ -3868,6 +3902,12 @@ impl PackPost {
                 },
             ],
         });
+        if let Some(err) = checks.pop() {
+            log::warn!("Shader pack targets allocation failed on GPU: {err}");
+            self.targets = None;
+            self.failed = true;
+            return;
+        }
         self.targets = Some(Targets {
             size,
             sink,

@@ -86,6 +86,7 @@ pub(super) struct Launcher {
     wallpaper_color: Option<[u8; 3]>,
     wallpaper_accent: Option<[u8; 3]>,
     custom_video_source_size: [u32; 2],
+    custom_poster: Option<(String, u32, u32, Vec<u8>)>,
     custom_photo_rgba: Option<(u32, u32, Vec<u8>)>,
     custom_photo_dirty: bool,
     custom_photo_loaded_path: Option<String>,
@@ -157,6 +158,7 @@ impl Launcher {
                         let (tx, rx) = mpsc::channel();
                         self.custom_photo_worker = Some(rx);
                         let rel_bg = rel.clone();
+                        let home_bg = self.home.clone();
                         std::thread::spawn(move || {
                             let res = image::open(&path)
                                 .map_err(|e| format!("Could not decode photo: {e}"))
@@ -175,6 +177,9 @@ impl Launcher {
                                     let rgba = scaled.to_rgba8();
                                     let (w, h) = (rgba.width(), rgba.height());
                                     let raw = rgba.into_raw();
+                                    crate::wallpapers::save_custom_poster_rgba(
+                                        &home_bg, &rel_bg, w, h, &raw,
+                                    );
                                     let sample = crate::wallpapers::sample_theme_colors(&raw);
                                     (rel_bg, w, h, raw, sample)
                                 });
@@ -295,12 +300,25 @@ impl Launcher {
         self.custom_photo_rgba = None;
         self.custom_photo_loaded_path = None;
         self.custom_photo_dirty = false;
+        self.custom_poster = None;
         self.catalog.config.wallpaper_index = Some(i);
         self.wallpaper_has_frame = false;
         self.catalog.config.save(&self.home)?;
         if let Some((base, accent)) = self.wallpaper_preview_palettes[i] {
             self.wallpaper_color = Some(base);
             self.wallpaper_accent = Some(accent);
+        } else if let Some((w, h, rgba, palette)) =
+            crate::wallpapers::load_local_preview(&self.home, i)
+        {
+            self.wallpaper_previews[i] = Some((w, h, rgba));
+            self.wallpaper_preview_palettes[i] = palette;
+            if let Some((base, accent)) = palette {
+                self.wallpaper_color = Some(base);
+                self.wallpaper_accent = Some(accent);
+            } else {
+                self.wallpaper_color = None;
+                self.wallpaper_accent = None;
+            }
         } else {
             self.wallpaper_color = None;
             self.wallpaper_accent = None;
@@ -576,6 +594,35 @@ impl Launcher {
         let mouse_touch =
             horizon_client::touch::Settings::load_from(&initial_game_home.join("horizon-touch.json"));
         let skin_online = skin_online::SkinOnlineState::new(&home);
+        let mut wallpaper_previews = std::array::from_fn(|_| None);
+        let mut wallpaper_preview_palettes = [None; crate::wallpapers::WALLPAPERS.len()];
+        let mut wallpaper_color = None;
+        let mut wallpaper_accent = None;
+        let mut custom_poster = None;
+        if let Some(rel) = catalog.config.custom_wallpaper_path.as_deref() {
+            if let Some((pw, ph, rgba, palette)) =
+                crate::wallpapers::load_custom_poster(&home, rel)
+            {
+                if let Some((base, accent)) = palette {
+                    wallpaper_color = Some(base);
+                    wallpaper_accent = Some(accent);
+                }
+                custom_poster = Some((rel.to_owned(), pw, ph, rgba));
+            }
+        } else {
+            let idx = crate::wallpapers::effective_index(catalog.config.wallpaper_index);
+            if idx != crate::wallpapers::DEFAULT_INDEX
+                && let Some((pw, ph, rgba, palette)) =
+                    crate::wallpapers::load_local_preview(&home, idx)
+            {
+                wallpaper_previews[idx] = Some((pw, ph, rgba));
+                wallpaper_preview_palettes[idx] = palette;
+                if let Some((base, accent)) = palette {
+                    wallpaper_color = Some(base);
+                    wallpaper_accent = Some(accent);
+                }
+            }
+        }
         Self {
             wardrobe,
             home,
@@ -611,17 +658,18 @@ impl Launcher {
             wallpaper_downloading: None,
             wallpaper_queued_download: None,
             wallpaper_downloaded: [false; crate::wallpapers::WALLPAPERS.len()],
-            wallpaper_previews: std::array::from_fn(|_| None),
-            wallpaper_preview_palettes: [None; crate::wallpapers::WALLPAPERS.len()],
+            wallpaper_previews,
+            wallpaper_preview_palettes,
             wallpaper_preview_worker: None,
             wallpaper_previews_started: false,
             wallpaper_status: "Tap any wallpaper preview to download and apply it.".into(),
             wallpaper_has_frame: false,
             wallpaper_frame_size: [0, 0],
             wallpaper_buffer: Vec::new(),
-            wallpaper_color: None,
-            wallpaper_accent: None,
+            wallpaper_color,
+            wallpaper_accent,
             custom_video_source_size: [1280, 720],
+            custom_poster,
             custom_photo_rgba: None,
             custom_photo_dirty: false,
             custom_photo_loaded_path: None,

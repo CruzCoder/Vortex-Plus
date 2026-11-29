@@ -1466,22 +1466,8 @@ impl Launcher {
             *offset = (*offset + change * 0.018).clamp(-1.0, 1.0);
             if !motion_ok { *offset = 0.0; }
         }
-        static SCENE: std::sync::OnceLock<Option<image::RgbaImage>> = std::sync::OnceLock::new();
-        let scene = SCENE.get_or_init(|| image::load_from_memory(include_bytes!("../../assets/greenhouse_poster.png"))
-            .ok().map(|image| image.to_rgba8()));
-        ui.fill(0.0, 0.0, w, full_h, color::hex(0x171822, 255));
-        if let Some(scene) = scene {
-            // Cover-fit with overscan, leaving room for generous bounded gyro parallax.
-            let scale = (w / scene.width() as f32).max(full_h / scene.height() as f32) * 1.30;
-            let sw = scene.width() as f32 * scale;
-            let sh = scene.height() as f32 * scale;
-            let dx = (sw - w) * 0.5;
-            let dy = (sh - full_h) * 0.5;
-            let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
-            let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
-            ui.scene_image(scene.width(), scene.height(), scene.as_raw(), x, y, sw, sh);
-        }
-        if self.catalog.config.custom_wallpaper_path.is_some() {
+        ui.fill(0.0, 0.0, w, full_h, color::hex(0x10111a, 255));
+        if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
             if !self.catalog.config.custom_wallpaper_is_video {
                 if let Some((pw, ph, rgba)) = &self.custom_photo_rgba {
                     let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
@@ -1498,6 +1484,17 @@ impl Launcher {
                         None
                     };
                     ui.video_scene(*pw, *ph, upload, x, y, sw, sh);
+                } else if let Some((poster_rel, pw, ph, rgba)) = &self.custom_poster
+                    && poster_rel == &rel
+                {
+                    let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
+                    let sw = *pw as f32 * scale;
+                    let sh = *ph as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    ui.image_smooth(&format!("custom-poster:{rel}"), *pw, *ph, rgba, x, y, sw, sh);
                 }
             } else {
                 let [frame_w, frame_h] = self.wallpaper_frame_size;
@@ -1509,6 +1506,41 @@ impl Launcher {
                 };
                 if let Some(bytes) = frame.as_ref() {
                     self.wallpaper_has_frame = true;
+                    if self
+                        .custom_poster
+                        .as_ref()
+                        .is_none_or(|(poster_rel, _, _, _)| poster_rel != &rel)
+                        && frame_w > 0
+                        && frame_h > 0
+                    {
+                        let thumb_bytes = bytes.clone();
+                        let home = self.home.clone();
+                        let rel_bg = rel.clone();
+                        if let Some(img) = image::RgbaImage::from_raw(frame_w, frame_h, thumb_bytes.clone()) {
+                            let thumb = image::DynamicImage::ImageRgba8(img)
+                                .resize_to_fill(
+                                    crate::wallpapers::PREVIEW_WIDTH,
+                                    crate::wallpapers::PREVIEW_HEIGHT,
+                                    image::imageops::FilterType::Triangle,
+                                )
+                                .to_rgba8();
+                            self.custom_poster = Some((
+                                rel.clone(),
+                                thumb.width(),
+                                thumb.height(),
+                                thumb.into_raw(),
+                            ));
+                        }
+                        std::thread::spawn(move || {
+                            crate::wallpapers::save_custom_poster_rgba(
+                                &home,
+                                &rel_bg,
+                                frame_w,
+                                frame_h,
+                                &thumb_bytes,
+                            );
+                        });
+                    }
                     if let Some((base, accent)) = crate::wallpapers::sample_theme_colors(bytes) {
                         self.wallpaper_color = Some(match self.wallpaper_color {
                             Some(old) => std::array::from_fn(|i| {
@@ -1523,6 +1555,19 @@ impl Launcher {
                             None => accent,
                         });
                     }
+                }
+                if !self.wallpaper_has_frame
+                    && let Some((poster_rel, pw, ph, rgba)) = &self.custom_poster
+                    && poster_rel == &rel
+                {
+                    let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
+                    let sw = *pw as f32 * scale;
+                    let sh = *ph as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    ui.image_smooth(&format!("custom-poster:{rel}"), *pw, *ph, rgba, x, y, sw, sh);
                 }
                 if self.wallpaper_has_frame {
                     let [src_w, src_h] = [
@@ -1541,8 +1586,54 @@ impl Launcher {
             }
         } else {
             let index = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
-            if let Some(item) = crate::wallpapers::WALLPAPERS.get(index)
-            {
+            if index == crate::wallpapers::DEFAULT_INDEX {
+                static SCENE: std::sync::OnceLock<Option<image::RgbaImage>> =
+                    std::sync::OnceLock::new();
+                let scene = SCENE.get_or_init(|| {
+                    image::load_from_memory(include_bytes!("../../assets/greenhouse_poster.png"))
+                        .ok()
+                        .map(|image| image.to_rgba8())
+                });
+                if let Some(scene) = scene {
+                    // Cover-fit with overscan, leaving room for generous bounded gyro parallax.
+                    let scale =
+                        (w / scene.width() as f32).max(full_h / scene.height() as f32) * 1.30;
+                    let sw = scene.width() as f32 * scale;
+                    let sh = scene.height() as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    ui.scene_image(scene.width(), scene.height(), scene.as_raw(), x, y, sw, sh);
+                }
+            } else {
+                if self.wallpaper_previews.get(index).is_some_and(Option::is_none)
+                    && let Some((pw, ph, rgba, palette)) =
+                        crate::wallpapers::load_local_preview(&self.home, index)
+                {
+                    self.wallpaper_previews[index] = Some((pw, ph, rgba));
+                    self.wallpaper_preview_palettes[index] = palette;
+                    if self.wallpaper_color.is_none()
+                        && let Some((base, accent)) = palette
+                    {
+                        self.wallpaper_color = Some(base);
+                        self.wallpaper_accent = Some(accent);
+                    }
+                }
+                if !self.wallpaper_has_frame
+                    && let Some(Some((pw, ph, rgba))) = self.wallpaper_previews.get(index)
+                {
+                    let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
+                    let sw = *pw as f32 * scale;
+                    let sh = *ph as f32 * scale;
+                    let dx = (sw - w) * 0.5;
+                    let dy = (sh - full_h) * 0.5;
+                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                    ui.image_smooth(&format!("bg-poster:{index}"), *pw, *ph, rgba, x, y, sw, sh);
+                }
+            }
+            if let Some(item) = crate::wallpapers::WALLPAPERS.get(index) {
                 let [frame_w, frame_h] = self.wallpaper_frame_size;
                 let expected = frame_w as usize * frame_h as usize * 4;
                 // Keep the last uploaded frame visible across transient focus changes.
@@ -2711,6 +2802,11 @@ impl Launcher {
             self.custom_photo_worker = None;
             match result {
                 Ok((rel, pw, ph, rgba, sample)) => {
+                    if let Some((tw, th, thumb_rgba, _)) =
+                        crate::wallpapers::load_custom_poster(&self.home, &rel)
+                    {
+                        self.custom_poster = Some((rel.clone(), tw, th, thumb_rgba));
+                    }
                     self.custom_photo_loaded_path = Some(rel);
                     self.custom_photo_rgba = Some((pw, ph, rgba));
                     self.custom_photo_dirty = true;
@@ -2735,7 +2831,11 @@ impl Launcher {
             if let Ok(entries) = std::fs::read_dir(&dir) {
                 for entry in entries.flatten() {
                     let p = entry.path();
-                    if p.is_file() && !self.custom_wallpaper_known.contains(&p) {
+                    let hidden_cache = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(".custom_poster"));
+                    if p.is_file() && !hidden_cache && !self.custom_wallpaper_known.contains(&p) {
                         let mtime = entry
                             .metadata()
                             .and_then(|m| m.modified())
@@ -2785,6 +2885,7 @@ impl Launcher {
                     self.custom_photo_rgba = None;
                     self.custom_photo_loaded_path = None;
                     self.custom_photo_dirty = false;
+                    self.custom_poster = None;
                     let _ = self.catalog.config.save(&self.home);
                     self.wallpaper_status = if is_video {
                         format!("Custom video equipped: {fname}")
@@ -11651,6 +11752,7 @@ impl Launcher {
                 self.custom_photo_rgba = None;
                 self.custom_photo_loaded_path = None;
                 self.custom_photo_dirty = false;
+                self.custom_poster = None;
                 self.catalog.config.wallpaper_index = None;
                 self.catalog.config.save(&self.home)?;
                 self.wallpaper_has_frame = false;

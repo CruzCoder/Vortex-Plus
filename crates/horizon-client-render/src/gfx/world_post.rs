@@ -56,6 +56,7 @@ pub struct Post {
     copy: wgpu::RenderPipeline,
     fxaa: wgpu::RenderPipeline,
     format: wgpu::TextureFormat,
+    history_format: wgpu::TextureFormat,
     /// World resolution relative to the window (0.5..=2.0).
     pub scale: f32,
     pub antialias: bool,
@@ -78,6 +79,14 @@ pub struct Post {
 
 impl Post {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self::with_history_format(device, format, HISTORY_FORMAT)
+    }
+
+    pub fn with_history_format(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        history_format: wgpu::TextureFormat,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Horizon post"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../world_post.wgsl").into()),
@@ -199,7 +208,7 @@ impl Post {
                     entry_point: Some("fs_taa"),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: HISTORY_FORMAT,
+                        format: history_format,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -240,6 +249,7 @@ impl Post {
             layout,
             sampler,
             format,
+            history_format,
             scale: 1.0,
             antialias: false,
             taa: false,
@@ -329,6 +339,7 @@ impl Post {
             .as_ref()
             .is_none_or(|t| t.size != size || t.taa.as_ref().map(|h| h.size) != history_size)
         {
+            let checks = super::GpuChecks::push(device);
             let make_tex = |label, size: [u32; 2], format, usage| {
                 device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -364,7 +375,7 @@ impl Post {
             let taa = history_size.and_then(|output| {
                 let res = self.taa_resources.as_ref()?;
                 let history = [0, 1].map(|_| {
-                    make_tex("TAA history", output, HISTORY_FORMAT, sampled)
+                    make_tex("TAA history", output, self.history_format, sampled)
                         .create_view(&Default::default())
                 });
                 let resolve = [0, 1].map(|i| {
@@ -403,6 +414,13 @@ impl Post {
                     show,
                 })
             });
+            if let Some(e) = checks.pop() {
+                log::warn!("Horizon renderer: scaled world target allocation failed ({e}); drawing straight to screen");
+                self.target = None;
+                self.taa_on = false;
+                self.taa_previous = None;
+                return None;
+            }
             // New textures: no history yet.
             self.taa_this_frame.jitter[2] = 1.0;
             self.target = Some(WorldTarget {

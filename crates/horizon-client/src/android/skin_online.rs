@@ -71,14 +71,14 @@ const EXCLUSIVE_CAPE_SPECS: [ExclusiveCapeSpec; 5] = [
     },
     ExclusiveCapeSpec {
         title: "not void..",
-        password: "Mxinspireop",
-        anim: ExclusiveAnim::ThunderEverywhere,
+        password: "Voidbhaiii",
+        anim: ExclusiveAnim::WindFromRight,
         base_png: include_bytes!("../../assets/exclusives/not_void.png"),
     },
     ExclusiveCapeSpec {
         title: "Mx inspire",
-        password: "Voidbhaiii",
-        anim: ExclusiveAnim::WindFromRight,
+        password: "MXinspireop",
+        anim: ExclusiveAnim::ThunderEverywhere,
         base_png: include_bytes!("../../assets/exclusives/mx_inspire.png"),
     },
 ];
@@ -369,7 +369,9 @@ impl SkinOnlineState {
             }
             Some(PasswordTarget::Cape(idx)) => {
                 if let Some(spec) = EXCLUSIVE_CAPE_SPECS.get(idx) {
-                    if entered == spec.password {
+                    let matches = entered == spec.password
+                        || (spec.title == "Mx inspire" && entered == "Mxinspireop");
+                    if matches {
                         self.unlocked_capes[idx] = true;
                         self.password_modal = None;
                         self.password_input.clear();
@@ -1864,7 +1866,11 @@ fn make_cape_item(
     png_bytes: Vec<u8>,
 ) -> Option<CapeItem> {
     let (sheet, frames) = skins::read_cape_sheet(&png_bytes).ok()?;
-    let preview_count = frames.min(16).max(1);
+    let preview_count = if source == "Exclusive" {
+        frames.clamp(1, 64)
+    } else {
+        frames.clamp(1, 16)
+    };
     let mut frame_runs = Vec::with_capacity(preview_count);
     for i in 0..preview_count {
         let f_idx = if frames <= preview_count {
@@ -2604,13 +2610,16 @@ fn draw_thunder_bolt(
 
 fn build_exclusive_capes() -> Vec<CapeItem> {
     let mut out = Vec::with_capacity(EXCLUSIVE_CAPE_SPECS.len());
-    let frames = 12u32;
     let frame_w = 256u32;
     let frame_h = 128u32;
     let fw = 40usize;
     let fh = 64usize;
 
     for spec in &EXCLUSIVE_CAPE_SPECS {
+        let frames = match spec.anim {
+            ExclusiveAnim::ThunderEverywhere => 48u32,
+            _ => 12u32,
+        };
         let Ok(decoded) = image::load_from_memory(spec.base_png) else {
             continue;
         };
@@ -2622,6 +2631,19 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
         for f in 0..frames {
             let t = f as f32 / frames as f32;
             let phase = t * std::f32::consts::TAU;
+            let thunder_cycle_f = f % 16;
+            let thunder_strike_idx = f / 16;
+            let thunder_intensity = if thunder_cycle_f == 0 {
+                1.15
+            } else if thunder_cycle_f < 10 {
+                if thunder_cycle_f % 2 == 0 { 0.98 } else { 0.88 }
+            } else if thunder_cycle_f == 10 {
+                0.55
+            } else if thunder_cycle_f == 11 {
+                0.22
+            } else {
+                0.0
+            };
             let mut front = vec![[0u8; 3]; fw * fh];
 
             // 1. Sample & animate the 40x64 front face
@@ -2708,10 +2730,18 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                             }
                         }
                         ExclusiveAnim::ThunderEverywhere => {
-                            // Periodic bright sky-thunder ambient pulse behind INSPIRE
-                            let flash = if f % 4 == 1 { 0.22 } else if f % 6 == 3 { 0.14 } else { 0.0 };
-                            if flash > 0.0 && rgb[0] < 35 && rgb[1] < 35 && rgb[2] < 35 {
-                                rgb = add_glow(rgb, [85, 165, 255], flash);
+                            // Whole-cape ambient storm glow while the strike holds for 1s
+                            if thunder_intensity > 0.0
+                                && rgb[0] < 35
+                                && rgb[1] < 35
+                                && rgb[2] < 35
+                            {
+                                let ambient = match thunder_strike_idx {
+                                    0 => [75, 165, 255],
+                                    1 => [215, 55, 85],
+                                    _ => [115, 150, 255],
+                                };
+                                rgb = add_glow(rgb, ambient, 0.22 * thunder_intensity);
                             }
                         }
                         ExclusiveAnim::WindFromRight => {
@@ -2732,19 +2762,52 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                 }
             }
 
-            // 3. Draw multi-forked thunderbolts everywhere for `not void..`
-            if matches!(spec.anim, ExclusiveAnim::ThunderEverywhere) {
-                let bolts = [
-                    (37.0, 2.0, 18.0, 24.0, f * 17 + 1, [255, 255, 255], [90, 200, 255]),
-                    (3.0, 4.0, 22.0, 26.0, f * 23 + 3, [255, 235, 240], [255, 55, 75]),
-                    (8.0, 38.0, 34.0, 62.0, f * 31 + 7, [255, 255, 255], [110, 210, 255]),
-                    (35.0, 35.0, 6.0, 60.0, f * 41 + 11, [255, 230, 235], [255, 65, 90]),
-                    (20.0, 1.0, 20.0, 21.0, f * 13 + 5, [255, 255, 255], [140, 225, 255]),
-                ];
-                for (bi, &(x0, y0, x1, y1, seed, core, halo)) in bolts.iter().enumerate() {
-                    if (f as usize + bi) % 2 == 0 || (f as usize + bi) % 3 == 0 {
-                        draw_thunder_bolt(&mut front, fw, fh, x0, y0, x1, y1, seed, core, halo, 0.95);
-                    }
+            // 3. Draw directional 1-second-hold whole-cape lightning bolts for `Mx inspire`
+            if matches!(spec.anim, ExclusiveAnim::ThunderEverywhere) && thunder_intensity > 0.0 {
+                let jitter_step = thunder_cycle_f / 3;
+                let (core, halo, branches): ([u8; 3], [u8; 3], [(f32, f32, f32, f32, u32); 4]) =
+                    match thunder_strike_idx {
+                        // Strike 1: Top-Right -> Bottom-Left across whole cape
+                        0 => (
+                            [255, 255, 255],
+                            [95, 205, 255],
+                            [
+                                (38.0, 1.0, 2.0, 62.0, 101 + jitter_step),
+                                (27.0, 19.0, 5.0, 10.0, 137 + jitter_step),
+                                (21.0, 30.0, 37.0, 44.0, 173 + jitter_step),
+                                (12.0, 45.0, 31.0, 62.0, 211 + jitter_step),
+                            ],
+                        ),
+                        // Strike 2: Top-Left -> Bottom-Right opposite diagonal
+                        1 => (
+                            [255, 240, 245],
+                            [255, 60, 85],
+                            [
+                                (2.0, 2.0, 37.0, 61.0, 307 + jitter_step),
+                                (13.0, 20.0, 36.0, 11.0, 349 + jitter_step),
+                                (19.0, 31.0, 3.0, 46.0, 389 + jitter_step),
+                                (28.0, 46.0, 10.0, 62.0, 431 + jitter_step),
+                            ],
+                        ),
+                        // Strike 3: Bottom-Left -> Top-Right cross-cape storm arc
+                        _ => (
+                            [255, 255, 255],
+                            [130, 175, 255],
+                            [
+                                (1.0, 48.0, 38.0, 8.0, 509 + jitter_step),
+                                (15.0, 33.0, 5.0, 4.0, 547 + jitter_step),
+                                (22.0, 25.0, 37.0, 59.0, 593 + jitter_step),
+                                (26.0, 20.0, 38.0, 34.0, 641 + jitter_step),
+                            ],
+                        ),
+                    };
+                for (bi, &(x0, y0, x1, y1, seed)) in branches.iter().enumerate() {
+                    let b_int = if bi == 0 {
+                        thunder_intensity
+                    } else {
+                        thunder_intensity * 0.85
+                    };
+                    draw_thunder_bolt(&mut front, fw, fh, x0, y0, x1, y1, seed, core, halo, b_int);
                 }
             }
 

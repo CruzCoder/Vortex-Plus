@@ -90,7 +90,7 @@ fn encode_cape_frames_png(frames: &[Vec<u8>]) -> Option<Vec<u8>> {
     if frames.is_empty() {
         return None;
     }
-    let mut max_frames = frames.len().min(32);
+    let mut max_frames = frames.len().min(64);
     loop {
         let mut stacked = Vec::with_capacity(64 * 32 * 4 * max_frames);
         for frame in frames.iter().take(max_frames) {

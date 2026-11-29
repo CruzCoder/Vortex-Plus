@@ -458,6 +458,8 @@ pub(super) enum Action {
     ChooseOrientation(crate::catalog::Orientation),
     ChooseRenderer(crate::catalog::RendererMode),
     ChooseProfile(u32),
+    ChooserHighlight(usize),
+    ChooserConfirm,
     Dismiss,
     Immersive,
     Cutout,
@@ -10246,6 +10248,17 @@ impl Launcher {
             });
             audio.play_button_click();
         }
+        let action = match action {
+            Some(Action::ChooserHighlight(idx)) => self
+                .chooser
+                .as_mut()
+                .and_then(|chooser| chooser.highlight_or_confirm(idx)),
+            Some(Action::ChooserConfirm) => self
+                .chooser
+                .as_ref()
+                .and_then(|chooser| chooser.confirmed_action()),
+            other => other,
+        };
         match action {
             Some(Action::PauseInstall) => {
                 let next = !self.install_paused.load(Ordering::Relaxed);
@@ -11766,6 +11779,7 @@ impl Launcher {
                 self.sync_discord_presence();
                 self.chooser = None;
             }
+            Some(Action::ChooserHighlight(_)) | Some(Action::ChooserConfirm) => {}
             Some(Action::Dismiss) => {
                 self.exit_confirmation = false;
                 self.chooser = None;

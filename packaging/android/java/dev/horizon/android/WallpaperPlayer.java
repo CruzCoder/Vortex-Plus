@@ -144,7 +144,14 @@ final class WallpaperPlayer {
                 });
                 m.setOnPreparedListener(p -> {
                     synchronized (lock) { if (id != generation) return; status = ""; }
-                    p.start();
+                    try {
+                        p.start();
+                    } catch (Throwable e) {
+                        synchronized (lock) {
+                            if (id == generation) status = "Wallpaper start failed: " + e.getClass().getSimpleName();
+                        }
+                        releaseOnThread();
+                    }
                 });
                 m.setOnErrorListener((p, what, extra) -> {
                     synchronized (lock) { if (id == generation) status = "Wallpaper video playback failed (" + what + ")"; }

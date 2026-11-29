@@ -256,11 +256,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.1', 'channel': 'release',
+              'version': '1.1.1', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1 build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1.1 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -366,7 +366,7 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.1', 'channel': 'release',
+              'version': '1.1.1', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
@@ -427,7 +427,7 @@ jobs:
           shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
 
           notes = "\n".join([
-              "## Volt Launcher Plus 1.1",
+              "## Volt Launcher Plus 1.1.1",
               "",
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
               "",
@@ -436,10 +436,9 @@ jobs:
               "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
               "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
               "",
-              "### Highlights in v1.1",
-              "- **Vulkan Startup Stability Fix:** Eliminates split-second launcher crashes on ARM Mali / Immortalis GPUs (e.g. Vivo Y18i, Infinix Smart 8, Realme GT 7) by removing redundant swapchain `MUTABLE_FORMAT` flags, clamping frame latency to surface limits, stopping fake `Immediate`->`Mailbox` fallback, pacing the launcher loop, and adding automatic OpenGL ES fallback after repeated Vulkan startup failures",
-              "- **Working Launcher Theme & Background Customization:** Settings -> Theme presets, Dark/Light mode, custom accent/background/gradient colors, Horizon/Nightly/Custom GIF backgrounds, UI Opacity, and a 1-tap Live BG toggle now apply directly across the launcher UI and background",
-              "- **Clean Gameplay Without Stray Mouse Cursor:** Fixes the virtual/OS mouse pointer appearing during active gameplay in MCPE mode (including when hiding HUD/touch controls, on uncaptured Android frames, or when pressing hardware volume/system keys)",
+              "### Fixes in v1.1.1",
+              "- **Older Android Device Startup Crash Fix:** Dynamically sizes `horizon/ui-text` and HUD atlas runtime slots (`map`, `skin`, `pack-icon`, `world-icon`, `trim`) for 2048px GPUs with progressive mobile-atlas fallback, clamps Android swapchain dimensions to `max_texture_dimension_2d`, and falls back cleanly to the compact boot atlas instead of exiting.",
+              "- **Launcher Stability & Auto-Close Prevention:** Prevents transient `Native window unavailable` / surface-reinit events in `Launcher::resumed()` from exiting the launcher, catches launcher-frame/tick unwind panics so they recover instead of triggering `ProcessExitGuard`, guards `WallpaperPlayer` `MediaPlayer.start()` against `IllegalStateException`, and throttles per-frame JNI display-rotation queries.",
               "- **Signed Release Builds:** Signed v1/v2/v3 with the permanent Volt Plus release certificate, `REQUEST_INSTALL_PACKAGES` removed, and SHA-256 checksums included in `SHA256SUMS.txt`.",
               "",
               "### SHA-256 Checksums",
@@ -449,24 +448,24 @@ jobs:
           ])
           Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
           PY
-      - name: Publish GitHub Release v1.1
+      - name: Publish GitHub Release v1.1.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload v1.1 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit v1.1 \
+          if gh release view v1.1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v1.1.1 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit v1.1.1 \
               --latest \
-              --title "Volt Launcher Plus 1.1" \
+              --title "Volt Launcher Plus 1.1.1" \
               --notes-file release-notes.md \
               --draft=false \
               --prerelease=false \
               --repo "$GITHUB_REPOSITORY"
           else
-            gh release create v1.1 release-assets/* \
+            gh release create v1.1.1 release-assets/* \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "Volt Launcher Plus 1.1" \
+              --title "Volt Launcher Plus 1.1.1" \
               --notes-file release-notes.md \
               --repo "$GITHUB_REPOSITORY"
           fi

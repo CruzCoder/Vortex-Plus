@@ -1489,7 +1489,15 @@ impl Launcher {
             self.catalog.config.theme.resolve()
         };
         horizon_client::ui_theme::set_active_theme(launcher_theme);
-        let result = self.draw_pages_with(&mut r, &gui);
+        let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.draw_pages_with(&mut r, &gui)
+        })) {
+            Ok(res) => res,
+            Err(_) => {
+                horizon_client::ui_theme::reset_atlas();
+                Err("Recovered from a launcher UI frame panic".into())
+            }
+        };
         horizon_client::ui_theme::set_active_theme(saved_theme);
         if result.is_ok() && self.anim.intro_done && !r.suspended {
             crate::android::first_frame_shown();
@@ -1509,7 +1517,27 @@ impl Launcher {
         let sensitivity = self.catalog.config.scene_gyro_sensitivity.min(300) as f32 / 100.0;
         let motion_ok = sensitivity > 0.0 && !horizon_client::ui_theme::motion::reduced_motion()
             && self.focused && self.control_editor.is_none();
-        let delta = crate::device_runtime::gyro(motion_ok, sensitivity.max(0.1), crate::platform::display_rotation());
+        let rotation = if motion_ok {
+            use std::cell::Cell;
+            thread_local! {
+                static ROT_CACHE: Cell<Option<(std::time::Instant, i32)>> = const { Cell::new(None) };
+            }
+            ROT_CACHE.with(|cache| {
+                let now = std::time::Instant::now();
+                if let Some((at, rot)) = cache.get()
+                    && now.duration_since(at) < std::time::Duration::from_millis(250)
+                {
+                    rot
+                } else {
+                    let rot = crate::platform::display_rotation();
+                    cache.set(Some((now, rot)));
+                    rot
+                }
+            })
+        } else {
+            0
+        };
+        let delta = crate::device_runtime::gyro(motion_ok, sensitivity.max(0.1), rotation);
         for (offset, change) in self.anim.scene_offset.iter_mut().zip(delta) {
             *offset = (*offset + change * 0.018).clamp(-1.0, 1.0);
             if !motion_ok { *offset = 0.0; }

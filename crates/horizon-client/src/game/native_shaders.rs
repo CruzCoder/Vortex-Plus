@@ -118,7 +118,7 @@ fn repair_pack_if_needed(pack: &mut Pack) {
 
 /// Builds a tuned in-memory `.hshader` fallback pack for Android when a desktop-only
 /// OptiFine/Iris `.zip` shader uses unsupported GLSL/compute stages on mobile GPUs.
-pub(super) fn android_fallback_native_shader(name: &str) -> Pack {
+pub(super) fn android_fallback_native_shader(name: &str, with_post: bool) -> Pack {
     use horizon_shader_api::manifest::MANIFEST;
     use std::collections::BTreeMap;
 
@@ -259,10 +259,24 @@ fn post(input: PostInput) -> vec4<f32> {{
 "#
     );
     let title_lit = serde_json::to_string(name).unwrap_or_else(|_| "\"Shader Pack\"".to_owned());
-    let post_section = if with_post {
-        "[[post]]\nfile = \"post.wgsl\"\n\n"
+    let (post_section, vibrance_option) = if with_post {
+        (
+            "[[post]]\nfile = \"post.wgsl\"\n\n",
+            format!(
+                r#"[[options]]
+id = "vibrance"
+name = "Color Vibrance"
+type = "float"
+default = {vibrance:.2}
+min = 0.6
+max = 1.8
+step = 0.02
+
+"#
+            ),
+        )
     } else {
-        ""
+        ("", String::new())
     };
     let manifest = format!(
         r#"schema = 1
@@ -281,16 +295,7 @@ file = "sky.wgsl"
 [material]
 file = "material.wgsl"
 
-{post_section}[[options]]
-id = "vibrance"
-name = "Color Vibrance"
-type = "float"
-default = {vibrance:.2}
-min = 0.6
-max = 1.8
-step = 0.02
-
-[[options]]
+{post_section}{vibrance_option}[[options]]
 id = "water_clarity"
 name = "Water Reflection Strength"
 type = "float"

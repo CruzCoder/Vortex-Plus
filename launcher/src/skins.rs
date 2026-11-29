@@ -185,6 +185,40 @@ pub fn cape_frame_64x32(cape: &image::RgbaImage, frame_index: usize) -> image::R
     out
 }
 
+/// Extracts one cape frame at its native resolution (up to `512×256` for HD 2:1 sheets)
+/// for crisp 3D preview rendering without downscaling HD details to `64×32`.
+pub fn cape_frame_raw(cape: &image::RgbaImage, frame_index: usize) -> image::RgbaImage {
+    let (w, h) = cape.dimensions();
+    if (w, h) == (22, 17) || w <= 64 {
+        return cape_frame_64x32(cape, frame_index);
+    }
+    let frames = cape_frame_count(cape);
+    let idx = frame_index % frames.max(1);
+    let frame_h = if frames > 1 { w / 2 } else { h };
+    let y0 = (idx as u32) * frame_h;
+    if w <= 512 && frame_h == w / 2 {
+        let mut out = image::RgbaImage::new(w, frame_h);
+        for dy in 0..frame_h {
+            let sy = (y0 + dy).min(h.saturating_sub(1));
+            for dx in 0..w {
+                out.put_pixel(dx, dy, *cape.get_pixel(dx, sy));
+            }
+        }
+        return out;
+    }
+    let out_w = 512u32;
+    let out_h = 256u32;
+    let mut out = image::RgbaImage::new(out_w, out_h);
+    for dy in 0..out_h {
+        let sy = (y0 + (dy * frame_h) / out_h).min(h.saturating_sub(1));
+        for dx in 0..out_w {
+            let sx = ((dx * w) / out_w).min(w.saturating_sub(1));
+            out.put_pixel(dx, dy, *cape.get_pixel(sx, sy));
+        }
+    }
+    out
+}
+
 /// A part of the skin copied to the front view: from (x, y), its size, to (x, y), mirrored.
 type Part = (u32, u32, u32, u32, u32, u32, bool);
 

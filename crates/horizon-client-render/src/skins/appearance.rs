@@ -27,6 +27,8 @@ pub struct Appearance {
     pub skin: Option<(Vec<u8>, bool)>,
     pub cape: Option<Vec<u8>>,
     pub cape_frames: Vec<Vec<u8>>,
+    pub cape_hd_size: (u32, u32),
+    pub cape_hd_frames: Vec<Vec<u8>>,
     pub cape_fps: u8,
     pub hide_cape: bool,
     pub wavey_capes: bool,
@@ -340,9 +342,16 @@ pub fn configure(home: &Path) -> Result<(), String> {
     let skin = read("skin")?
         .and_then(|(w, h, rgba)| super::process_legacy_skin(w, h, &rgba))
         .map(|rgba| (rgba, slim));
-    let cape_frames = read("cape")?
-        .and_then(|(w, h, rgba)| super::process_cape_frames(w, h, &rgba))
+    let cape_raw = read("cape")?;
+    let cape_frames = cape_raw
+        .as_ref()
+        .and_then(|(w, h, rgba)| super::process_cape_frames(*w, *h, rgba))
         .unwrap_or_default();
+    let (cape_hd_size, cape_hd_frames) = cape_raw
+        .as_ref()
+        .and_then(|(w, h, rgba)| super::process_cape_frames_hd(*w, *h, rgba))
+        .map(|(w, h, frames)| ((w, h), frames))
+        .unwrap_or(((0, 0), Vec::new()));
     let cape = cape_frames.first().cloned();
     let cape_fps = value["cape_fps"]
         .as_u64()
@@ -369,6 +378,8 @@ pub fn configure(home: &Path) -> Result<(), String> {
         skin,
         cape,
         cape_frames,
+        cape_hd_size,
+        cape_hd_frames,
         cape_fps,
         hide_cape,
         wavey_capes,

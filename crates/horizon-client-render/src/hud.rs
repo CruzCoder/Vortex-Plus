@@ -101,6 +101,8 @@ pub const MINIMAP_SPRITE: &str = "horizon/minimap";
 /// (`skins::SkinSlots`): skins drawn in the last frame keep theirs, and a
 /// skin past them shows the default skin until a slot frees up.
 pub const SKIN_SLOTS: usize = 128;
+/// High-definition 512x256 cape slots (`horizon/hd-cape{N}`) for crisp local HD capes.
+pub const HD_CAPE_SLOTS: usize = 4;
 /// Reused by the visible rows of the classic world selector.
 pub const WORLD_ICON_SLOTS: usize = 32;
 /// Atlas slots for the pack icons on the pack screen, one per icon drawn
@@ -383,6 +385,15 @@ impl HudAtlas {
         // Downloaded skins (game/scoreboard.rs).
         for i in 0..SKIN_SLOTS {
             images.push((format!("horizon/skin{i}"), 64, 64, vec![0; 64 * 64 * 4]));
+        }
+        // High-definition cape slots (512x256 each) for crisp local HD/animated capes.
+        for i in 0..HD_CAPE_SLOTS {
+            images.push((
+                format!("horizon/hd-cape{i}"),
+                512,
+                256,
+                vec![0; 512 * 256 * 4],
+            ));
         }
         for i in 0..TRIM_SLOTS {
             images.push((

@@ -97,6 +97,53 @@ pub fn process_cape_frames(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<V
     }
 }
 
+/// Splits an HD (`width > 64`, 2:1 aspect per frame) static or vertical-strip
+/// animated cape texture into `512x256` RGBA frames for crisp in-game rendering.
+/// Returns `None` for standard `64x32` / `22x17` capes.
+pub fn process_cape_frames_hd(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Option<(u32, u32, Vec<Vec<u8>>)> {
+    let (w, h) = (width as usize, height as usize);
+    if w <= 64 || h == 0 || rgba.len() < w * h * 4 {
+        return None;
+    }
+    let (frame_h, count) = cape_frame_layout(width, height)?;
+    if width % 2 != 0 || frame_h != width / 2 {
+        return None;
+    }
+    let fh = frame_h as usize;
+    let frame_bytes = w * fh * 4;
+    const OUT_W: usize = 512;
+    const OUT_H: usize = 256;
+    let mut frames = Vec::with_capacity(count);
+    for idx in 0..count {
+        let start = idx * frame_bytes;
+        let end = start + frame_bytes;
+        if end > rgba.len() {
+            break;
+        }
+        let src = &rgba[start..end];
+        let mut out = vec![0u8; OUT_W * OUT_H * 4];
+        for y in 0..OUT_H {
+            let sy = (y * fh) / OUT_H;
+            for x in 0..OUT_W {
+                let sx = (x * w) / OUT_W;
+                let s = (sy * w + sx) * 4;
+                let d = (y * OUT_W + x) * 4;
+                out[d..d + 4].copy_from_slice(&src[s..s + 4]);
+            }
+        }
+        frames.push(out);
+    }
+    if frames.is_empty() {
+        None
+    } else {
+        Some((OUT_W as u32, OUT_H as u32, frames))
+    }
+}
+
 /// A cape in a 64x64 skin slot: the 64x32 picture (or the older 22x17,
 /// which has the same layout) in its top half. Vanilla draws a cape of any
 /// size; a larger one is scaled down to 64x32 here. For vertical animated

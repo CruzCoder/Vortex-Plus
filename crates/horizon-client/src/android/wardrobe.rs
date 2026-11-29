@@ -726,14 +726,18 @@ impl Wardrobe {
                 let count = skins::cape_frame_count(&c).max(1);
                 (0..count)
                     .filter_map(|i| {
-                        let frame = skins::cape_frame_64x32(&c, i);
-                        horizon_core::player_texture::process_cape(
-                            frame.width(),
-                            frame.height(),
-                            frame.as_raw(),
-                        )
-                        .and_then(|bytes| image::RgbaImage::from_raw(64, 64, bytes))
-                        .map(Arc::new)
+                        let raw = skins::cape_frame_raw(&c, i);
+                        if raw.width() > 64 {
+                            Some(Arc::new(raw))
+                        } else {
+                            horizon_core::player_texture::process_cape(
+                                raw.width(),
+                                raw.height(),
+                                raw.as_raw(),
+                            )
+                            .and_then(|bytes| image::RgbaImage::from_raw(64, 64, bytes))
+                            .map(Arc::new)
+                        }
                     })
                     .collect::<Vec<_>>()
             })

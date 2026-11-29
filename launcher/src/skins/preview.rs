@@ -230,6 +230,27 @@ impl Raster {
         inflate: f32,
         reverse_depth: bool,
     ) {
+        self.cuboid_scaled(
+            texture,
+            center,
+            dimensions,
+            uv,
+            [1.0, 1.0],
+            inflate,
+            reverse_depth,
+        );
+    }
+
+    fn cuboid_scaled(
+        &mut self,
+        texture: &RgbaImage,
+        center: [f32; 3],
+        dimensions: [f32; 3],
+        uv: [f32; 2],
+        uv_scale: [f32; 2],
+        inflate: f32,
+        reverse_depth: bool,
+    ) {
         let [w, h, d] = dimensions;
         let [cx, cy, cz] = center;
         let (x0, x1) = (cx - w / 2.0 - inflate, cx + w / 2.0 + inflate);
@@ -276,8 +297,11 @@ impl Raster {
                 }
             }
         }
+        let [su, sv] = uv_scale;
         for (points, [u, v, w, h], light) in faces {
             let points = points.map(|p| self.project(p));
+            let (u, w) = (u * su, w * su);
+            let (v, h) = (v * sv, h * sv);
             let uv = [[u, v], [u + w, v], [u + w, v + h], [u, v + h]];
             for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
                 self.triangle(
@@ -290,9 +314,19 @@ impl Raster {
         }
     }
 
+    fn cape_uv_scale(texture: &RgbaImage) -> [f32; 2] {
+        let (w, h) = texture.dimensions();
+        if w == 64 && h == 64 {
+            [1.0, 1.0]
+        } else {
+            [(w as f32 / 64.0).max(1.0), (h as f32 / 32.0).max(1.0)]
+        }
+    }
+
     fn wavey_cape(&mut self, texture: &RgbaImage, time_sec: f32) {
         // 8-slice curved cloth profile for fast smooth interactive previewing.
         const SLICES: usize = 8;
+        let [su, sv] = Self::cape_uv_scale(texture);
         let (x0, x1) = (-5.0_f32, 5.0_f32);
         let z_front = 2.5_f32;
         let z_back = 3.5_f32;
@@ -306,8 +340,9 @@ impl Raster {
         };
         let mut emit_quad = |pts: [[f32; 3]; 4], uvs: [[f32; 2]; 4], light: f32| {
             let proj = pts.map(|p| self.project(p));
+            let scaled = uvs.map(|[u, v]| [u * su, v * sv]);
             for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
-                self.triangle([proj[a], proj[b], proj[c]], [uvs[a], uvs[b], uvs[c]], texture, light);
+                self.triangle([proj[a], proj[b], proj[c]], [scaled[a], scaled[b], scaled[c]], texture, light);
             }
         };
         for i in 0..SLICES {
@@ -391,12 +426,15 @@ pub fn render_styled(
     )
     .and_then(|bytes| RgbaImage::from_raw(64, 64, bytes));
     let skin = normalized.as_ref().unwrap_or(skin);
-    let cape_image = cape
-        .map(|image| super::cape_frame_64x32(image, cape_frame_index))
-        .and_then(|norm| {
-            horizon_core::player_texture::process_cape(norm.width(), norm.height(), norm.as_raw())
-        })
-        .and_then(|bytes| RgbaImage::from_raw(64, 64, bytes));
+    let cape_image = cape.and_then(|image| {
+        let raw = super::cape_frame_raw(image, cape_frame_index);
+        if raw.width() > 64 {
+            Some(raw)
+        } else {
+            horizon_core::player_texture::process_cape(raw.width(), raw.height(), raw.as_raw())
+                .and_then(|bytes| RgbaImage::from_raw(64, 64, bytes))
+        }
+    });
     render_prepared(
         skin,
         cape_image.as_ref(),
@@ -480,11 +518,13 @@ pub fn render_prepared(
         if wavey {
             raster.wavey_cape(cape, time_sec);
         } else {
-            raster.cuboid(
+            let uv_scale = Raster::cape_uv_scale(cape);
+            raster.cuboid_scaled(
                 cape,
                 [0.0, 16.0, 3.0],
                 [10.0, 16.0, 1.0],
                 [0.0, 0.0],
+                uv_scale,
                 0.0,
                 true,
             );

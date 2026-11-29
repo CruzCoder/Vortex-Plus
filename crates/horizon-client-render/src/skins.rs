@@ -5,7 +5,8 @@
 
 pub mod appearance;
 pub use horizon_core::player_texture::{
-    is_valid_cape_dimensions, process_cape, process_cape_frames, process_legacy_skin,
+    is_valid_cape_dimensions, process_cape, process_cape_frames, process_cape_frames_hd,
+    process_legacy_skin,
 };
 
 /// `Property.hasSignature` and the services key check, as authlib's

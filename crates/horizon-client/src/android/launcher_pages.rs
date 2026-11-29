@@ -11289,7 +11289,7 @@ impl Launcher {
                 .into();
             }
             Some(Action::Discord) => {
-                self.catalog.status = if crate::platform::open_url("https://discord.gg/WsBxGsKyhU")
+                self.catalog.status = if crate::platform::open_url("https://discord.gg/pSVVJ7PbrJ")
                 {
                     "Discord opened in browser."
                 } else {

@@ -167,6 +167,7 @@ impl Default for Config {
             max_fps_unlocked_v2: true,
             max_fps_unlocked_v3: true,
             theme: horizon_client::ui_theme::LauncherThemeConfig::default(),
+            use_wallpaper_background: true,
             scene_gyro_sensitivity: default_scene_gyro(),
             wallpaper_index: None,
             custom_wallpaper_path: None,

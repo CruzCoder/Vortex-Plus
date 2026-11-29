@@ -818,14 +818,10 @@ impl TouchUi {
             return false;
         }
         match controls.settings.control_style {
-            crate::touch::ControlStyle::Mcpe => {
-                if in_menu {
-                    return true;
-                }
-                let mcpe_visible = controls.mcpe_controls_visible(false, hide_gui, touch_active);
-                !mcpe_visible || !captured || self.goy_in_game_mouse
+            crate::touch::ControlStyle::Mcpe | crate::touch::ControlStyle::GoyControl => {
+                let _ = (hide_gui, touch_active, captured);
+                in_menu || self.goy_in_game_mouse
             }
-            crate::touch::ControlStyle::GoyControl => in_menu || self.goy_in_game_mouse,
         }
     }
 
@@ -11795,10 +11791,15 @@ mod tests {
         assert!(!ui.compute_virtual_mouse_visibility(&controls, true, false, true, false));
         controls.settings.virtual_mouse_enabled = true;
 
-        // MCPE mode: hidden when MCPE gameplay controls are visible, visible when hidden (menus / F1)
+        // MCPE mode: hidden during gameplay (even when HUD or touch controls are hidden or
+        // Android `captured` is false), visible in menus or when toggled in-game.
         assert!(!ui.compute_virtual_mouse_visibility(&controls, false, false, true, true));
+        assert!(!ui.compute_virtual_mouse_visibility(&controls, false, false, false, false));
+        assert!(!ui.compute_virtual_mouse_visibility(&controls, false, true, true, true));
         assert!(ui.compute_virtual_mouse_visibility(&controls, true, false, true, false));
-        assert!(ui.compute_virtual_mouse_visibility(&controls, false, true, true, true));
+        ui.goy_in_game_mouse = true;
+        assert!(ui.compute_virtual_mouse_visibility(&controls, false, false, true, false));
+        ui.goy_in_game_mouse = false;
 
         // Control Editor open: game cursor is ALWAYS hidden over the Control Editor
         controls.open_editor();

@@ -427,7 +427,7 @@ jobs:
           shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
 
           notes = "\n".join([
-              "## Volt Launcher Plus 1.0",
+              "## Volt Launcher Plus 1.1",
               "",
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
               "",
@@ -436,13 +436,11 @@ jobs:
               "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
               "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
               "",
-              "### Highlights in v1.0",
-              "- **Launcher & Themes:** Greenhouse default theme, 39 live wallpapers, custom video wallpapers, Dashboard Hide UI toggle, and Settings -> About",
-              "- **Rendering & Shaders:** Vulkan & GLES 3.0 renderer with Volt+ Extras (78+ mods), Volt Graphics, and hardened Android shader packs",
-              "- **Skins & Capes:** Skin Online browser, 3D Wardrobe studio, Wavey Capes, and `256x128` HD animated Exclusives capes",
-              "- **Controls & Recording:** Controls Studio (Pojav/Zalith/FCL JSON import), mouse customization, Replay Mod (`.mcpr` + MP4 export), and Gameplay Recorder",
-              "- **Multiplayer & Audio:** Built-in VPN tunnels, unlimited mod imports, Internet Music player, and Discord Rich Presence",
-              "- **Clean Permissions & Verification:** Signed v1/v2/v3 with the permanent Volt Plus release certificate, `REQUEST_INSTALL_PACKAGES` removed, and SHA-256 checksums included in `SHA256SUMS.txt`.",
+              "### Highlights in v1.1",
+              "- **Vulkan Startup Stability Fix:** Eliminates split-second launcher crashes on ARM Mali / Immortalis GPUs (e.g. Vivo Y18i, Infinix Smart 8, Realme GT 7) by removing redundant swapchain `MUTABLE_FORMAT` flags, clamping frame latency to surface limits, stopping fake `Immediate`->`Mailbox` fallback, pacing the launcher loop, and adding automatic OpenGL ES fallback after repeated Vulkan startup failures",
+              "- **Working Launcher Theme & Background Customization:** Settings -> Theme presets, Dark/Light mode, custom accent/background/gradient colors, Horizon/Nightly/Custom GIF backgrounds, UI Opacity, and a 1-tap Live BG toggle now apply directly across the launcher UI and background",
+              "- **Clean Gameplay Without Stray Mouse Cursor:** Fixes the virtual/OS mouse pointer appearing during active gameplay in MCPE mode (including when hiding HUD/touch controls, on uncaptured Android frames, or when pressing hardware volume/system keys)",
+              "- **Signed Release Builds:** Signed v1/v2/v3 with the permanent Volt Plus release certificate, `REQUEST_INSTALL_PACKAGES` removed, and SHA-256 checksums included in `SHA256SUMS.txt`.",
               "",
               "### SHA-256 Checksums",
               "```",
@@ -451,24 +449,24 @@ jobs:
           ])
           Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
           PY
-      - name: Publish GitHub Release v1.0
+      - name: Publish GitHub Release v1.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload v1.0 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit v1.0 \
+          if gh release view v1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v1.1 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit v1.1 \
               --latest \
-              --title "Volt Launcher Plus 1.0" \
+              --title "Volt Launcher Plus 1.1" \
               --notes-file release-notes.md \
               --draft=false \
               --prerelease=false \
               --repo "$GITHUB_REPOSITORY"
           else
-            gh release create v1.0 release-assets/* \
+            gh release create v1.1 release-assets/* \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "Volt Launcher Plus 1.0" \
+              --title "Volt Launcher Plus 1.1" \
               --notes-file release-notes.md \
               --repo "$GITHUB_REPOSITORY"
           fi

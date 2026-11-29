@@ -110,6 +110,8 @@ pub struct Config {
     pub max_fps_unlocked_v3: bool,
     #[serde(default)]
     pub theme: horizon_client::ui_theme::LauncherThemeConfig,
+    #[serde(default = "default_true")]
+    pub use_wallpaper_background: bool,
     #[serde(default = "default_scene_gyro")]
     pub scene_gyro_sensitivity: u32,
     #[serde(default)]
@@ -3816,6 +3818,19 @@ impl Catalog {
         );
         if is_theme_field {
             self.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
+            if matches!(
+                self.editing,
+                Some(
+                    "theme_bg"
+                        | "theme_surface"
+                        | "theme_grad_start"
+                        | "theme_grad_mid"
+                        | "theme_grad_end"
+                )
+            ) {
+                self.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+            }
         }
         let field = match self.editing {
             Some("name") => &mut self.config.name,

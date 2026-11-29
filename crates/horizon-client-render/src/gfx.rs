@@ -2064,7 +2064,12 @@ impl Renderer {
                 config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
             }
             config.format = surface_format(&caps.formats, config.format);
-            config.view_formats = vec![config.format.remove_srgb_suffix()];
+            let linear_format = config.format.remove_srgb_suffix();
+            config.view_formats = if linear_format != config.format {
+                vec![linear_format]
+            } else {
+                Vec::new()
+            };
             // Screenshots copy the presented frame back from the swapchain.
             if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
                 config.usage |= wgpu::TextureUsages::COPY_SRC;
@@ -2077,8 +2082,6 @@ impl Renderer {
                     if cfg!(target_os = "android") {
                         if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
                             wgpu::PresentMode::Immediate
-                        } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-                            wgpu::PresentMode::Mailbox
                         } else {
                             wgpu::PresentMode::Fifo
                         }
@@ -2094,16 +2097,35 @@ impl Renderer {
                     config.width, config.height, config.format, config.present_mode
                 ));
             }
-            let presentation = config.clone();
+            let mut presentation = config.clone();
             #[cfg(target_os = "android")]
-            let presentation = {
-                let mut presentation = presentation;
+            {
                 let physical = window.outer_size();
                 presentation.width = physical.width.max(1);
                 presentation.height = physical.height.max(1);
-                presentation
-            };
-            surface.configure(&device, &presentation);
+            }
+            if let Err(err) = Self::configure(&device, surface, &presentation, None, &device_lost) {
+                log::warn!(
+                    "Horizon renderer: initial surface configure failed ({err}); falling back to safe Fifo defaults"
+                );
+                config.present_mode = wgpu::PresentMode::Fifo;
+                config.desired_maximum_frame_latency = 2;
+                config.view_formats.clear();
+                if let Some(&fallback_alpha) = caps.alpha_modes.first() {
+                    config.alpha_mode = fallback_alpha;
+                }
+                presentation.present_mode = config.present_mode;
+                presentation.desired_maximum_frame_latency = config.desired_maximum_frame_latency;
+                presentation.view_formats.clear();
+                presentation.alpha_mode = config.alpha_mode;
+                if let Err(fallback_err) =
+                    Self::configure(&device, surface, &presentation, None, &device_lost)
+                {
+                    log::warn!(
+                        "Horizon renderer: safe surface configure also failed ({fallback_err}); will retry on frame"
+                    );
+                }
+            }
             let hdr_output = hdr::output(&caps);
             crate::graphics::offer_hdr(hdr_output.is_some());
             if previous.is_none() {
@@ -2131,7 +2153,7 @@ impl Renderer {
                 present_mode: wgpu::PresentMode::Immediate,
                 desired_maximum_frame_latency: 2,
                 alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-                view_formats: vec![format],
+                view_formats: Vec::new(),
                 color_space: wgpu::SurfaceColorSpace::default(),
             };
             (config, Vec::new(), None)
@@ -4805,7 +4827,11 @@ impl Renderer {
             Some(PresentMode::Immediate) => wgpu::PresentMode::Immediate,
             _ => wgpu::PresentMode::Fifo,
         };
-        let desired_latency = if vsync { 2 } else { 3 };
+        let desired_latency = if vsync || cfg!(target_os = "android") {
+            2
+        } else {
+            3
+        };
         if self.config.present_mode != mode
             || self.config.desired_maximum_frame_latency != desired_latency
         {
@@ -5527,7 +5553,26 @@ impl Renderer {
                     );
                 }
                 Err(e) => {
-                    log::warn!("Horizon renderer: the window surface did not configure ({e})");
+                    log::warn!("Horizon renderer: the window surface did not configure ({e}); retrying safe Fifo config");
+                    let mut fallback = sc;
+                    fallback.present_mode = wgpu::PresentMode::Fifo;
+                    fallback.desired_maximum_frame_latency =
+                        fallback.desired_maximum_frame_latency.min(2).max(1);
+                    fallback.view_formats.clear();
+                    if Self::configure(
+                        &self.device,
+                        surface,
+                        &fallback,
+                        self.hdr.as_ref(),
+                        &self.device_lost,
+                    )
+                    .is_ok()
+                    {
+                        self.surface_extent.store(
+                            (u64::from(fallback.width) << 32) | u64::from(fallback.height),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                    }
                 }
             }
         }
@@ -5569,7 +5614,12 @@ impl Renderer {
         }
         if let Some(hdr) = &self.hdr {
             config.format = hdr.output.format();
-            config.view_formats = vec![hdr.output.format()];
+            let linear_hdr = hdr.output.format().remove_srgb_suffix();
+            config.view_formats = if linear_hdr != config.format {
+                vec![linear_hdr]
+            } else {
+                Vec::new()
+            };
             config.color_space = hdr.output.color_space();
             config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         }

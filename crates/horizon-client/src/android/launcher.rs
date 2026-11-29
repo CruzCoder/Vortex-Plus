@@ -131,6 +131,11 @@ pub(super) struct Launcher {
 
 impl Launcher {
     fn start_wallpaper(&mut self) {
+        if !self.catalog.config.use_wallpaper_background {
+            crate::native_ime::wallpaper_stop();
+            self.wallpaper_has_frame = false;
+            return;
+        }
         self.custom_poster_dirty = true;
         self.bg_poster_dirty = true;
         if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
@@ -346,6 +351,7 @@ impl Launcher {
             self.wallpaper_preview_palettes[i] = palette;
         }
         self.catalog.config.wallpaper_index = Some(i);
+        self.catalog.config.use_wallpaper_background = true;
         self.wallpaper_has_frame = false;
         self.catalog.config.save(&self.home)?;
         if let Some((base, accent)) = self.wallpaper_preview_palettes[i] {
@@ -536,16 +542,27 @@ impl Launcher {
             }
         }
         horizon_client::android_runtime::graphics_startup::configure(home.clone());
-        if horizon_client::android_runtime::graphics_startup::recover(&home) {
-            catalog.config.renderer = crate::catalog::RendererMode::VulkanCompatibility;
-            if let Err(error) = catalog.config.save(&home) {
-                log::warn!("Could not save graphics recovery choice: {error}");
+        match horizon_client::android_runtime::graphics_startup::recover_action(&home) {
+            horizon_client::android_runtime::graphics_startup::RecoveryAction::None => {}
+            horizon_client::android_runtime::graphics_startup::RecoveryAction::VulkanCompatibility => {
+                catalog.config.renderer = crate::catalog::RendererMode::VulkanCompatibility;
+                if let Err(error) = catalog.config.save(&home) {
+                    log::warn!("Could not save graphics recovery choice: {error}");
+                }
+                catalog.status = "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.".into();
             }
-            catalog.status = "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.".into();
+            horizon_client::android_runtime::graphics_startup::RecoveryAction::OpenGlFallback => {
+                catalog.config.renderer = crate::catalog::RendererMode::OpenGl;
+                if let Err(error) = catalog.config.save(&home) {
+                    log::warn!("Could not save graphics recovery choice: {error}");
+                }
+                catalog.status = "Vulkan startup was interrupted repeatedly on this GPU. Switched to OpenGL ES for stability; you can change Rendering mode in Settings.".into();
+            }
         }
         crate::configure_input_mode(catalog.config.input_host);
         crate::device_runtime::configure(catalog.config.device);
         catalog.config.apply_experimental_to_game(&home);
+        horizon_client::ui_theme::set_active_theme(catalog.config.theme.resolve());
         horizon_client::ui_theme::set_ui_scale_percent(catalog.config.ui_scale_percent);
         horizon_client::ui_theme::motion::set_launcher_animations_disabled(
             catalog.config.disable_launcher_animations,
@@ -965,15 +982,7 @@ impl Launcher {
             )),
         };
         renderer.set_loading_ui(&gui.atlas, gui.panorama.as_ref())?;
-        let uncapped = self.catalog.config.max_fps_mode && !self.catalog.config.battery_perf_mode;
-        renderer.set_present_mode(
-            !uncapped,
-            if uncapped {
-                horizon_client::graphics::PresentMode::Immediate
-            } else {
-                horizon_client::graphics::PresentMode::Fifo
-            },
-        );
+        renderer.set_present_mode(true, horizon_client::graphics::PresentMode::Fifo);
         self.renderer = Some(renderer);
         self.window = Some(window);
         self.gui = Some(gui);
@@ -1737,7 +1746,9 @@ impl ApplicationHandler for Launcher {
         } else if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
             && !self.catalog.config.battery_perf_mode
         {
-            events.set_control_flow(ControlFlow::Poll);
+            events.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(8),
+            ));
         } else {
             let frame_ms = if self.worker.is_some()
                 || self.wallpaper_worker.is_some()

@@ -171,17 +171,10 @@ impl Surface for NativeSurface {
             maximum_frame_latency: (caps.min_image_count - 1)..=(max_image_count - 1), // Note this can't underflow since both `min_image_count` is at least one and we already patched `max_image_count`.
             current_extent,
             usage: conv::map_vk_image_usage(caps.supported_usage_flags),
-            present_modes: {
-                let mut modes: Vec<wgt::PresentMode> = raw_present_modes
-                    .into_iter()
-                    .flat_map(conv::map_vk_present_mode)
-                    .collect();
-                #[cfg(target_os = "android")]
-                if !modes.contains(&wgt::PresentMode::Immediate) {
-                    modes.push(wgt::PresentMode::Immediate);
-                }
-                modes
-            },
+            present_modes: raw_present_modes
+                .into_iter()
+                .flat_map(conv::map_vk_present_mode)
+                .collect(),
             composite_alpha_modes: conv::map_vk_composite_alpha(caps.supported_composite_alpha),
         })
     }
@@ -205,55 +198,59 @@ impl Surface for NativeSurface {
         let original_format = device.shared.private_caps.map_texture_format(config.format);
         let mut raw_flags = vk::SwapchainCreateFlagsKHR::empty();
         let mut raw_view_formats: Vec<vk::Format> = vec![];
-        if !config.view_formats.is_empty() {
+        if config.view_formats.iter().any(|f| *f != config.format) {
             raw_flags |= vk::SwapchainCreateFlagsKHR::MUTABLE_FORMAT;
             raw_view_formats = config
                 .view_formats
                 .iter()
                 .map(|f| device.shared.private_caps.map_texture_format(*f))
                 .collect();
-            raw_view_formats.push(original_format);
+            if !raw_view_formats.contains(&original_format) {
+                raw_view_formats.push(original_format);
+            }
         }
 
         #[cfg(target_os = "android")]
         let (min_image_count, vk_present_mode) = {
             let mut mode = conv::map_present_mode(config.present_mode);
             let mut count = config.maximum_frame_latency + 1;
+            let supported = unsafe {
+                self.functor.get_physical_device_surface_present_modes(
+                    device.shared.physical_device,
+                    self.raw,
+                )
+            }
+            .unwrap_or_default();
             if matches!(
                 config.present_mode,
                 wgt::PresentMode::Immediate | wgt::PresentMode::Mailbox
             ) {
-                let supported = unsafe {
-                    self.functor.get_physical_device_surface_present_modes(
-                        device.shared.physical_device,
-                        self.raw,
-                    )
-                }
-                .unwrap_or_default();
                 if config.present_mode == wgt::PresentMode::Immediate
                     && supported.contains(&vk::PresentModeKHR::IMMEDIATE)
                 {
                     mode = vk::PresentModeKHR::IMMEDIATE;
-                } else if supported.contains(&vk::PresentModeKHR::MAILBOX) {
+                } else if config.present_mode == wgt::PresentMode::Mailbox
+                    && supported.contains(&vk::PresentModeKHR::MAILBOX)
+                {
                     mode = vk::PresentModeKHR::MAILBOX;
-                } else if supported.contains(&vk::PresentModeKHR::IMMEDIATE) {
-                    mode = vk::PresentModeKHR::IMMEDIATE;
                 } else if supported.contains(&vk::PresentModeKHR::FIFO_RELAXED) {
                     mode = vk::PresentModeKHR::FIFO_RELAXED;
                 } else {
                     mode = vk::PresentModeKHR::FIFO;
                 }
                 count = count.max(3);
-                if let Ok(caps) = unsafe {
-                    self.functor.get_physical_device_surface_capabilities(
-                        device.shared.physical_device,
-                        self.raw,
-                    )
-                } {
-                    count = count.max(caps.min_image_count);
-                    if caps.max_image_count > 0 {
-                        count = count.min(caps.max_image_count);
-                    }
+            } else if !supported.is_empty() && !supported.contains(&mode) {
+                mode = vk::PresentModeKHR::FIFO;
+            }
+            if let Ok(caps) = unsafe {
+                self.functor.get_physical_device_surface_capabilities(
+                    device.shared.physical_device,
+                    self.raw,
+                )
+            } {
+                count = count.max(caps.min_image_count);
+                if caps.max_image_count > 0 {
+                    count = count.min(caps.max_image_count);
                 }
             }
             (count, mode)

@@ -7772,6 +7772,8 @@ impl Game<'_> {
         if !self.keyboard_mouse {
             self.captured = false;
             self.os_mouse_captured = false;
+            #[cfg(target_os = "android")]
+            crate::platform::hide_os_pointer();
             return;
         }
         if capture && !self.captured && !cfg!(target_os = "macos") {
@@ -15395,7 +15397,8 @@ impl Game<'_> {
             // and strictly underneath our touch controls and floating menu overlays.
             #[cfg(target_os = "android")]
             if self.pad.touch_ui.virtual_mouse
-                || (!self.captured && (crate::keyboard_mouse_input() || self.volt_jei_visible()))
+                || (self.volt_jei_visible() && !self.captured)
+                || (self.pad_in_menu() && !self.captured && crate::keyboard_mouse_input())
             {
                 horizon_client::touch_ui::draw_pointer_styled(
                     &mut hud,
@@ -16865,15 +16868,34 @@ impl Game<'_> {
             return;
         }
         #[cfg(target_os = "android")]
-        if let WindowEvent::KeyboardInput { event, .. } = &event
+        if let WindowEvent::KeyboardInput {
+            device_id,
+            event,
+            is_synthetic,
+        } = &event
             && let PhysicalKey::Code(key) = event.physical_key
         {
-            let _ = horizon_client::android_runtime::note_input(
-                horizon_client::android_gamepad::InputMode::KeyboardMouse,
-            );
-            crate::touch_input(false);
-            if self.pad.touch_ui.virtual_mouse {
-                self.android_sync_pointer();
+            let is_system_or_virtual = *is_synthetic
+                || winit::platform::android::native_device_id(*device_id) <= 0
+                || matches!(
+                    key,
+                    KeyCode::AudioVolumeUp
+                        | KeyCode::AudioVolumeDown
+                        | KeyCode::AudioVolumeMute
+                        | KeyCode::BrowserBack
+                        | KeyCode::MediaPlayPause
+                        | KeyCode::MediaStop
+                        | KeyCode::MediaTrackNext
+                        | KeyCode::MediaTrackPrevious
+                );
+            if !is_system_or_virtual && event.state == ElementState::Pressed {
+                let _ = horizon_client::android_runtime::note_input(
+                    horizon_client::android_gamepad::InputMode::KeyboardMouse,
+                );
+                crate::touch_input(false);
+                if self.pad.touch_ui.virtual_mouse {
+                    self.android_sync_pointer();
+                }
             }
             if event.state == ElementState::Pressed {
                 self.pad.hardware_keys.insert(key);
@@ -16918,7 +16940,20 @@ impl Game<'_> {
                 event,
                 is_synthetic: false,
             } if event.state == ElementState::Pressed
-                && winit::platform::android::native_device_id(*device_id) > 0 =>
+                && winit::platform::android::native_device_id(*device_id) > 0
+                && !matches!(
+                    event.physical_key,
+                    PhysicalKey::Code(
+                        KeyCode::AudioVolumeUp
+                            | KeyCode::AudioVolumeDown
+                            | KeyCode::AudioVolumeMute
+                            | KeyCode::BrowserBack
+                            | KeyCode::MediaPlayPause
+                            | KeyCode::MediaStop
+                            | KeyCode::MediaTrackNext
+                            | KeyCode::MediaTrackPrevious
+                    )
+                ) =>
             {
                 crate::touch_input(false);
                 if self.pad.touch_ui.virtual_mouse {

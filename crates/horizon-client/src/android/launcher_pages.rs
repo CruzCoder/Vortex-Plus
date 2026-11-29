@@ -579,6 +579,7 @@ pub(super) enum Action {
     SelectBgSwatch(u32),
     SelectGradStartSwatch(u32),
     SelectGradEndSwatch(u32),
+    ToggleWallpaperBackground,
     ResetTheme,
     // Intro & Installed / File Manager actions
     SkipIntro,
@@ -1382,70 +1383,22 @@ impl Launcher {
             self.renderer = Some(r);
             return Ok(());
         };
-        // Scope the glass palette to the launcher; game screens keep the user's theme.
+        // Scope the user's configured theme to the launcher; game screens restore `saved_theme`.
         let saved_theme = horizon_client::ui_theme::active_theme();
-        let ui_opacity = self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0);
-        let scale_a = |base: u8, min_a: u8| -> u8 {
-            ((f32::from(base) * ui_opacity).round() as u32)
-                .clamp(u32::from(min_a), 255) as u8
-        };
-        let fg_a = ((255.0 * (0.45 + 0.55 * ui_opacity)).round() as u32).clamp(90, 255) as u8;
-        let mut glass = saved_theme;
-        glass.is_light = false;
-        glass.ui_opacity = ui_opacity;
-        glass.bg_solid = color::hex(0x151922, scale_a(235, 16));
-        glass.sidebar_bg = color::hex(0x10151c, scale_a(205, 16));
-        glass.header_bg = color::hex(0x151922, scale_a(205, 16));
-        glass.surface = color::hex(0x151922, scale_a(175, 16));
-        glass.surface_dim = color::hex(0x10151c, scale_a(155, 14));
-        glass.surface_bright = color::hex(0x3a4251, scale_a(185, 18));
-        glass.surface_selected = color::hex(0xaaa0c8, scale_a(155, 18));
-        glass.border = color::hex(0xe5dbf5, scale_a(155, 24));
-        glass.border_strong = color::hex(0xfaf5ff, scale_a(205, 42));
-        glass.accent = color::hex(0xc7b9df, fg_a);
-        glass.accent_soft = color::hex(0xaaa0c8, scale_a(130, 14));
-        glass.on_accent = color::hex(0x181321, fg_a);
-        glass.accent_text = color::hex(0xeee6ff, fg_a);
-        glass.text_primary = color::hex(0xffffff, fg_a);
-        glass.text_muted = color::hex(0xd9d3e5, fg_a);
-        if let Some([r, g, b]) = self.wallpaper_color {
-            let [ar, ag, ab] = self.wallpaper_accent.unwrap_or([r, g, b]);
-            let rgb = |r: u8, g: u8, b: u8| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
-            let mix = |a: u8, b: u8, num: u16, den: u16| -> u8 {
-                ((u16::from(a) * (den - num) + u16::from(b) * num) / den).min(255) as u8
-            };
-            // Blend base scene mood with vibrant accent for rich Material You dark glass surfaces.
-            let surf = [mix(r, ar, 28, 100), mix(g, ag, 28, 100), mix(b, ab, 28, 100)];
-            let dark = |v: u8| (u16::from(v) * 18 / 100 + 11).min(78) as u8;
-            let deeper = |v: u8| (u16::from(v) * 14 / 100 + 8).min(64) as u8;
-            let medium = |v: u8| (u16::from(v) * 58 / 100 + 44).min(215) as u8;
-            let bright = |v: u8| (u16::from(v) * 58 / 100 + 108).min(250) as u8;
-            let accent_rgb_tuple = (bright(ar), bright(ag), bright(ab));
-            let accent_hex = rgb(accent_rgb_tuple.0, accent_rgb_tuple.1, accent_rgb_tuple.2);
-            let accent_luma = u16::from(accent_rgb_tuple.0) * 3
-                + u16::from(accent_rgb_tuple.1) * 6
-                + u16::from(accent_rgb_tuple.2);
-            let muted_hex = rgb(
-                mix(220, accent_rgb_tuple.0, 24, 100),
-                mix(216, accent_rgb_tuple.1, 24, 100),
-                mix(232, accent_rgb_tuple.2, 24, 100),
-            );
-            glass.bg_solid = color::hex(rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])), scale_a(236, 16));
-            glass.sidebar_bg = color::hex(rgb(deeper(surf[0]), deeper(surf[1]), deeper(surf[2])), scale_a(212, 16));
-            glass.header_bg = color::hex(rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])), scale_a(212, 16));
-            glass.surface = color::hex(rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])), scale_a(188, 16));
-            glass.surface_dim = color::hex(rgb(deeper(surf[0]), deeper(surf[1]), deeper(surf[2])), scale_a(168, 14));
-            glass.surface_bright = color::hex(rgb(medium(ar), medium(ag), medium(ab)), scale_a(185, 18));
-            glass.surface_selected = color::hex(rgb(medium(ar), medium(ag), medium(ab)), scale_a(175, 18));
-            glass.border = color::hex(accent_hex, scale_a(165, 24));
-            glass.border_strong = color::hex(accent_hex, scale_a(225, 42));
-            glass.accent = color::hex(accent_hex, fg_a);
-            glass.accent_soft = color::hex(rgb(medium(ar), medium(ag), medium(ab)), scale_a(145, 14));
-            glass.on_accent = color::hex(if accent_luma > 1350 { 0x14101C } else { 0xFFFFFF }, fg_a);
-            glass.accent_text = glass.accent;
-            glass.text_muted = color::hex(muted_hex, fg_a);
+        let mut launcher_theme = self.catalog.config.theme.resolve();
+        if self.catalog.config.use_wallpaper_background {
+            // Keep the live wallpaper gently visible behind Material 3 glass surfaces while
+            // still honoring the user's chosen preset, light/dark mode, accent, and UI opacity.
+            launcher_theme.bg_solid = color::with_alpha(launcher_theme.bg_solid, 0.90);
+            launcher_theme.sidebar_bg = color::with_alpha(launcher_theme.sidebar_bg, 0.84);
+            launcher_theme.header_bg = color::with_alpha(launcher_theme.header_bg, 0.84);
+            launcher_theme.surface = color::with_alpha(launcher_theme.surface, 0.78);
+            launcher_theme.surface_dim = color::with_alpha(launcher_theme.surface_dim, 0.72);
+            launcher_theme.surface_bright = color::with_alpha(launcher_theme.surface_bright, 0.84);
+            launcher_theme.surface_selected =
+                color::with_alpha(launcher_theme.surface_selected, 0.82);
         }
-        horizon_client::ui_theme::set_active_theme(glass);
+        horizon_client::ui_theme::set_active_theme(launcher_theme);
         let result = self.draw_pages_with(&mut r, &gui);
         horizon_client::ui_theme::set_active_theme(saved_theme);
         if result.is_ok() && self.anim.intro_done && !r.suspended {
@@ -1456,8 +1409,13 @@ impl Launcher {
         result
     }
 
-    /// The launcher and control editor share the selected live background.
+    /// The launcher and control editor share the selected live background or theme background.
     fn draw_scene_background(&mut self, ui: &mut Ui, w: f32, full_h: f32) {
+        if !self.catalog.config.use_wallpaper_background {
+            let theme = horizon_client::ui_theme::active_theme();
+            ui.draw_theme_background(0.0, 0.0, w, full_h, &theme);
+            return;
+        }
         let sensitivity = self.catalog.config.scene_gyro_sensitivity.min(300) as f32 / 100.0;
         let motion_ok = sensitivity > 0.0 && !horizon_client::ui_theme::motion::reduced_motion()
             && self.focused && self.control_editor.is_none();
@@ -2918,6 +2876,7 @@ impl Launcher {
                     crate::native_ime::wallpaper_stop();
                     self.catalog.config.custom_wallpaper_path = Some(rel);
                     self.catalog.config.custom_wallpaper_is_video = is_video;
+                    self.catalog.config.use_wallpaper_background = true;
                     self.wallpaper_has_frame = false;
                     self.wallpaper_color = None;
                     self.wallpaper_accent = None;
@@ -8668,7 +8627,11 @@ impl Launcher {
                         "{} • {} • {}",
                         theme_cfg.preset.label(),
                         if resolved.is_light { "Light" } else { "Dark" },
-                        theme_cfg.background_mode.label()
+                        if self.catalog.config.use_wallpaper_background {
+                            "Live Wallpaper"
+                        } else {
+                            theme_cfg.background_mode.label()
+                        }
                     );
                     let fit_pt =
                         ui.fit_text(Face::SemiBold, 13.5, &p_title, (inner_w - 190.0).max(80.0));
@@ -8717,7 +8680,7 @@ impl Launcher {
                 }
                 cy += prev_h + 14.0;
 
-                // 2. Appearance Mode (Dark vs Light) & Background Mode (Solid, Gradient, Horizon, Nightly, Custom GIF)
+                // 2. Appearance Mode (Dark vs Light) + Live Wallpaper Toggle / Picker
                 if cy + 44.0 >= list_top && cy <= list_bottom {
                     let half = (content_w - 10.0) * 0.5;
                     let quarter = (half - 6.0) * 0.5;
@@ -8740,35 +8703,63 @@ impl Launcher {
                         self.list_targets
                             .push((r, Action::SetThemeAppearance(mode)));
                     }
+                    let wp_toggle_r = [content_x + half + 10.0, cy, quarter, 38.0];
+                    let wp_lbl = if self.catalog.config.use_wallpaper_background {
+                        "Live BG: On"
+                    } else {
+                        "Live BG: Off"
+                    };
+                    button(
+                        ui,
+                        &mut self.targets,
+                        wp_toggle_r,
+                        wp_lbl,
+                        Action::ToggleWallpaperBackground,
+                        self.catalog.config.use_wallpaper_background,
+                    );
+                    self.list_targets
+                        .push((wp_toggle_r, Action::ToggleWallpaperBackground));
+                    let wp_pick_r = [content_x + half + 10.0 + quarter + 6.0, cy, quarter, 38.0];
+                    button(
+                        ui,
+                        &mut self.targets,
+                        wp_pick_r,
+                        "Wallpapers",
+                        Action::OpenWallpapers,
+                        false,
+                    );
+                    self.list_targets.push((wp_pick_r, Action::OpenWallpapers));
                 }
                 cy += 50.0;
                 if cy + 44.0 >= list_top && cy <= list_bottom {
                     let fifth = (content_w - 24.0) / 5.0;
+                    let theme_bg_active = !self.catalog.config.use_wallpaper_background;
                     for (i, (lbl, bmode, active)) in [
                         (
                             "Solid BG",
                             BackgroundMode::Solid,
-                            theme_cfg.background_mode == BackgroundMode::Solid,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Solid,
                         ),
                         (
                             "Gradient BG",
                             BackgroundMode::Gradient,
-                            theme_cfg.background_mode == BackgroundMode::Gradient,
+                            theme_bg_active
+                                && theme_cfg.background_mode == BackgroundMode::Gradient,
                         ),
                         (
                             "Horizon BG",
                             BackgroundMode::Horizon,
-                            theme_cfg.background_mode == BackgroundMode::Horizon,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Horizon,
                         ),
                         (
                             "Nightly BG",
                             BackgroundMode::Nightly,
-                            theme_cfg.background_mode == BackgroundMode::Nightly,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Nightly,
                         ),
                         (
                             "Custom GIF",
                             BackgroundMode::Custom,
-                            theme_cfg.background_mode == BackgroundMode::Custom,
+                            theme_bg_active && theme_cfg.background_mode == BackgroundMode::Custom,
                         ),
                     ]
                     .into_iter()
@@ -11799,6 +11790,7 @@ impl Launcher {
                 self.bg_poster_requested = None;
                 self.bg_poster_worker = None;
                 self.catalog.config.wallpaper_index = None;
+                self.catalog.config.use_wallpaper_background = true;
                 self.catalog.config.save(&self.home)?;
                 self.wallpaper_has_frame = false;
                 self.wallpaper_queued_download = None;
@@ -12048,6 +12040,9 @@ impl Launcher {
             }
             Some(Action::SelectThemePreset(preset)) => {
                 self.catalog.config.theme.apply_preset(preset);
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
@@ -12068,8 +12063,12 @@ impl Launcher {
                 self.catalog.status = format!("Switched to {}.", appearance.label());
             }
             Some(Action::SetThemeBackgroundMode(mode)) => {
-                let was_custom = self.catalog.config.theme.background_mode
-                    == horizon_client::ui_theme::BackgroundMode::Custom;
+                let was_custom = !self.catalog.config.use_wallpaper_background
+                    && self.catalog.config.theme.background_mode
+                        == horizon_client::ui_theme::BackgroundMode::Custom;
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.background_mode = mode;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
@@ -12092,6 +12091,9 @@ impl Launcher {
                 }
             }
             Some(Action::SetGradientDirection(dir)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.gradient_direction = dir;
                 self.catalog.config.theme.background_mode =
                     horizon_client::ui_theme::BackgroundMode::Gradient;
@@ -12101,6 +12103,9 @@ impl Launcher {
                 self.catalog.status = format!("Gradient direction set to {}.", dir.label());
             }
             Some(Action::ToggleGradientThreeStops) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.use_three_stops =
                     !self.catalog.config.theme.use_three_stops;
                 self.catalog.config.theme.background_mode =
@@ -12110,6 +12115,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::StepGradientMidPos(dir)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 let cur = self.catalog.config.theme.gradient_mid_pos;
                 let next = if dir >= 0 {
                     if cur < 0.35 {
@@ -12140,6 +12148,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::SelectBgSwatch(rgb)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.custom_bg_hex =
                     horizon_client::ui_theme::format_hex_color(rgb);
                 self.catalog.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
@@ -12150,6 +12161,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::SelectGradStartSwatch(rgb)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.gradient_start_hex =
                     horizon_client::ui_theme::format_hex_color(rgb);
                 self.catalog.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
@@ -12160,6 +12174,9 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
             }
             Some(Action::SelectGradEndSwatch(rgb)) => {
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 self.catalog.config.theme.gradient_end_hex =
                     horizon_client::ui_theme::format_hex_color(rgb);
                 self.catalog.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
@@ -12169,13 +12186,33 @@ impl Launcher {
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
             }
+            Some(Action::ToggleWallpaperBackground) => {
+                self.catalog.config.use_wallpaper_background =
+                    !self.catalog.config.use_wallpaper_background;
+                self.anim.trigger_theme_pulse();
+                self.catalog.config.save(&self.home)?;
+                if self.catalog.config.use_wallpaper_background {
+                    self.start_wallpaper();
+                    self.catalog.status = "Live wallpaper background enabled.".into();
+                } else {
+                    crate::native_ime::wallpaper_stop();
+                    self.wallpaper_has_frame = false;
+                    self.catalog.status = format!(
+                        "Using {} theme background.",
+                        self.catalog.config.theme.background_mode.label()
+                    );
+                }
+            }
             Some(Action::ResetTheme) => {
                 self.catalog.config.theme =
                     horizon_client::ui_theme::LauncherThemeConfig::default();
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = "Theme reset to Horizon default (Obsidian Violet).".into();
+                self.catalog.status = "Theme reset to default (Emerald Forest).".into();
             }
             Some(Action::SkipIntro) => {
                 self.anim.intro_done = true;

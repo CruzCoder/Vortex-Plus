@@ -1383,21 +1383,111 @@ impl Launcher {
             self.renderer = Some(r);
             return Ok(());
         };
-        // Scope the user's configured theme to the launcher; game screens restore `saved_theme`.
+        // Restore the classic v1.0 adaptive dark-glass palette over live wallpapers by default;
+        // when the user disables live wallpapers or picks a solid/gradient theme preset, apply it.
         let saved_theme = horizon_client::ui_theme::active_theme();
-        let mut launcher_theme = self.catalog.config.theme.resolve();
-        if self.catalog.config.use_wallpaper_background {
-            // Keep the live wallpaper gently visible behind Material 3 glass surfaces while
-            // still honoring the user's chosen preset, light/dark mode, accent, and UI opacity.
-            launcher_theme.bg_solid = color::with_alpha(launcher_theme.bg_solid, 0.90);
-            launcher_theme.sidebar_bg = color::with_alpha(launcher_theme.sidebar_bg, 0.84);
-            launcher_theme.header_bg = color::with_alpha(launcher_theme.header_bg, 0.84);
-            launcher_theme.surface = color::with_alpha(launcher_theme.surface, 0.78);
-            launcher_theme.surface_dim = color::with_alpha(launcher_theme.surface_dim, 0.72);
-            launcher_theme.surface_bright = color::with_alpha(launcher_theme.surface_bright, 0.84);
-            launcher_theme.surface_selected =
-                color::with_alpha(launcher_theme.surface_selected, 0.82);
-        }
+        let launcher_theme = if self.catalog.config.use_wallpaper_background {
+            let ui_opacity = self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0);
+            let scale_a = |base: u8, min_a: u8| -> u8 {
+                ((f32::from(base) * ui_opacity).round() as u32)
+                    .clamp(u32::from(min_a), 255) as u8
+            };
+            let fg_a = ((255.0 * (0.45 + 0.55 * ui_opacity)).round() as u32).clamp(90, 255) as u8;
+            let mut glass = saved_theme;
+            glass.is_light = false;
+            glass.ui_opacity = ui_opacity;
+            glass.bg_solid = color::hex(0x151922, scale_a(235, 16));
+            glass.sidebar_bg = color::hex(0x10151c, scale_a(205, 16));
+            glass.header_bg = color::hex(0x151922, scale_a(205, 16));
+            glass.surface = color::hex(0x151922, scale_a(175, 16));
+            glass.surface_dim = color::hex(0x10151c, scale_a(155, 14));
+            glass.surface_bright = color::hex(0x3a4251, scale_a(185, 18));
+            glass.surface_selected = color::hex(0xaaa0c8, scale_a(155, 18));
+            glass.border = color::hex(0xe5dbf5, scale_a(155, 24));
+            glass.border_strong = color::hex(0xfaf5ff, scale_a(205, 42));
+            glass.accent = color::hex(0xc7b9df, fg_a);
+            glass.accent_soft = color::hex(0xaaa0c8, scale_a(130, 14));
+            glass.on_accent = color::hex(0x181321, fg_a);
+            glass.accent_text = color::hex(0xeee6ff, fg_a);
+            glass.text_primary = color::hex(0xffffff, fg_a);
+            glass.text_muted = color::hex(0xd9d3e5, fg_a);
+            if let Some([r, g, b]) = self.wallpaper_color {
+                let [ar, ag, ab] = self.wallpaper_accent.unwrap_or([r, g, b]);
+                let rgb = |r: u8, g: u8, b: u8| {
+                    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+                };
+                let mix = |a: u8, b: u8, num: u16, den: u16| -> u8 {
+                    ((u16::from(a) * (den - num) + u16::from(b) * num) / den).min(255) as u8
+                };
+                let surf = [
+                    mix(r, ar, 28, 100),
+                    mix(g, ag, 28, 100),
+                    mix(b, ab, 28, 100),
+                ];
+                let dark = |v: u8| (u16::from(v) * 18 / 100 + 11).min(78) as u8;
+                let deeper = |v: u8| (u16::from(v) * 14 / 100 + 8).min(64) as u8;
+                let medium = |v: u8| (u16::from(v) * 58 / 100 + 44).min(215) as u8;
+                let bright = |v: u8| (u16::from(v) * 58 / 100 + 108).min(250) as u8;
+                let accent_rgb_tuple = (bright(ar), bright(ag), bright(ab));
+                let accent_hex = rgb(accent_rgb_tuple.0, accent_rgb_tuple.1, accent_rgb_tuple.2);
+                let accent_luma = u16::from(accent_rgb_tuple.0) * 3
+                    + u16::from(accent_rgb_tuple.1) * 6
+                    + u16::from(accent_rgb_tuple.2);
+                let muted_hex = rgb(
+                    mix(220, accent_rgb_tuple.0, 24, 100),
+                    mix(216, accent_rgb_tuple.1, 24, 100),
+                    mix(232, accent_rgb_tuple.2, 24, 100),
+                );
+                glass.bg_solid = color::hex(
+                    rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])),
+                    scale_a(236, 16),
+                );
+                glass.sidebar_bg = color::hex(
+                    rgb(deeper(surf[0]), deeper(surf[1]), deeper(surf[2])),
+                    scale_a(212, 16),
+                );
+                glass.header_bg = color::hex(
+                    rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])),
+                    scale_a(212, 16),
+                );
+                glass.surface = color::hex(
+                    rgb(dark(surf[0]), dark(surf[1]), dark(surf[2])),
+                    scale_a(188, 16),
+                );
+                glass.surface_dim = color::hex(
+                    rgb(deeper(surf[0]), deeper(surf[1]), deeper(surf[2])),
+                    scale_a(168, 14),
+                );
+                glass.surface_bright = color::hex(
+                    rgb(medium(ar), medium(ag), medium(ab)),
+                    scale_a(185, 18),
+                );
+                glass.surface_selected = color::hex(
+                    rgb(medium(ar), medium(ag), medium(ab)),
+                    scale_a(175, 18),
+                );
+                glass.border = color::hex(accent_hex, scale_a(165, 24));
+                glass.border_strong = color::hex(accent_hex, scale_a(225, 42));
+                glass.accent = color::hex(accent_hex, fg_a);
+                glass.accent_soft = color::hex(
+                    rgb(medium(ar), medium(ag), medium(ab)),
+                    scale_a(145, 14),
+                );
+                glass.on_accent = color::hex(
+                    if accent_luma > 1350 {
+                        0x14101C
+                    } else {
+                        0xFFFFFF
+                    },
+                    fg_a,
+                );
+                glass.accent_text = glass.accent;
+                glass.text_muted = color::hex(muted_hex, fg_a);
+            }
+            glass
+        } else {
+            self.catalog.config.theme.resolve()
+        };
         horizon_client::ui_theme::set_active_theme(launcher_theme);
         let result = self.draw_pages_with(&mut r, &gui);
         horizon_client::ui_theme::set_active_theme(saved_theme);
@@ -7222,7 +7312,7 @@ impl Launcher {
         } else if is_downloaded {
             ("Install Now", Action::TriggerUpdateInstall, true)
         } else {
-            ("Update & Install", Action::TriggerUpdateInstall, true)
+            ("Download Update", Action::TriggerUpdateInstall, true)
         };
 
         button(
@@ -12206,13 +12296,12 @@ impl Launcher {
             Some(Action::ResetTheme) => {
                 self.catalog.config.theme =
                     horizon_client::ui_theme::LauncherThemeConfig::default();
-                self.catalog.config.use_wallpaper_background = false;
-                crate::native_ime::wallpaper_stop();
-                self.wallpaper_has_frame = false;
+                self.catalog.config.use_wallpaper_background = true;
+                self.start_wallpaper();
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = "Theme reset to default (Emerald Forest).".into();
+                self.catalog.status = "Theme reset to classic adaptive glass over live wallpaper.".into();
             }
             Some(Action::SkipIntro) => {
                 self.anim.intro_done = true;
@@ -12594,6 +12683,10 @@ impl Launcher {
                             );
                         }
                     }
+                }
+                if !matches!(crate::updater::get_status(), crate::updater::UpdateStatus::Error(_)) {
+                    self.catalog.update_ui_open = false;
+                    self.catalog.status = "Opened official update download in your browser.".into();
                 }
             }
             Some(Action::CheckForUpdates) => {

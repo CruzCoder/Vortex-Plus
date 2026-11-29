@@ -256,11 +256,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.0', 'channel': 'release',
+              'version': '1.1', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.0 build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -366,7 +366,7 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.0', 'channel': 'release',
+              'version': '1.1', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',

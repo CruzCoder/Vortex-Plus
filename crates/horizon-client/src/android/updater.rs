@@ -14,6 +14,7 @@ pub const CURRENT_VERSION: &str = "1.1";
 pub const REPO: &str = "entitybrian69-bit/volt-plus";
 pub const OWNER_GITHUB_URL: &str = "https://github.com/entitybrian69-bit";
 pub const WEBSITE_DOWNLOADS_URL: &str = "https://entitybrian69-bit.github.io/volt-plus/#downloads";
+pub const WEBSITE_MANIFEST_URL: &str = "https://entitybrian69-bit.github.io/volt-plus/latest-release.json";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleaseInfo {
@@ -45,6 +46,10 @@ pub enum UpdateStatus {
 }
 
 static HOME_DIR: OnceLock<PathBuf> = OnceLock::new();
+static CACHED_PACKAGE_NAME: OnceLock<String> = OnceLock::new();
+static CACHED_VERSION_NAME: OnceLock<String> = OnceLock::new();
+static CACHED_DEVICE_ABIS: OnceLock<Vec<String>> = OnceLock::new();
+static LAST_PERSISTED_VERSION: Mutex<String> = Mutex::new(String::new());
 static STATUS: Mutex<Option<UpdateStatus>> = Mutex::new(None);
 static LAST_INFO: Mutex<Option<ReleaseInfo>> = Mutex::new(None);
 static CHECKING: AtomicBool = AtomicBool::new(false);
@@ -64,6 +69,79 @@ impl ureq::Resolver for PreferIpv4Resolver {
 
 pub fn init_home(home: &Path) {
     let _ = HOME_DIR.set(home.to_path_buf());
+    init_android_identity();
+}
+
+/// Captures Android `packageName`, `versionName`, and `Build.SUPPORTED_ABIS` while
+/// running on the main thread (where thread-local `crate::APP` is bound) so background
+/// `UpdateChecker` threads have accurate device identity.
+pub fn init_android_identity() {
+    #[cfg(target_os = "android")]
+    {
+        if CACHED_PACKAGE_NAME.get().is_none() {
+            let found: Option<String> = crate::platform::with_context(|env, activity| {
+                let obj = env
+                    .call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?
+                    .l()?;
+                if obj.is_null() {
+                    return Ok(String::new());
+                }
+                let s: jni::objects::JString<'_> = obj.into();
+                Ok(String::from(env.get_string(&s)?))
+            });
+            if let Some(pkg) = found
+                && !pkg.trim().is_empty()
+            {
+                let _ = CACHED_PACKAGE_NAME.set(pkg);
+            }
+        }
+        if CACHED_VERSION_NAME.get().is_none() {
+            let found: Option<String> = crate::platform::with_context(|env, activity| {
+                let obj = env
+                    .call_method(activity, "versionName", "()Ljava/lang/String;", &[])?
+                    .l()?;
+                if obj.is_null() {
+                    return Ok(String::new());
+                }
+                let s: jni::objects::JString<'_> = obj.into();
+                Ok(String::from(env.get_string(&s)?))
+            });
+            if let Some(v) = found
+                && !v.trim().is_empty()
+            {
+                let _ = CACHED_VERSION_NAME.set(v);
+            }
+        }
+        if CACHED_DEVICE_ABIS.get().is_none() {
+            let found: Option<Vec<String>> = crate::platform::with_context(|env, _activity| {
+                let build_cls = env.find_class("android/os/Build")?;
+                let abis_obj = env
+                    .get_static_field(&build_cls, "SUPPORTED_ABIS", "[Ljava/lang/String;")?
+                    .l()?;
+                if abis_obj.is_null() {
+                    return Ok(Vec::new());
+                }
+                let arr: jni::objects::JObjectArray<'_> = abis_obj.into();
+                let len = env.get_array_length(&arr)?;
+                let mut out = Vec::with_capacity(len.max(0) as usize);
+                for i in 0..len {
+                    let elem = env.get_object_array_element(&arr, i)?;
+                    if !elem.is_null() {
+                        let s: jni::objects::JString<'_> = elem.into();
+                        if let Ok(java_str) = env.get_string(&s) {
+                            out.push(String::from(java_str).to_ascii_lowercase());
+                        }
+                    }
+                }
+                Ok(out)
+            });
+            if let Some(abis) = found
+                && !abis.is_empty()
+            {
+                let _ = CACHED_DEVICE_ABIS.set(abis);
+            }
+        }
+    }
 }
 
 fn seen_version_file() -> Option<PathBuf> {
@@ -89,6 +167,13 @@ fn persist_seen_version(version: &str) {
     let clean = version.trim();
     if clean.is_empty() {
         return;
+    }
+    {
+        let mut last = LAST_PERSISTED_VERSION.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == clean {
+            return;
+        }
+        *last = clean.to_owned();
     }
     if let Some(file) = seen_version_file() {
         if let Some(parent) = file.parent() {
@@ -148,46 +233,24 @@ pub fn dismiss() {
 
 /// Returns the installed Android `packageName` (`vp.net.voltplus` or `vp.net.voltplus.debug`).
 pub fn installed_package_name() -> String {
-    #[cfg(target_os = "android")]
-    {
-        let found: Option<String> = crate::platform::with_context(|env, activity| {
-            let obj = env
-                .call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?
-                .l()?;
-            if obj.is_null() {
-                return Ok(String::new());
-            }
-            let s: jni::objects::JString<'_> = obj.into();
-            Ok(String::from(env.get_string(&s)?))
-        });
-        if let Some(pkg) = found
-            && !pkg.trim().is_empty()
-        {
-            return pkg;
-        }
+    if let Some(pkg) = CACHED_PACKAGE_NAME.get() {
+        return pkg.clone();
+    }
+    init_android_identity();
+    if let Some(pkg) = CACHED_PACKAGE_NAME.get() {
+        return pkg.clone();
     }
     "vp.net.voltplus".to_owned()
 }
 
 /// Returns the installed APK's `versionName` via Android's PackageManager, falling back to `CURRENT_VERSION`.
 pub fn installed_version_name() -> String {
-    #[cfg(target_os = "android")]
-    {
-        let found: Option<String> = crate::platform::with_context(|env, activity| {
-            let obj = env
-                .call_method(activity, "versionName", "()Ljava/lang/String;", &[])?
-                .l()?;
-            if obj.is_null() {
-                return Ok(String::new());
-            }
-            let s: jni::objects::JString<'_> = obj.into();
-            Ok(String::from(env.get_string(&s)?))
-        });
-        if let Some(v) = found
-            && !v.trim().is_empty()
-        {
-            return v;
-        }
+    if let Some(v) = CACHED_VERSION_NAME.get() {
+        return v.clone();
+    }
+    init_android_identity();
+    if let Some(v) = CACHED_VERSION_NAME.get() {
+        return v.clone();
     }
     CURRENT_VERSION.to_owned()
 }
@@ -218,35 +281,12 @@ pub fn is_newer_version(remote: &str, current: &str) -> bool {
 
 /// Queries Android's `Build.SUPPORTED_ABIS` via JNI, falling back to compile-time `target_arch`.
 fn device_abis() -> Vec<String> {
-    #[cfg(target_os = "android")]
-    {
-        let found: Option<Vec<String>> = crate::platform::with_context(|env, _activity| {
-            let build_cls = env.find_class("android/os/Build")?;
-            let abis_obj = env
-                .get_static_field(&build_cls, "SUPPORTED_ABIS", "[Ljava/lang/String;")?
-                .l()?;
-            if abis_obj.is_null() {
-                return Ok(Vec::new());
-            }
-            let arr: jni::objects::JObjectArray<'_> = abis_obj.into();
-            let len = env.get_array_length(&arr)?;
-            let mut out = Vec::with_capacity(len.max(0) as usize);
-            for i in 0..len {
-                let elem = env.get_object_array_element(&arr, i)?;
-                if !elem.is_null() {
-                    let s: jni::objects::JString<'_> = elem.into();
-                    if let Ok(java_str) = env.get_string(&s) {
-                        out.push(String::from(java_str).to_ascii_lowercase());
-                    }
-                }
-            }
-            Ok(out)
-        });
-        if let Some(abis) = found
-            && !abis.is_empty()
-        {
-            return abis;
-        }
+    if let Some(abis) = CACHED_DEVICE_ABIS.get() {
+        return abis.clone();
+    }
+    init_android_identity();
+    if let Some(abis) = CACHED_DEVICE_ABIS.get() {
+        return abis.clone();
     }
     if cfg!(target_arch = "aarch64") {
         vec!["arm64-v8a".into(), "armeabi-v7a".into()]
@@ -311,33 +351,14 @@ fn score_apk_for_abis_and_pkg(asset_name: &str, abis: &[String], is_debug_pkg: b
     0
 }
 
-/// Fetches the latest published GitHub Release (never drafts or prereleases) and selects
-/// the best ABI-compatible APK asset for the currently installed package identity.
-pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
-    let installed_ver = installed_version_name();
-    let is_debug_pkg = installed_package_name().ends_with(".debug");
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let agent = ureq::AgentBuilder::new()
-        .resolver(PreferIpv4Resolver)
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(12))
-        .build();
-    let resp = agent
-        .get(&url)
-        .set("User-Agent", &format!("VoltPlus-Android/{installed_ver}"))
-        .set("Accept", "application/vnd.github.v3+json")
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(404, _) => "No published releases found yet.".to_owned(),
-            other => format!("Could not reach GitHub Releases: {other}"),
-        })?;
-
-    let val: Value = resp
-        .into_json()
-        .map_err(|e| format!("Invalid release JSON response: {e}"))?;
-
+fn parse_github_release_json(
+    val: &Value,
+    installed_ver: &str,
+    abis: &[String],
+    is_debug_pkg: bool,
+) -> Option<ReleaseInfo> {
     if val["draft"].as_bool() == Some(true) || val["prerelease"].as_bool() == Some(true) {
-        return Ok(None);
+        return None;
     }
 
     let tag = val["tag_name"].as_str().unwrap_or("").trim().to_owned();
@@ -349,11 +370,10 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
         .to_owned();
 
     let remote_ver = tag.trim_start_matches('v').trim_start_matches('V');
-    if remote_ver.is_empty() || !is_newer_version(remote_ver, &installed_ver) {
-        return Ok(None);
+    if remote_ver.is_empty() || !is_newer_version(remote_ver, installed_ver) {
+        return None;
     }
 
-    let abis = device_abis();
     let mut download_url = None;
     let mut asset_name = String::new();
     let mut size_bytes = 0u64;
@@ -368,7 +388,7 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
             if !a_url.starts_with(&format!("https://github.com/{REPO}/")) {
                 continue;
             }
-            let score = score_apk_for_abis_and_pkg(a_name, &abis, is_debug_pkg);
+            let score = score_apk_for_abis_and_pkg(a_name, abis, is_debug_pkg);
             if score > best_score {
                 best_score = score;
                 asset_name = a_name.to_owned();
@@ -378,12 +398,8 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
         }
     }
 
-    // Do not show an update prompt if the release has no compatible APK asset for this device.
-    if download_url.is_none() {
-        return Ok(None);
-    }
-
-    Ok(Some(ReleaseInfo {
+    download_url.as_ref()?;
+    Some(ReleaseInfo {
         version: remote_ver.to_owned(),
         tag_name: tag,
         title: name,
@@ -391,12 +407,119 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
         download_url,
         asset_name,
         size_bytes,
-    }))
+    })
+}
+
+fn parse_pages_manifest_json(
+    val: &Value,
+    installed_ver: &str,
+    abis: &[String],
+    is_debug_pkg: bool,
+) -> Option<ReleaseInfo> {
+    if is_debug_pkg {
+        return None;
+    }
+    if val["status"].as_str() != Some("ready") {
+        return None;
+    }
+    let tag = val["tag_name"].as_str().unwrap_or("").trim().to_owned();
+    let version = val["version"]
+        .as_str()
+        .unwrap_or(&tag)
+        .trim()
+        .trim_start_matches('v')
+        .trim_start_matches('V')
+        .to_owned();
+    if tag.is_empty() || version.is_empty() || !is_newer_version(&version, installed_ver) {
+        return None;
+    }
+    let title = val["name"].as_str().unwrap_or(&tag).trim().to_owned();
+    let changelog = val["notes"]
+        .as_str()
+        .unwrap_or("New release available.")
+        .trim()
+        .to_owned();
+    let assets_obj = val["assets"].as_object()?;
+    let mut best_score = 0u32;
+    let mut best_name = String::new();
+    let mut best_size = 0u64;
+    for (_key, entry) in assets_obj {
+        let Some(filename) = entry["filename"].as_str() else {
+            continue;
+        };
+        let score = score_apk_for_abis_and_pkg(filename, abis, is_debug_pkg);
+        if score > best_score {
+            best_score = score;
+            best_name = filename.to_owned();
+            best_size = entry["size_bytes"].as_u64().unwrap_or(0);
+        }
+    }
+    if best_score == 0 || best_name.is_empty() {
+        return None;
+    }
+    let download_url = format!("https://github.com/{REPO}/releases/download/{tag}/{best_name}");
+    Some(ReleaseInfo {
+        version,
+        tag_name: tag,
+        title,
+        changelog,
+        download_url: Some(download_url),
+        asset_name: best_name,
+        size_bytes: best_size,
+    })
+}
+
+/// Fetches the latest published GitHub Release (never drafts or prereleases) and selects
+/// the best ABI-compatible APK asset for the currently installed package identity.
+/// Falls back to the Volt Plus Pages release manifest if GitHub API is rate-limited.
+pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
+    let installed_ver = installed_version_name();
+    let is_debug_pkg = installed_package_name().ends_with(".debug");
+    let abis = device_abis();
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let agent = ureq::AgentBuilder::new()
+        .resolver(PreferIpv4Resolver)
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(12))
+        .build();
+    match agent
+        .get(&url)
+        .set("User-Agent", &format!("VoltPlus-Android/{installed_ver}"))
+        .set("Accept", "application/vnd.github.v3+json")
+        .call()
+    {
+        Ok(resp) => {
+            let val: Value = resp
+                .into_json()
+                .map_err(|e| format!("Invalid release JSON response: {e}"))?;
+            Ok(parse_github_release_json(&val, &installed_ver, &abis, is_debug_pkg))
+        }
+        Err(api_err) => {
+            if let Ok(pages_resp) = agent
+                .get(WEBSITE_MANIFEST_URL)
+                .set("User-Agent", &format!("VoltPlus-Android/{installed_ver}"))
+                .call()
+                && let Ok(val) = pages_resp.into_json::<Value>()
+            {
+                return Ok(parse_pages_manifest_json(
+                    &val,
+                    &installed_ver,
+                    &abis,
+                    is_debug_pkg,
+                ));
+            }
+            match api_err {
+                ureq::Error::Status(404, _) => Err("No published releases found yet.".to_owned()),
+                other => Err(format!("Could not reach GitHub Releases: {other}")),
+            }
+        }
+    }
 }
 
 /// Automatic startup/in-game check: runs at most once per process and only raises
 /// the auto-popup once per remote release version.
 pub fn check_in_background() {
+    init_android_identity();
     if AUTO_CHECK_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -406,6 +529,7 @@ pub fn check_in_background() {
 /// Manual check from Settings -> About: always queries GitHub and surfaces the
 /// result inline without triggering an unexpected popup.
 pub fn check_manual_in_background() {
+    init_android_identity();
     run_check(false);
 }
 
@@ -457,16 +581,16 @@ fn open_trusted_update_url(url: &str) -> bool {
         let opened: Option<bool> = crate::platform::with_context(|env, activity| {
             let j_url = env.new_string(url)?;
             let cls = env.get_object_class(activity)?;
-            env.call_static_method(
+            let val = env.call_static_method(
                 &cls,
                 "openUpdateUrl",
-                "(Landroid/content/Context;Ljava/lang/String;)V",
+                "(Landroid/content/Context;Ljava/lang/String;)Z",
                 &[
                     jni::objects::JValue::Object(activity),
                     jni::objects::JValue::Object(&j_url.into()),
                 ],
             )?;
-            Ok(true)
+            Ok(val.z().unwrap_or(false))
         });
         opened.unwrap_or(false)
     }
@@ -481,7 +605,6 @@ fn open_trusted_update_url(url: &str) -> bool {
 /// Volt Plus website so the app itself never requests `REQUEST_INSTALL_PACKAGES`.
 pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
     init_home(&home);
-    AUTO_PROMPT_ACTIVE.store(false, Ordering::Relaxed);
     persist_seen_version(&info.version);
 
     let url = info
@@ -494,10 +617,12 @@ pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
     if open_trusted_update_url(&url) {
-        set_status(UpdateStatus::Available(info));
+        AUTO_PROMPT_ACTIVE.store(false, Ordering::Relaxed);
+        *LAST_INFO.lock().unwrap_or_else(|e| e.into_inner()) = Some(info);
+        set_status(UpdateStatus::Dismissed);
     } else {
         set_status(UpdateStatus::Error(
-            "Could not open the update download page on this device.".into(),
+            "Could not open browser for update. Visit entitybrian69-bit.github.io/volt-plus".into(),
         ));
     }
 }
@@ -512,9 +637,12 @@ pub fn trigger_install(_apk_path: &Path) {
         })
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
-    if !open_trusted_update_url(&url) {
+    if open_trusted_update_url(&url) {
+        AUTO_PROMPT_ACTIVE.store(false, Ordering::Relaxed);
+        set_status(UpdateStatus::Dismissed);
+    } else {
         set_status(UpdateStatus::Error(
-            "Could not open the update download page on this device.".into(),
+            "Could not open browser for update. Visit entitybrian69-bit.github.io/volt-plus".into(),
         ));
     }
 }
@@ -546,5 +674,31 @@ mod tests {
         assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus-Debug.66.abc-arm64-v8a.apk", &abis, false), 0);
         assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus-Debug.66.abc-arm64-v8a.apk", &abis, true), 100);
         assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus.245.abc-arm64-v8a.apk", &abis, true), 0);
+    }
+
+    #[test]
+    fn pages_manifest_fallback_selects_matching_release_apk() {
+        let abis = vec!["arm64-v8a".to_owned(), "armeabi-v7a".to_owned()];
+        let val = serde_json::json!({
+            "status": "ready",
+            "tag_name": "v1.2",
+            "version": "1.2",
+            "name": "Volt Launcher Plus 1.2",
+            "notes": "Bug fixes",
+            "assets": {
+                "arm64": { "filename": "Volt-Plus-arm64-v8a.apk", "size_bytes": 59_000_000 },
+                "armv7": { "filename": "Volt-Plus-armeabi-v7a.apk", "size_bytes": 54_000_000 },
+                "universal": { "filename": "Volt-Plus-universal.apk", "size_bytes": 99_000_000 }
+            }
+        });
+        let info = parse_pages_manifest_json(&val, "1.0", &abis, false).expect("release parsed");
+        assert_eq!(info.version, "1.2");
+        assert_eq!(info.asset_name, "Volt-Plus-arm64-v8a.apk");
+        assert_eq!(
+            info.download_url.as_deref(),
+            Some("https://github.com/entitybrian69-bit/volt-plus/releases/download/v1.2/Volt-Plus-arm64-v8a.apk")
+        );
+        assert!(parse_pages_manifest_json(&val, "1.2", &abis, false).is_none());
+        assert!(parse_pages_manifest_json(&val, "1.0", &abis, true).is_none());
     }
 }

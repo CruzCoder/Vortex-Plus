@@ -2606,8 +2606,14 @@ impl Game<'_> {
                 );
             }
             crate::updater::UpdateStatus::Error(err) => {
-                let fitted = ui.fit_text(Face::Regular, 11.0, err, mw - 44.0);
-                ui.text(Face::Regular, 11.0, mx + 22.0, my + 86.0, theme.text_muted, &fitted);
+                let mut err_y = my + 74.0;
+                for line in horizon_client::ui_theme::wrapping_lines(&ui, Face::Regular, 11.0, err, mw - 44.0)
+                    .into_iter()
+                    .take(3)
+                {
+                    ui.text(Face::Regular, 11.0, mx + 22.0, err_y, theme.text_muted, &line);
+                    err_y += 16.0;
+                }
             }
             _ => {}
         }
@@ -2643,6 +2649,9 @@ impl Game<'_> {
         width_px: u32,
         height_px: u32,
     ) -> bool {
+        if !self.pad_in_menu() || self.pad.touch_ui.floating_menu {
+            return false;
+        }
         let Some(status) = Self::android_updater_modal_active() else {
             return false;
         };

@@ -363,14 +363,25 @@
   }
 
   // ---------- 10. Release-Only Auto-Updating APK Sync ----------
+  const GITHUB_REPO = 'entitybrian69-bit/volt-plus';
+  const TARGET_FILES = {
+    arm64: 'Volt-Plus-arm64-v8a.apk',
+    armv7: 'Volt-Plus-armeabi-v7a.apk',
+    universal: 'Volt-Plus-universal.apk'
+  };
+
+  function githubLatestApkUrl(filename) {
+    return `https://github.com/${GITHUB_REPO}/releases/latest/download/${encodeURIComponent(filename)}`;
+  }
+
   let currentReleaseState = {
     ready: false,
     version: '1.1',
     tag: 'v1.1',
     assets: {
-      arm64: { filename: 'Volt-Plus-arm64-v8a.apk', url: './downloads/Volt-Plus-arm64-v8a.apk', sizeMb: '57 MB', sha256: 'Verified on deploy' },
-      armv7: { filename: 'Volt-Plus-armeabi-v7a.apk', url: './downloads/Volt-Plus-armeabi-v7a.apk', sizeMb: '52 MB', sha256: 'Verified on deploy' },
-      universal: { filename: 'Volt-Plus-universal.apk', url: './downloads/Volt-Plus-universal.apk', sizeMb: '96 MB', sha256: 'Verified on deploy' }
+      arm64: { filename: TARGET_FILES.arm64, url: githubLatestApkUrl(TARGET_FILES.arm64), sizeMb: '57 MB', sha256: 'Verified on GitHub Releases' },
+      armv7: { filename: TARGET_FILES.armv7, url: githubLatestApkUrl(TARGET_FILES.armv7), sizeMb: '52 MB', sha256: 'Verified on GitHub Releases' },
+      universal: { filename: TARGET_FILES.universal, url: githubLatestApkUrl(TARGET_FILES.universal), sizeMb: '96 MB', sha256: 'Verified on GitHub Releases' }
     }
   };
 
@@ -447,16 +458,89 @@
     };
   }
 
-  async function probeDirectApk(abi) {
-    const asset = currentReleaseState.assets[abi];
-    if (!asset) return false;
+  function matchAssetAbi(name) {
+    const lower = String(name || '').toLowerCase();
+    if (!lower.endsWith('.apk') || /(debug|dev|alpha|beta|rc\d*|nightly|snapshot|canary|unsigned)/i.test(lower)) {
+      return null;
+    }
+    if (lower.includes('universal')) return 'universal';
+    if (lower.includes('arm64') || lower.includes('aarch64')) return 'arm64';
+    if (lower.includes('armeabi-v7a') || lower.includes('armv7') || lower.includes('armeabi')) return 'armv7';
+    return null;
+  }
+
+  async function probeLocalApk(url, asset) {
+    if (!url || !url.startsWith('./downloads/')) return false;
     try {
-      const res = await fetch(`${asset.url}?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
+      const res = await fetch(`${url}?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
       if (!res.ok) return false;
       const len = Number(res.headers.get('content-length'));
-      if (Number.isFinite(len) && len > 0 && (!asset.sizeMb || asset.sizeMb.startsWith('~'))) {
+      if (Number.isFinite(len) && len > 0 && asset && (!asset.sizeMb || asset.sizeMb.startsWith('~'))) {
         asset.sizeMb = formatMb(len);
       }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function syncFromGitHubReleases() {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) return false;
+      const rel = await res.json();
+      if (!rel || rel.draft || rel.prerelease) return false;
+
+      const tag = String(rel.tag_name || 'v1.1').trim();
+      const version = tag.replace(/^[vV]/, '') || '1.1';
+      const nextAssets = {};
+
+      for (const item of rel.assets || []) {
+        const abi = matchAssetAbi(item.name);
+        const dlUrl = item.browser_download_url || '';
+        if (!abi || !dlUrl.startsWith(`https://github.com/${GITHUB_REPO}/`)) continue;
+        const digest = typeof item.digest === 'string' ? item.digest.replace(/^sha256:/i, '') : '';
+        nextAssets[abi] = {
+          filename: TARGET_FILES[abi],
+          url: dlUrl,
+          sizeMb: formatMb(item.size),
+          sha256: digest || 'Verified on GitHub Releases'
+        };
+      }
+
+      if (!nextAssets.arm64 && !nextAssets.armv7 && !nextAssets.universal) {
+        return false;
+      }
+
+      currentReleaseState = {
+        ready: true,
+        version,
+        tag,
+        publishedAt: rel.published_at || '',
+        assets: {
+          arm64: nextAssets.arm64 || {
+            filename: TARGET_FILES.arm64,
+            url: githubLatestApkUrl(TARGET_FILES.arm64),
+            sizeMb: '57 MB',
+            sha256: 'Verified on GitHub Releases'
+          },
+          armv7: nextAssets.armv7 || {
+            filename: TARGET_FILES.armv7,
+            url: githubLatestApkUrl(TARGET_FILES.armv7),
+            sizeMb: '52 MB',
+            sha256: 'Verified on GitHub Releases'
+          },
+          universal: nextAssets.universal || {
+            filename: TARGET_FILES.universal,
+            url: githubLatestApkUrl(TARGET_FILES.universal),
+            sizeMb: '96 MB',
+            sha256: 'Verified on GitHub Releases'
+          }
+        }
+      };
       return true;
     } catch (_) {
       return false;
@@ -471,58 +555,93 @@
     } catch (_) {}
 
     if (baked && baked.status === 'ready' && baked.assets) {
-      currentReleaseState = {
-        ready: true,
-        version: baked.version || baked.tag_name || '1.1',
-        tag: baked.tag_name || 'v1.1',
-        publishedAt: baked.published_at || '',
-        assets: {
-          arm64: normalizeDirectAsset(baked.assets.arm64, 'Volt-Plus-arm64-v8a.apk'),
-          armv7: normalizeDirectAsset(baked.assets.armv7, 'Volt-Plus-armeabi-v7a.apk'),
-          universal: normalizeDirectAsset(baked.assets.universal, 'Volt-Plus-universal.apk')
-        }
+      const candidateAssets = {
+        arm64: normalizeDirectAsset(baked.assets.arm64, TARGET_FILES.arm64),
+        armv7: normalizeDirectAsset(baked.assets.armv7, TARGET_FILES.armv7),
+        universal: normalizeDirectAsset(baked.assets.universal, TARGET_FILES.universal)
       };
-    } else {
-      const probes = await Promise.all(['arm64', 'armv7', 'universal'].map((abi) => probeDirectApk(abi)));
-      if (probes.every(Boolean)) {
-        currentReleaseState.ready = true;
+      const localReady = await probeLocalApk(candidateAssets.arm64.url, candidateAssets.arm64);
+      if (localReady) {
+        currentReleaseState = {
+          ready: true,
+          version: baked.version || baked.tag_name || '1.1',
+          tag: baked.tag_name || 'v1.1',
+          publishedAt: baked.published_at || '',
+          assets: candidateAssets
+        };
+        renderReleaseState();
+        return;
       }
+    } else {
+      const localProbes = await Promise.all([
+        probeLocalApk(`./downloads/${TARGET_FILES.arm64}`, currentReleaseState.assets.arm64),
+        probeLocalApk(`./downloads/${TARGET_FILES.armv7}`, currentReleaseState.assets.armv7),
+        probeLocalApk(`./downloads/${TARGET_FILES.universal}`, currentReleaseState.assets.universal)
+      ]);
+      if (localProbes.every(Boolean)) {
+        currentReleaseState = {
+          ready: true,
+          version: baked?.version || '1.1',
+          tag: baked?.tag_name || 'v1.1',
+          publishedAt: baked?.published_at || '',
+          assets: {
+            arm64: { ...currentReleaseState.assets.arm64, url: `./downloads/${TARGET_FILES.arm64}` },
+            armv7: { ...currentReleaseState.assets.armv7, url: `./downloads/${TARGET_FILES.armv7}` },
+            universal: { ...currentReleaseState.assets.universal, url: `./downloads/${TARGET_FILES.universal}` }
+          }
+        };
+        renderReleaseState();
+        return;
+      }
+    }
+
+    const syncedFromGithub = await syncFromGitHubReleases();
+    if (!syncedFromGithub) {
+      // Fall back to permanent GitHub Releases latest-download endpoints so downloads
+      // always resolve directly even if pages-build-deployment or API limits occur.
+      currentReleaseState.ready = true;
+      if (baked?.tag_name) currentReleaseState.tag = baked.tag_name;
+      if (baked?.version) currentReleaseState.version = baked.version;
     }
 
     renderReleaseState();
   }
 
   function triggerDirectDownload(asset) {
-    const a = document.createElement('a');
-    a.href = asset.url;
-    a.download = asset.filename;
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => a.remove(), 1000);
+    if (asset.url.startsWith('./downloads/')) {
+      const a = document.createElement('a');
+      a.href = asset.url;
+      a.download = asset.filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 1000);
+    } else {
+      window.location.assign(asset.url);
+    }
   }
 
   document.querySelectorAll('.js-apk-download').forEach((link) => {
     link.addEventListener('click', async (e) => {
       const abi = link.dataset.abi || 'arm64';
-      const asset = currentReleaseState.assets[abi] || currentReleaseState.assets.arm64;
+      let asset = currentReleaseState.assets[abi] || currentReleaseState.assets.arm64;
       if (currentReleaseState.ready) {
         showToast(
           `Downloading ${asset.filename}`,
-          `${currentReleaseState.tag} (${asset.sizeMb}) started directly.`
+          `${currentReleaseState.tag} (${asset.sizeMb}) started.`
         );
         return;
       }
 
       e.preventDefault();
-      const exists = await probeDirectApk(abi);
-      if (exists) {
-        currentReleaseState.ready = true;
+      await syncLatestRelease();
+      asset = currentReleaseState.assets[abi] || currentReleaseState.assets.arm64;
+      if (currentReleaseState.ready) {
         renderReleaseState();
         triggerDirectDownload(asset);
         showToast(
           `Downloading ${asset.filename}`,
-          `${currentReleaseState.tag} (${asset.sizeMb}) started directly.`
+          `${currentReleaseState.tag} (${asset.sizeMb}) started.`
         );
       } else {
         showToast('Build In Progress', 'New release APKs are currently building — please try again shortly.');

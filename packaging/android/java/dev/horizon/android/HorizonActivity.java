@@ -734,20 +734,31 @@ public final class HorizonActivity extends android.app.NativeActivity {
         }
     }
 
-    public static void openUpdateUrl(android.content.Context context, String url) {
-        if (context == null || url == null) return;
+    public static boolean openUpdateUrl(android.content.Context context, String url) {
+        if (context == null || url == null) return false;
         String trimmed = url.trim();
         if (!trimmed.startsWith("https://github.com/entitybrian69-bit/volt-plus/")
                 && !trimmed.startsWith("https://entitybrian69-bit.github.io/volt-plus/")) {
-            return;
+            return false;
         }
-        android.content.Intent intent = new android.content.Intent(
-                android.content.Intent.ACTION_VIEW, android.net.Uri.parse(trimmed));
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            context.startActivity(intent);
-        } catch (Throwable error) {
-            android.util.Log.e("HorizonActivity", "Failed to open release download page", error);
+        String[] candidates = new String[] {
+            trimmed,
+            "https://entitybrian69-bit.github.io/volt-plus/#downloads",
+            "https://github.com/entitybrian69-bit/volt-plus/releases/latest"
+        };
+        for (String target : candidates) {
+            if (target == null || target.isEmpty()) continue;
+            try {
+                android.content.Intent intent = new android.content.Intent(
+                        android.content.Intent.ACTION_VIEW, android.net.Uri.parse(target));
+                intent.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+                return true;
+            } catch (Throwable error) {
+                android.util.Log.w("HorizonActivity", "Failed to open update URL: " + target, error);
+            }
         }
+        return false;
     }
 }

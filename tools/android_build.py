@@ -241,7 +241,16 @@ def main():
                            '-PdevVersionCode=' + str(args.dev_version_code)] if args.dev_build else [])
     release_properties = (['-PreleaseVersionCode=' + str(args.release_version_code)]
                           if args.release_version_code is not None else [])
-    run([gradle, '--no-daemon', '-p', ROOT / 'packaging/android', '-Pabi=' + args.abi, '-PminSdk=' + str(min_sdk), *dev_properties, *release_properties, 'assemble' + variant.title()], cwd=ROOT, env=environment)
+    gradle_cmd = [gradle, '--no-daemon', '-p', ROOT / 'packaging/android', '-Pabi=' + args.abi, '-PminSdk=' + str(min_sdk), *dev_properties, *release_properties, 'assemble' + variant.title()]
+    for attempt in range(3):
+        try:
+            run(gradle_cmd, cwd=ROOT, env=environment)
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            import time
+            time.sleep(15 * (attempt + 1))
     apk = output / ('horizon-android-public.apk' if args.public else 'volt-plus-debug.apk' if args.debug_apk else 'horizon-android-release.apk' if args.release_candidate else 'horizon-android.apk')
     shutil.copyfile(ROOT / f'.local/android/gradle-build/outputs/apk/{variant}/HorizonAndroid-{variant}.apk', apk)
     # Invoke the signing JAR directly so Windows does not need a batch-file shell.

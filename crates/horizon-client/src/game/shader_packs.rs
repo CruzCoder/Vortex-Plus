@@ -412,6 +412,7 @@ impl Game<'_> {
                             let started = std::time::Instant::now();
                             let _ = std::thread::Builder::new()
                                 .name("shader-pack-loader".into())
+                                .stack_size(8 * 1024 * 1024)
                                 .spawn(move || {
                                     let res = horizon_client::crash::contain(|| {
                                         compile_shader_pack_cpu(
@@ -478,46 +479,55 @@ impl Game<'_> {
                                 );
                                 if let Some(renderer) = &self.renderer {
                                     let ctx = renderer.shader_pack_build_context();
-                                    let job_gen = SHADER_JOB_GENERATION
-                                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                                        + 1;
-                                    let (tx, rx) = std::sync::mpsc::channel();
-                                    let _ = std::thread::Builder::new()
-                                        .name("shader-pack-gpu".into())
-                                        .spawn(move || {
-                                            let _build_guard = SHADER_GPU_BUILD_LOCK
-                                                .lock()
-                                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                            if SHADER_JOB_GENERATION
-                                                .load(std::sync::atomic::Ordering::SeqCst)
-                                                != job_gen
-                                            {
-                                                return;
-                                            }
-                                            let res = horizon_client::crash::contain(move || {
-                                                let built = ctx.build(prepared.post, &table);
-                                                BuiltShaderPack {
-                                                    folder: prepared.folder,
-                                                    built,
-                                                    ids: prepared.ids,
-                                                    items: prepared.items,
-                                                    missing_item: prepared.missing_item,
-                                                    old_hand_light: prepared.old_hand_light,
-                                                    old_lighting: prepared.old_lighting,
-                                                    entities: prepared.entities,
-                                                    missing_entity: prepared.missing_entity,
-                                                    missing_block: prepared.missing_block,
+                                    let build_gpu = move || {
+                                        let built = ctx.build(prepared.post, &table);
+                                        BuiltShaderPack {
+                                            folder: prepared.folder,
+                                            built,
+                                            ids: prepared.ids,
+                                            items: prepared.items,
+                                            missing_item: prepared.missing_item,
+                                            old_hand_light: prepared.old_hand_light,
+                                            old_lighting: prepared.old_lighting,
+                                            entities: prepared.entities,
+                                            missing_entity: prepared.missing_entity,
+                                            missing_block: prepared.missing_block,
+                                        }
+                                    };
+                                    if renderer.is_gl_backend() {
+                                        // OpenGL ES contexts are thread-affine; build pipelines on
+                                        // the render thread instead of an unattached worker thread.
+                                        gpu_finished =
+                                            Some((started, horizon_client::crash::contain(build_gpu)));
+                                    } else {
+                                        let job_gen = SHADER_JOB_GENERATION
+                                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                            + 1;
+                                        let (tx, rx) = std::sync::mpsc::channel();
+                                        let _ = std::thread::Builder::new()
+                                            .name("shader-pack-gpu".into())
+                                            .stack_size(8 * 1024 * 1024)
+                                            .spawn(move || {
+                                                let _build_guard = SHADER_GPU_BUILD_LOCK
+                                                    .lock()
+                                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                                if SHADER_JOB_GENERATION
+                                                    .load(std::sync::atomic::Ordering::SeqCst)
+                                                    != job_gen
+                                                {
+                                                    return;
                                                 }
+                                                let res = horizon_client::crash::contain(build_gpu);
+                                                let _ = tx.send(res);
                                             });
-                                            let _ = tx.send(res);
+                                        let mut slot = PENDING_SHADER_JOB.lock().unwrap();
+                                        *slot = Some(PendingShaderJob {
+                                            name: name.clone(),
+                                            dimension,
+                                            started,
+                                            stage: ShaderJobStage::Gpu(rx),
                                         });
-                                    let mut slot = PENDING_SHADER_JOB.lock().unwrap();
-                                    *slot = Some(PendingShaderJob {
-                                        name: name.clone(),
-                                        dimension,
-                                        started,
-                                        stage: ShaderJobStage::Gpu(rx),
-                                    });
+                                    }
                                 }
                             }
                             other => self.apply_prepared_shader_pack(&name, dimension, started, other),

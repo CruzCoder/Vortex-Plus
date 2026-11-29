@@ -587,7 +587,7 @@ impl NativeMaterial {
             "horizon_terrain_SPRITE_SPLIT",
         ];
         constants.extend(sprite_names.into_iter().zip(shape.sprites));
-        if shape.low_end {
+        if shape.low_end || shape.gl {
             constants.push(("horizon_terrain_TERRAIN_SIMPLE_SAMPLE", 1.0));
         }
         if cfg!(target_os = "android") {

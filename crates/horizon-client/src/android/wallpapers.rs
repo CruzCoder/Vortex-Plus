@@ -102,6 +102,12 @@ pub fn preview_path(home: &Path, index: usize) -> Option<PathBuf> {
     Some(home.join("wallpapers").join("previews").join(format!("{stem}.jpg")))
 }
 
+pub fn poster_path(home: &Path, index: usize) -> Option<PathBuf> {
+    let fname = WALLPAPERS.get(index)?.filename;
+    let stem = fname.strip_suffix(".mp4").unwrap_or(fname);
+    Some(home.join("wallpapers").join("posters").join(format!("{stem}.jpg")))
+}
+
 /// Returns `true` when the wallpaper at `index` is already available locally.
 pub fn is_downloaded(home: &Path, index: usize) -> bool {
     let Some(item) = WALLPAPERS.get(index) else {
@@ -154,49 +160,106 @@ fn decode_preview_bytes(
     Some((w, h, rgba, palette))
 }
 
-/// Loads a cached `<= 288x162` poster thumbnail for the currently equipped custom wallpaper.
+fn decode_poster_bytes(
+    raw_bytes: &[u8],
+) -> Option<(u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)> {
+    let img = image::load_from_memory(raw_bytes).ok()?;
+    let max_w = 1920u32;
+    let max_h = 1080u32;
+    let resized = if img.width() <= max_w && img.height() <= max_h {
+        img.to_rgba8()
+    } else {
+        img.resize(max_w, max_h, image::imageops::FilterType::Triangle)
+            .to_rgba8()
+    };
+    let (w, h) = (resized.width(), resized.height());
+    let rgba = resized.into_raw();
+    let palette = sample_theme_colors(&rgba);
+    Some((w, h, rgba, palette))
+}
+
+/// Loads a cached full-resolution (`<= 1920x1080`) background poster for `index` without
+/// blocking on video frame extraction.
+pub fn load_cached_poster(
+    home: &Path,
+    index: usize,
+) -> Option<(u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)> {
+    let pp = poster_path(home, index)?;
+    if !pp.is_file() {
+        return None;
+    }
+    let bytes = std::fs::read(pp).ok().filter(|b| !b.is_empty())?;
+    decode_poster_bytes(&bytes)
+}
+
+/// Loads a cached background poster for `index` or extracts a crisp `<= 1920x1080`
+/// frame from the locally downloaded video off the UI thread.
+pub fn load_or_extract_poster(
+    home: &Path,
+    index: usize,
+) -> Option<(u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)> {
+    if let Some(cached) = load_cached_poster(home, index) {
+        return Some(cached);
+    }
+    let item = WALLPAPERS.get(index)?;
+    let video_path = path(home, index)?;
+    let pp = poster_path(home, index)?;
+    if index == DEFAULT_INDEX && !video_path.is_file() {
+        let _ = ensure_bundled_default(home);
+    }
+    if !(index == DEFAULT_INDEX || std::fs::metadata(&video_path).is_ok_and(|m| m.len() == item.size)) {
+        return None;
+    }
+    let target_w = item.width.min(1920).max(1);
+    let target_h = item.height.min(1080).max(1);
+    if crate::native_ime::wallpaper_extract_thumbnail(&video_path, &pp, target_w, target_h) {
+        let bytes = std::fs::read(pp).ok().filter(|b| !b.is_empty())?;
+        return decode_poster_bytes(&bytes);
+    }
+    None
+}
+
+/// Loads a cached full-resolution (`<= 1920x1080`) poster for the currently equipped custom wallpaper.
 pub fn load_custom_poster(
     home: &Path,
     rel: &str,
 ) -> Option<(u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)> {
     let dir = home.join("custom-wallpapers");
-    let tag = std::fs::read_to_string(dir.join(".custom_poster.tag")).ok()?;
+    let tag = std::fs::read_to_string(dir.join(".custom_poster_v2.tag")).ok()?;
     if tag.trim() != rel {
         return None;
     }
-    let bytes = std::fs::read(dir.join(".custom_poster.jpg")).ok()?;
-    decode_preview_bytes(&bytes)
+    let bytes = std::fs::read(dir.join(".custom_poster_v2.jpg")).ok()?;
+    decode_poster_bytes(&bytes)
 }
 
-/// Persists a `<= 288x162` poster thumbnail for a custom wallpaper off the render thread.
+/// Persists a crisp (`<= 1920x1080`) poster for a custom wallpaper off the render thread.
 pub fn save_custom_poster_rgba(home: &Path, rel: &str, w: u32, h: u32, rgba: &[u8]) {
     let Some(img) = image::RgbaImage::from_raw(w, h, rgba.to_vec()) else {
         return;
     };
-    let thumb = if w <= PREVIEW_WIDTH && h <= PREVIEW_HEIGHT {
+    let max_w = 1920u32;
+    let max_h = 1080u32;
+    let poster = if w <= max_w && h <= max_h {
         img
     } else {
         image::DynamicImage::ImageRgba8(img)
-            .resize_to_fill(
-                PREVIEW_WIDTH,
-                PREVIEW_HEIGHT,
-                image::imageops::FilterType::Triangle,
-            )
+            .resize(max_w, max_h, image::imageops::FilterType::Triangle)
             .to_rgba8()
     };
     let dir = home.join("custom-wallpapers");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let tmp = dir.join(".custom_poster.jpg.part");
-    let dst = dir.join(".custom_poster.jpg");
-    if image::DynamicImage::ImageRgba8(thumb)
+    let tmp = dir.join(".custom_poster_v2.jpg.part");
+    let dst = dir.join(".custom_poster_v2.jpg");
+    if image::DynamicImage::ImageRgba8(poster)
         .to_rgb8()
         .save_with_format(&tmp, image::ImageFormat::Jpeg)
         .is_ok()
         && std::fs::rename(&tmp, &dst).is_ok()
     {
-        let _ = std::fs::write(dir.join(".custom_poster.tag"), rel);
+        let _ = std::fs::write(dir.join(".custom_poster_v2.tag"), rel);
     } else {
         let _ = std::fs::remove_file(&tmp);
     }

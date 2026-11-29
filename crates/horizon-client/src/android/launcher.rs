@@ -87,6 +87,13 @@ pub(super) struct Launcher {
     wallpaper_accent: Option<[u8; 3]>,
     custom_video_source_size: [u32; 2],
     custom_poster: Option<(String, u32, u32, Vec<u8>)>,
+    custom_poster_dirty: bool,
+    bg_poster: Option<(usize, u32, u32, Vec<u8>)>,
+    bg_poster_dirty: bool,
+    bg_poster_worker: Option<
+        mpsc::Receiver<(usize, u32, u32, Vec<u8>, Option<([u8; 3], [u8; 3])>)>,
+    >,
+    bg_poster_requested: Option<usize>,
     custom_photo_rgba: Option<(u32, u32, Vec<u8>)>,
     custom_photo_dirty: bool,
     custom_photo_loaded_path: Option<String>,
@@ -124,6 +131,8 @@ pub(super) struct Launcher {
 
 impl Launcher {
     fn start_wallpaper(&mut self) {
+        self.custom_poster_dirty = true;
+        self.bg_poster_dirty = true;
         if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
             let path = self.home.join(&rel);
             if path.is_file() {
@@ -290,6 +299,29 @@ impl Launcher {
         if disconnected {
             self.wallpaper_preview_worker = None;
         }
+        if let Some(rx) = &self.bg_poster_worker {
+            match rx.try_recv() {
+                Ok((idx, w, h, rgba, palette)) => {
+                    self.bg_poster_worker = None;
+                    self.bg_poster = Some((idx, w, h, rgba));
+                    self.bg_poster_dirty = true;
+                    if self.catalog.config.custom_wallpaper_path.is_none()
+                        && crate::wallpapers::effective_index(
+                            self.catalog.config.wallpaper_index,
+                        ) == idx
+                        && self.wallpaper_color.is_none()
+                        && let Some((base, accent)) = palette
+                    {
+                        self.wallpaper_color = Some(base);
+                        self.wallpaper_accent = Some(accent);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.bg_poster_worker = None;
+                }
+            }
+        }
     }
     pub(super) fn equip_wallpaper(&mut self, i: usize) -> Result<()> {
         let Some(item) = crate::wallpapers::WALLPAPERS.get(i) else {
@@ -301,6 +333,18 @@ impl Launcher {
         self.custom_photo_loaded_path = None;
         self.custom_photo_dirty = false;
         self.custom_poster = None;
+        self.custom_poster_dirty = false;
+        self.bg_poster = None;
+        self.bg_poster_dirty = true;
+        self.bg_poster_requested = None;
+        self.bg_poster_worker = None;
+        if i != crate::wallpapers::DEFAULT_INDEX
+            && let Some((pw, ph, rgba, palette)) =
+                crate::wallpapers::load_cached_poster(&self.home, i)
+        {
+            self.bg_poster = Some((i, pw, ph, rgba));
+            self.wallpaper_preview_palettes[i] = palette;
+        }
         self.catalog.config.wallpaper_index = Some(i);
         self.wallpaper_has_frame = false;
         self.catalog.config.save(&self.home)?;
@@ -599,6 +643,9 @@ impl Launcher {
         let mut wallpaper_color = None;
         let mut wallpaper_accent = None;
         let mut custom_poster = None;
+        let mut bg_poster = None;
+        let mut bg_poster_worker = None;
+        let mut bg_poster_requested = None;
         if let Some(rel) = catalog.config.custom_wallpaper_path.as_deref() {
             if let Some((pw, ph, rgba, palette)) =
                 crate::wallpapers::load_custom_poster(&home, rel)
@@ -611,15 +658,38 @@ impl Launcher {
             }
         } else {
             let idx = crate::wallpapers::effective_index(catalog.config.wallpaper_index);
-            if idx != crate::wallpapers::DEFAULT_INDEX
-                && let Some((pw, ph, rgba, palette)) =
-                    crate::wallpapers::load_local_preview(&home, idx)
-            {
-                wallpaper_previews[idx] = Some((pw, ph, rgba));
-                wallpaper_preview_palettes[idx] = palette;
-                if let Some((base, accent)) = palette {
-                    wallpaper_color = Some(base);
-                    wallpaper_accent = Some(accent);
+            if idx != crate::wallpapers::DEFAULT_INDEX {
+                if let Some((pw, ph, rgba, palette)) =
+                    crate::wallpapers::load_cached_poster(&home, idx)
+                {
+                    bg_poster = Some((idx, pw, ph, rgba));
+                    wallpaper_preview_palettes[idx] = palette;
+                    if let Some((base, accent)) = palette {
+                        wallpaper_color = Some(base);
+                        wallpaper_accent = Some(accent);
+                    }
+                } else {
+                    if let Some((pw, ph, rgba, palette)) =
+                        crate::wallpapers::load_local_preview(&home, idx)
+                    {
+                        wallpaper_previews[idx] = Some((pw, ph, rgba));
+                        wallpaper_preview_palettes[idx] = palette;
+                        if let Some((base, accent)) = palette {
+                            wallpaper_color = Some(base);
+                            wallpaper_accent = Some(accent);
+                        }
+                    }
+                    let (tx, rx) = mpsc::channel();
+                    let home_bg = home.clone();
+                    bg_poster_worker = Some(rx);
+                    bg_poster_requested = Some(idx);
+                    std::thread::spawn(move || {
+                        if let Some((pw, ph, rgba, palette)) =
+                            crate::wallpapers::load_or_extract_poster(&home_bg, idx)
+                        {
+                            let _ = tx.send((idx, pw, ph, rgba, palette));
+                        }
+                    });
                 }
             }
         }
@@ -670,6 +740,11 @@ impl Launcher {
             wallpaper_accent,
             custom_video_source_size: [1280, 720],
             custom_poster,
+            custom_poster_dirty: true,
+            bg_poster,
+            bg_poster_dirty: true,
+            bg_poster_worker,
+            bg_poster_requested,
             custom_photo_rgba: None,
             custom_photo_dirty: false,
             custom_photo_loaded_path: None,
@@ -902,6 +977,9 @@ impl Launcher {
         self.renderer = Some(renderer);
         self.window = Some(window);
         self.gui = Some(gui);
+        self.custom_photo_dirty = true;
+        self.custom_poster_dirty = true;
+        self.bg_poster_dirty = true;
         Ok(())
     }
 
@@ -1208,6 +1286,9 @@ impl Launcher {
             // Stop decoding while the game owns the Android window.
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
+            self.custom_photo_dirty = true;
+            self.custom_poster_dirty = true;
+            self.bg_poster_dirty = true;
             // Android has one native window; release its surface before handing it over.
             self.renderer = None;
             self.window = None;

@@ -1494,7 +1494,13 @@ impl Launcher {
                     let dy = (sh - full_h) * 0.5;
                     let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
                     let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
-                    ui.image_smooth(&format!("custom-poster:{rel}"), *pw, *ph, rgba, x, y, sw, sh);
+                    let upload = if self.custom_poster_dirty {
+                        self.custom_poster_dirty = false;
+                        Some(rgba.clone())
+                    } else {
+                        None
+                    };
+                    ui.video_scene(*pw, *ph, upload, x, y, sw, sh);
                 }
             } else {
                 let [frame_w, frame_h] = self.wallpaper_frame_size;
@@ -1516,21 +1522,13 @@ impl Launcher {
                         let thumb_bytes = bytes.clone();
                         let home = self.home.clone();
                         let rel_bg = rel.clone();
-                        if let Some(img) = image::RgbaImage::from_raw(frame_w, frame_h, thumb_bytes.clone()) {
-                            let thumb = image::DynamicImage::ImageRgba8(img)
-                                .resize_to_fill(
-                                    crate::wallpapers::PREVIEW_WIDTH,
-                                    crate::wallpapers::PREVIEW_HEIGHT,
-                                    image::imageops::FilterType::Triangle,
-                                )
-                                .to_rgba8();
-                            self.custom_poster = Some((
-                                rel.clone(),
-                                thumb.width(),
-                                thumb.height(),
-                                thumb.into_raw(),
-                            ));
-                        }
+                        self.custom_poster = Some((
+                            rel.clone(),
+                            frame_w,
+                            frame_h,
+                            thumb_bytes.clone(),
+                        ));
+                        self.custom_poster_dirty = false;
                         std::thread::spawn(move || {
                             crate::wallpapers::save_custom_poster_rgba(
                                 &home,
@@ -1567,7 +1565,13 @@ impl Launcher {
                     let dy = (sh - full_h) * 0.5;
                     let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
                     let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
-                    ui.image_smooth(&format!("custom-poster:{rel}"), *pw, *ph, rgba, x, y, sw, sh);
+                    let upload = if self.custom_poster_dirty {
+                        self.custom_poster_dirty = false;
+                        Some(rgba.clone())
+                    } else {
+                        None
+                    };
+                    ui.video_scene(*pw, *ph, upload, x, y, sw, sh);
                 }
                 if self.wallpaper_has_frame {
                     let [src_w, src_h] = [
@@ -1607,12 +1611,29 @@ impl Launcher {
                     ui.scene_image(scene.width(), scene.height(), scene.as_raw(), x, y, sw, sh);
                 }
             } else {
+                if !self.wallpaper_has_frame
+                    && self.bg_poster.as_ref().is_none_or(|(idx, _, _, _)| *idx != index)
+                    && self.bg_poster_requested != Some(index)
+                {
+                    self.bg_poster_requested = Some(index);
+                    let (tx, rx) = mpsc::channel();
+                    let home_bg = self.home.clone();
+                    self.bg_poster_worker = Some(rx);
+                    std::thread::spawn(move || {
+                        if let Some((pw, ph, rgba, palette)) =
+                            crate::wallpapers::load_or_extract_poster(&home_bg, index)
+                        {
+                            let _ = tx.send((index, pw, ph, rgba, palette));
+                        }
+                    });
+                }
                 if self.wallpaper_previews.get(index).is_some_and(Option::is_none)
                     && let Some((pw, ph, rgba, palette)) =
                         crate::wallpapers::load_local_preview(&self.home, index)
                 {
                     self.wallpaper_previews[index] = Some((pw, ph, rgba));
                     self.wallpaper_preview_palettes[index] = palette;
+                    self.bg_poster_dirty = true;
                     if self.wallpaper_color.is_none()
                         && let Some((base, accent)) = palette
                     {
@@ -1620,17 +1641,34 @@ impl Launcher {
                         self.wallpaper_accent = Some(accent);
                     }
                 }
-                if !self.wallpaper_has_frame
-                    && let Some(Some((pw, ph, rgba))) = self.wallpaper_previews.get(index)
-                {
-                    let scale = (w / *pw as f32).max(full_h / *ph as f32) * 1.30;
-                    let sw = *pw as f32 * scale;
-                    let sh = *ph as f32 * scale;
-                    let dx = (sw - w) * 0.5;
-                    let dy = (sh - full_h) * 0.5;
-                    let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
-                    let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
-                    ui.image_smooth(&format!("bg-poster:{index}"), *pw, *ph, rgba, x, y, sw, sh);
+                if !self.wallpaper_has_frame {
+                    let poster_slice = self
+                        .bg_poster
+                        .as_ref()
+                        .filter(|(idx, _, _, _)| *idx == index)
+                        .map(|(_, pw, ph, rgba)| (*pw, *ph, rgba))
+                        .or_else(|| {
+                            self.wallpaper_previews
+                                .get(index)
+                                .and_then(Option::as_ref)
+                                .map(|(pw, ph, rgba)| (*pw, *ph, rgba))
+                        });
+                    if let Some((pw, ph, rgba)) = poster_slice {
+                        let scale = (w / pw as f32).max(full_h / ph as f32) * 1.30;
+                        let sw = pw as f32 * scale;
+                        let sh = ph as f32 * scale;
+                        let dx = (sw - w) * 0.5;
+                        let dy = (sh - full_h) * 0.5;
+                        let x = -dx + self.anim.scene_offset[0] * dx * 0.95;
+                        let y = -dy + self.anim.scene_offset[1] * dy * 0.95;
+                        let upload = if self.bg_poster_dirty {
+                            self.bg_poster_dirty = false;
+                            Some(rgba.clone())
+                        } else {
+                            None
+                        };
+                        ui.video_scene(pw, ph, upload, x, y, sw, sh);
+                    }
                 }
             }
             if let Some(item) = crate::wallpapers::WALLPAPERS.get(index) {
@@ -2806,6 +2844,7 @@ impl Launcher {
                         crate::wallpapers::load_custom_poster(&self.home, &rel)
                     {
                         self.custom_poster = Some((rel.clone(), tw, th, thumb_rgba));
+                        self.custom_poster_dirty = true;
                     }
                     self.custom_photo_loaded_path = Some(rel);
                     self.custom_photo_rgba = Some((pw, ph, rgba));
@@ -2886,6 +2925,7 @@ impl Launcher {
                     self.custom_photo_loaded_path = None;
                     self.custom_photo_dirty = false;
                     self.custom_poster = None;
+                    self.custom_poster_dirty = true;
                     let _ = self.catalog.config.save(&self.home);
                     self.wallpaper_status = if is_video {
                         format!("Custom video equipped: {fname}")
@@ -11753,6 +11793,11 @@ impl Launcher {
                 self.custom_photo_loaded_path = None;
                 self.custom_photo_dirty = false;
                 self.custom_poster = None;
+                self.custom_poster_dirty = false;
+                self.bg_poster = None;
+                self.bg_poster_dirty = true;
+                self.bg_poster_requested = None;
+                self.bg_poster_worker = None;
                 self.catalog.config.wallpaper_index = None;
                 self.catalog.config.save(&self.home)?;
                 self.wallpaper_has_frame = false;

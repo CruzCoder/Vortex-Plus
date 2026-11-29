@@ -326,14 +326,39 @@ fn daylight() -> f32 {
     Pack::from_files(files).expect("fallback native shader manifest is valid")
 }
 
+/// Android's `android_main` runs on Bionic's ~1 MiB thread stack, which can overflow during
+/// recursive WGSL / naga validation; offload CPU shader checking onto an 8 MiB stack and
+/// catch panics on every platform.
+fn run_on_large_stack<R: Send + 'static>(
+    name: &str,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> std::result::Result<R, String> {
+    if cfg!(target_os = "android") {
+        let handle = std::thread::Builder::new()
+            .name(name.into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || horizon_client::crash::contain(f))
+            .map_err(|e| format!("failed to spawn shader check thread: {e}"))?;
+        match handle.join() {
+            Ok(res) => res,
+            Err(_) => Err(format!("shader check thread `{name}` panicked")),
+        }
+    } else {
+        horizon_client::crash::contain(f)
+    }
+}
+
 impl Game<'_> {
     pub(super) fn apply_android_shader_fallback(&mut self, name: &str) -> bool {
         let Some(renderer) = &mut self.renderer else {
             return false;
         };
         for with_post in [true, false] {
-            let pack = android_fallback_native_shader(name, with_post);
-            let Ok(report) = check(&pack) else {
+            let name_owned = name.to_owned();
+            let Ok(Ok((pack, report))) = run_on_large_stack("native-fallback-check", move || {
+                let pack = android_fallback_native_shader(&name_owned, with_post);
+                check(&pack).map(|report| (pack, report))
+            }) else {
                 continue;
             };
             let options = &pack.manifest.options;
@@ -362,13 +387,18 @@ impl Game<'_> {
             let tags = pack.manifest.sprite_tags(sprites());
             let materials = pack.manifest.sprite_materials(sprites());
             let lights = horizon_client::gfx::block_light::LightTable::default();
-            match renderer
-                .set_native_shader_pack(Some((report, constants, tags, materials, lights)))
-            {
-                Ok(_) => return true,
-                Err(err) => {
+            match horizon_client::crash::contain(|| {
+                renderer.set_native_shader_pack(Some((report, constants, tags, materials, lights)))
+            }) {
+                Ok(Ok(_)) => return true,
+                Ok(Err(err)) => {
                     log::warn!(
                         "shader pack {name}: Android compatibility fallback (post={with_post}) failed: {err}"
+                    );
+                }
+                Err(panic) => {
+                    log::warn!(
+                        "shader pack {name}: Android compatibility fallback (post={with_post}) panicked: {panic}"
                     );
                 }
             }
@@ -392,10 +422,17 @@ impl Game<'_> {
         let Some(renderer) = &mut self.renderer else {
             return;
         };
-        let result = Pack::read(path).map_err(|e| vec![e]).and_then(|mut pack| {
-            repair_pack_if_needed(&mut pack);
-            let report = check(&pack)
-                .map_err(|p| p.iter().map(ToString::to_string).collect::<Vec<String>>())?;
+        let path_owned = path.to_path_buf();
+        let checked = run_on_large_stack("native-shader-check", move || {
+            Pack::read(&path_owned).map_err(|e| vec![e]).and_then(|mut pack| {
+                repair_pack_if_needed(&mut pack);
+                let report = check(&pack)
+                    .map_err(|p| p.iter().map(ToString::to_string).collect::<Vec<String>>())?;
+                Ok((pack, report))
+            })
+        })
+        .unwrap_or_else(|panic| Err(vec![panic]));
+        let result = checked.and_then(|(pack, report)| {
             // The player's values (the pack's Shader Options page), else the defaults.
             let options = &pack.manifest.options;
             let values = horizon_client::shader_pack_list::load_values(path, options);
@@ -418,9 +455,11 @@ impl Game<'_> {
                     }
                 }
             }
-            let labels = renderer
-                .set_native_shader_pack(Some((report, constants, tags, materials, lights)))
-                .map_err(|e| vec![e])?;
+            let labels = horizon_client::crash::contain(|| {
+                renderer.set_native_shader_pack(Some((report, constants, tags, materials, lights)))
+            })
+            .unwrap_or_else(Err)
+            .map_err(|e| vec![e])?;
             let needs_labpbr = pack_reads_labpbr(&pack);
             Ok((pack.manifest, labels, needs_labpbr))
         });
@@ -448,6 +487,7 @@ impl Game<'_> {
                 }
             }
             Err(problems) => {
+                let _ = horizon_client::crash::contain(|| renderer.set_native_shader_pack(None));
                 log::warn!("shader pack {name} refused: {}", problems.join("; "));
                 self.system_message(Text::colored(format!("Shader pack {name} refused:"), RED));
                 for p in problems {
@@ -489,27 +529,35 @@ impl Game<'_> {
             return;
         }
         let started = Instant::now();
+        let cfg_clone = cfg.clone();
+        let profile_label = cfg.profile.label();
+        let built = run_on_large_stack("volt-shaders-check", move || cfg_clone.build_runtime())
+            .and_then(|res| res);
         let lights = horizon_client::gfx::block_light::LightTable::default();
-        match cfg.build_runtime().and_then(|(prepared, constants)| {
-            renderer.set_native_shader_pack(Some((
-                prepared,
-                constants,
-                Vec::new(),
-                Vec::new(),
-                lights,
-            )))
-        }) {
+        let installed = built.and_then(|(prepared, constants)| {
+            horizon_client::crash::contain(|| {
+                renderer.set_native_shader_pack(Some((
+                    prepared,
+                    constants,
+                    Vec::new(),
+                    Vec::new(),
+                    lights,
+                )))
+            })
+            .and_then(|r| r)
+        });
+        match installed {
             Ok(labels) => {
                 self.native_shaders.volt_fingerprint = Some(fp);
                 self.native_shaders.volt_built_at = Some(now);
                 log::info!(
-                    "Volt Shaders ({}): {} in {} ms",
-                    cfg.profile.label(),
+                    "Volt Shaders ({profile_label}): {} in {} ms",
                     labels.join(", "),
                     started.elapsed().as_millis()
                 );
             }
             Err(err) => {
+                let _ = horizon_client::crash::contain(|| renderer.set_native_shader_pack(None));
                 self.native_shaders.volt_fingerprint = Some(fp);
                 self.native_shaders.volt_built_at = Some(now);
                 log::warn!("Volt Shaders build failed: {err}");

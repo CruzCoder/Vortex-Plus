@@ -113,6 +113,18 @@ impl NativePack {
                 10 + frame_sampled_textures
             ));
         }
+        let frame_samplers = u32::from(bindings.reflection)
+            + u32::from(bindings.shadow)
+            + textures.len() as u32;
+        let max_samplers = device.limits().max_samplers_per_shader_stage;
+        if report.stages.iter().any(|s| s.kind == StageKind::Material)
+            && 2u32.saturating_add(frame_samplers) > max_samplers
+        {
+            return Err(format!(
+                "material stage uses {} samplers, exceeding GPU limit {max_samplers}",
+                2 + frame_samplers
+            ));
+        }
         let mut frame = NativeFrame::new_for_pack(
             device,
             settings.as_ref(),

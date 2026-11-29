@@ -2701,34 +2701,20 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                     let fx_norm = px as f32 / fw as f32;
                     let mut rgb = match spec.anim {
                         ExclusiveAnim::WindFromRight => {
-                            // Wind blowing from right side: gently sway the crowned character left-right
-                            let base_rgb = sample_rgba_bilinear(&base_img, fx_norm * bw, fy_norm * bh);
-                            let is_sky = |c: [u8; 3]| c[2] > 165 && c[1] > 125 && c[0] < 95;
-                            // Displace character pixels with height-dependent wind ripple from right to left
+                            // Wind blowing from right side: gently sway the crowned character & scene left-right
                             let gust = 0.5 + 0.5 * (phase - fy_norm * 3.8).sin();
-                            let push_x = (1.1 + 1.8 * gust) * (1.0 - fy_norm * 0.25);
-                            let sway_y = 0.5 * (phase * 2.0 + fx_norm * 3.0).cos();
+                            let push_x = (0.7 + 1.2 * gust) * (1.0 - fy_norm * 0.25);
+                            let sway_y = 0.35 * (phase * 2.0 + fx_norm * 3.0).cos();
                             let shifted = sample_rgba_bilinear(
                                 &base_img,
                                 (fx_norm * bw) + push_x * (bw / fw as f32),
                                 (fy_norm * bh) + sway_y * (bh / fh as f32),
                             );
-                            if !is_sky(shifted) {
-                                // Shimmer on golden arm bands / crown when wind catches light
-                                let gold_highlight = (shifted[0] > 160 && shifted[1] > 110 && shifted[2] < 95)
-                                    .then_some(0.22 * (0.5 + 0.5 * (phase + fy_norm * 5.0).sin()))
-                                    .unwrap_or(0.0);
-                                add_glow(shifted, [255, 220, 120], gold_highlight)
-                            } else if is_sky(base_rgb) {
-                                base_rgb
-                            } else {
-                                // Uncovered right edge behind moving character: clean cyan sky gradient
-                                [
-                                    10,
-                                    clamp_u8(168.0 + (1.0 - fy_norm) * 52.0),
-                                    clamp_u8(226.0 + (1.0 - fy_norm) * 28.0),
-                                ]
-                            }
+                            // Shimmer on the golden crown and hoodie lightning bolt when wind catches light
+                            let gold_highlight = (shifted[0] > 150 && shifted[1] > 105 && shifted[2] < 85)
+                                .then_some(0.24 * (0.5 + 0.5 * (phase + fy_norm * 5.0).sin()))
+                                .unwrap_or(0.0);
+                            add_glow(shifted, [255, 220, 120], gold_highlight)
                         }
                         _ => sample_rgba_bilinear(&base_img, fx_norm * bw, fy_norm * bh),
                     };

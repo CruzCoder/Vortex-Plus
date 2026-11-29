@@ -5740,6 +5740,12 @@ impl Renderer {
         self.install_built_shader_pack(dimension, post)
     }
 
+    /// Returns whether the renderer is backed by OpenGL ES (where cross-thread GL
+    /// pipeline/shader creation is unsafe and must stay on the GL render thread).
+    pub fn is_gl_backend(&self) -> bool {
+        self.gl_backend
+    }
+
     /// Captures the cloneable GPU handles needed to build `pack_post::PackPost` on a background
     /// worker thread on Android so `vkCreateGraphicsPipelines` never stalls `android_main`.
     pub fn shader_pack_build_context(&self) -> ShaderPackBuildContext {
@@ -8569,21 +8575,29 @@ impl Renderer {
                 drop(pass);
                 if native.frame.reads_opaque_depth {
                     let depth = world_depth.texture();
-                    encoder.copy_texture_to_texture(
-                        depth.as_image_copy(),
-                        native.frame.opaque_depth.as_image_copy(),
-                        depth.size(),
-                    );
+                    if depth.size() == native.frame.opaque_depth.size()
+                        && depth.format() == native.frame.opaque_depth.format()
+                    {
+                        encoder.copy_texture_to_texture(
+                            depth.as_image_copy(),
+                            native.frame.opaque_depth.as_image_copy(),
+                            depth.size(),
+                        );
+                    }
                 }
                 if native.frame.reads_opaque_color
                     && let Some((color, _)) = &scaled
                 {
                     let color = color.texture();
-                    encoder.copy_texture_to_texture(
-                        color.as_image_copy(),
-                        native.frame.opaque_color.as_image_copy(),
-                        color.size(),
-                    );
+                    if color.size() == native.frame.opaque_color.size()
+                        && color.format() == native.frame.opaque_color.format()
+                    {
+                        encoder.copy_texture_to_texture(
+                            color.as_image_copy(),
+                            native.frame.opaque_color.as_image_copy(),
+                            color.size(),
+                        );
+                    }
                 }
                 pass = world_pass_after_culling(&mut encoder, world_view, world_depth, keep_depth);
                 pass.set_bind_group(0, &self.group, &[]);

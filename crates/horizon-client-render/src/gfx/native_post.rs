@@ -829,6 +829,13 @@ impl NativePost {
                 "post stage uses {sampled_textures} sampled textures, exceeding GPU limit {max_textures}"
             ));
         }
+        let post_samplers = 3u32.saturating_add(frame.textures.len() as u32);
+        let max_samplers = device.limits().max_samplers_per_shader_stage;
+        if post_samplers > max_samplers {
+            return Err(format!(
+                "post stage uses {post_samplers} samplers, exceeding GPU limit {max_samplers}"
+            ));
+        }
         let outputs: Vec<Option<usize>> = manifest
             .post
             .iter()
@@ -1081,9 +1088,7 @@ impl NativePost {
         let history = if blank_history {
             &self.history_blank
         } else {
-            self.history
-                .as_ref()
-                .expect("history exists after a post stage has more than one pass")
+            self.history.as_ref().unwrap_or(&self.history_blank)
         }
         .create_view(&Default::default());
         let blank = self.history_blank.create_view(&Default::default());

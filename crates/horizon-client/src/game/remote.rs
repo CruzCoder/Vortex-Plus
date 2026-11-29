@@ -5442,7 +5442,10 @@ impl Game<'_> {
             }
             if appearance.hide_cape {
                 capes.remove(&local);
-            } else if !appearance.cape_hd_frames.is_empty() && appearance.cape_hd_size == (256, 128)
+            } else if !appearance.cape_hd_frames.is_empty()
+                && appearance.cape_hd_size == (256, 128)
+                && (self.gui.atlas.sprites.contains_key("capes/local-hd")
+                    || self.gui.atlas.sprites.contains_key("horizon/hd-cape0"))
             {
                 const LOCAL_HD: &str = "capes/local-hd";
                 let frame_idx = if appearance.cape_hd_frames.len() > 1 {
@@ -5764,6 +5767,9 @@ impl Game<'_> {
     /// drawn; if not (new, or its slot taken), its image is queued for upload
     /// again and it is drawn from the next frame.
     fn again_skin(&mut self, location: &str) -> bool {
+        if location == "capes/local-hd" && self.gui.atlas.sprites.contains_key(location) {
+            return true;
+        }
         let mut downloads = self.skin_downloads.borrow_mut();
         // A slot without its sprite (the atlas was rebuilt, or the upload
         // never happened) counts as missing, so the skin is stored again.

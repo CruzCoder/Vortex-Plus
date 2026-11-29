@@ -575,6 +575,7 @@ impl Launcher {
         let initial_game_home = catalog.config.game_home(&home);
         let mouse_touch =
             horizon_client::touch::Settings::load_from(&initial_game_home.join("horizon-touch.json"));
+        let skin_online = skin_online::SkinOnlineState::new(&home);
         Self {
             wardrobe,
             home,
@@ -635,7 +636,7 @@ impl Launcher {
             chooser: None,
             exit_confirmation: false,
             login: login::Login::new(),
-            skin_online: skin_online::SkinOnlineState::new(),
+            skin_online,
             session_worker: prewarm_session_worker,
             session_ready: false,
             prepared_session: None,

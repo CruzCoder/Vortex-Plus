@@ -13,11 +13,13 @@ use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
 
 const MAX_REMOTE_PNG: usize = 2 * 1024 * 1024;
+const EXCLUSIVES_UNLOCK_FILE: &str = "skin-online-exclusives.json";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Tab {
@@ -36,7 +38,7 @@ const EXCLUSIVES_MASTER_PASSWORD: &str = "Capessss";
 
 #[derive(Clone, Copy)]
 enum ExclusiveAnim {
-    CrimsonCrown,
+    BlackHole,
     EmeraldCyber,
     EclipseFlames,
     ThunderEverywhere,
@@ -54,7 +56,7 @@ const EXCLUSIVE_CAPE_SPECS: [ExclusiveCapeSpec; 5] = [
     ExclusiveCapeSpec {
         title: "Ownerz",
         password: "Sahilop",
-        anim: ExclusiveAnim::CrimsonCrown,
+        anim: ExclusiveAnim::BlackHole,
         base_png: include_bytes!("../../assets/exclusives/ownerz.png"),
     },
     ExclusiveCapeSpec {
@@ -210,7 +212,32 @@ enum FetchUpdate {
     },
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct ExclusivesUnlockStore {
+    master_unlocked: bool,
+    unlocked_titles: Vec<String>,
+}
+
+fn load_exclusives_unlocks(state_dir: &Path) -> (bool, [bool; 5]) {
+    let path = state_dir.join(EXCLUSIVES_UNLOCK_FILE);
+    let Ok(raw) = std::fs::read(&path) else {
+        return (false, [false; 5]);
+    };
+    let Ok(store) = serde_json::from_slice::<ExclusivesUnlockStore>(&raw) else {
+        return (false, [false; 5]);
+    };
+    let mut capes = [false; 5];
+    for (i, spec) in EXCLUSIVE_CAPE_SPECS.iter().enumerate() {
+        if store.unlocked_titles.iter().any(|t| t == spec.title) {
+            capes[i] = true;
+        }
+    }
+    let master = store.master_unlocked || capes.iter().any(|&u| u);
+    (master, capes)
+}
+
 pub(super) struct SkinOnlineState {
+    state_dir: PathBuf,
     pub tab: Tab,
     pub skin_cat: SkinCategory,
     pub cape_filter: CapeKindFilter,
@@ -242,9 +269,10 @@ pub(super) struct SkinOnlineState {
 }
 
 impl SkinOnlineState {
-    pub fn new() -> Self {
+    pub fn new(state_dir: &Path) -> Self {
         let cached_capes = load_capes_disk_cache();
         let has_disk_capes = !cached_capes.is_empty();
+        let (exclusives_unlocked, unlocked_capes) = load_exclusives_unlocks(state_dir);
         let mut page_cache = HashMap::new();
         if has_disk_capes {
             page_cache.insert(
@@ -266,6 +294,7 @@ impl SkinOnlineState {
             );
         }
         Self {
+            state_dir: state_dir.to_path_buf(),
             tab: Tab::Skins,
             skin_cat: SkinCategory::Trending,
             cape_filter: CapeKindFilter::All,
@@ -280,8 +309,8 @@ impl SkinOnlineState {
             capes: cached_capes,
             builtin_capes: cached_builtin_capes(),
             exclusive_capes: Vec::new(),
-            exclusives_unlocked: false,
-            unlocked_capes: [false; 5],
+            exclusives_unlocked,
+            unlocked_capes,
             password_modal: None,
             password_input: String::new(),
             password_show: false,
@@ -294,6 +323,22 @@ impl SkinOnlineState {
             anim_origin: Instant::now(),
             syncing_equip: false,
             last_equip_title: None,
+        }
+    }
+
+    fn save_exclusives_unlocks(&self) {
+        let unlocked_titles = EXCLUSIVE_CAPE_SPECS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, spec)| self.unlocked_capes[i].then(|| spec.title.to_owned()))
+            .collect();
+        let store = ExclusivesUnlockStore {
+            master_unlocked: self.exclusives_unlocked,
+            unlocked_titles,
+        };
+        if let Ok(bytes) = serde_json::to_vec(&store) {
+            let _ = std::fs::create_dir_all(&self.state_dir);
+            let _ = std::fs::write(self.state_dir.join(EXCLUSIVES_UNLOCK_FILE), bytes);
         }
     }
 
@@ -352,6 +397,7 @@ impl SkinOnlineState {
             Some(PasswordTarget::MasterGate) => {
                 if entered == EXCLUSIVES_MASTER_PASSWORD {
                     self.exclusives_unlocked = true;
+                    self.save_exclusives_unlocks();
                     if self.exclusive_capes.is_empty() {
                         self.exclusive_capes = cached_exclusive_capes();
                     }
@@ -372,7 +418,9 @@ impl SkinOnlineState {
                     let matches = entered == spec.password
                         || (spec.title == "Mx inspire" && entered == "Mxinspireop");
                     if matches {
+                        self.exclusives_unlocked = true;
                         self.unlocked_capes[idx] = true;
+                        self.save_exclusives_unlocks();
                         self.password_modal = None;
                         self.password_input.clear();
                         self.password_error = None;
@@ -2687,20 +2735,46 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
 
                     // 2. Per-cape overlays & glow effects
                     match spec.anim {
-                        ExclusiveAnim::CrimsonCrown => {
-                            let pulse = 0.5 + 0.5 * phase.sin();
-                            let sheen = (0.5 + 0.5 * (fy_norm * 7.0 - phase).sin()).powf(4.0);
-                            let is_red = rgb[0] > rgb[1].saturating_add(30) && rgb[0] > 70;
-                            if is_red {
-                                rgb = add_glow(rgb, [255, 42, 48], 0.28 * pulse + 0.22 * sheen);
-                            }
-                            // Rising golden-crimson embers
-                            for e in 0..6 {
-                                let ex = ((e * 11 + 5) % fw) as f32;
-                                let ey = ((fh as f32 - ((t * fh as f32 + e as f32 * 11.0) % fh as f32)) + fh as f32) % fh as f32;
-                                let dist = ((px as f32 - ex).powi(2) + (py as f32 - ey).powi(2)).sqrt();
-                                if dist < 1.4 {
-                                    rgb = add_glow(rgb, [255, 190, 90], 0.85 * (1.4 - dist));
+                        ExclusiveAnim::BlackHole => {
+                            let dx = fx_norm - 0.5;
+                            let dy = (fy_norm - 0.43) * 1.65;
+                            let dist = (dx * dx + dy * dy).sqrt();
+                            let angle = dy.atan2(dx);
+                            let lum = rgb[0].max(rgb[1]).max(rgb[2]);
+                            // Swirling relativistic plasma vortex along purple/cyan accretion ring
+                            let is_ring = rgb[2] > 70 && lum > 55 && fy_norm < 0.72;
+                            if is_ring {
+                                let swirl = (0.5 + 0.5 * (angle * 3.0 - phase * 2.0 + dist * 16.0).sin()).powf(2.0);
+                                let tint = if rgb[2] > rgb[0].saturating_add(15) {
+                                    [140, 225, 255]
+                                } else {
+                                    [205, 115, 255]
+                                };
+                                rgb = add_glow(rgb, tint, 0.34 * swirl);
+                            } else if lum < 14 && dist > 0.27 && fy_norm < 0.72 {
+                                // Twinkling starfield across the deep-black space around the black hole
+                                let h = (px as u32)
+                                    .wrapping_mul(374_761_393)
+                                    .wrapping_add((py as u32).wrapping_mul(668_265_263));
+                                if (h % 29) == 0 {
+                                    let star_phase = ((h >> 8) % 360) as f32 * 0.017_45;
+                                    let twinkle = 0.25 + 0.75 * (0.5 + 0.5 * (phase + star_phase).sin());
+                                    let star_col = if (h & 1) == 0 {
+                                        [245, 248, 255]
+                                    } else {
+                                        [195, 220, 255]
+                                    };
+                                    rgb = add_glow(rgb, star_col, 0.72 * twinkle);
+                                }
+                            } else if lum < 14 && fy_norm > 0.87 {
+                                // Subtle sparse stars below the AERIX STUDIO text
+                                let h = (px as u32)
+                                    .wrapping_mul(374_761_393)
+                                    .wrapping_add((py as u32).wrapping_mul(668_265_263));
+                                if (h % 31) == 0 {
+                                    let star_phase = ((h >> 8) % 360) as f32 * 0.017_45;
+                                    let twinkle = 0.25 + 0.75 * (0.5 + 0.5 * (phase + star_phase).sin());
+                                    rgb = add_glow(rgb, [230, 240, 255], 0.65 * twinkle);
                                 }
                             }
                         }

@@ -937,7 +937,7 @@ impl Launcher {
         crate::display::set_scale(crate::display::RenderScale::default());
         horizon_client::android_runtime::configure_gpu(false);
         if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
-            if let Some(size) = crate::display::prepare(window)? {
+            if let Ok(Some(size)) = crate::display::prepare(window) {
                 renderer.resize(size[0], size[1]);
             }
             renderer.recreate_surface()?;
@@ -948,7 +948,9 @@ impl Launcher {
         let window = Arc::new(
             events.create_window(Window::default_attributes().with_title("Volt Plus"))?,
         );
-        crate::display::prepare(&window)?;
+        if let Err(err) = crate::display::prepare(&window) {
+            log::warn!("Deferring initial render size preparation: {err}");
+        }
         let vanilla_dir = self
             .home
             .join(".local/horizon-client")
@@ -971,8 +973,19 @@ impl Launcher {
                 horizon_client::graphics::GraphicsApi::Auto
             },
         )?;
-        let gui = game::UiResources {
-            atlas: HudAtlas::build(&atlas_root)?,
+        let atlas = match HudAtlas::build(&atlas_root) {
+            Ok(atlas) => atlas,
+            Err(error) => {
+                log::warn!(
+                    "Falling back to compact boot HUD atlas on {}: {error}",
+                    atlas_root.display()
+                );
+                self.error = Some(format!("Compact UI atlas active: {error}"));
+                HudAtlas::boot()
+            }
+        };
+        let mut gui = game::UiResources {
+            atlas,
             panorama: Arc::new(horizon_client::gfx::panorama::Faces {
                 size: 1,
                 pixels: [0u8; 4].repeat(6),
@@ -981,7 +994,17 @@ impl Launcher {
                 &atlas_root,
             )),
         };
-        renderer.set_loading_ui(&gui.atlas, gui.panorama.as_ref())?;
+        if let Err(error) = renderer.set_loading_ui(&gui.atlas, gui.panorama.as_ref()) {
+            log::warn!("set_loading_ui failed on full atlas ({error}); retrying boot atlas");
+            let fallback_atlas = HudAtlas::boot();
+            let fallback_panorama = Arc::new(horizon_client::gfx::panorama::Faces {
+                size: 1,
+                pixels: [0u8; 4].repeat(6),
+            });
+            renderer.set_loading_ui(&fallback_atlas, fallback_panorama.as_ref())?;
+            gui.atlas = fallback_atlas;
+            gui.panorama = fallback_panorama;
+        }
         renderer.set_present_mode(true, horizon_client::graphics::PresentMode::Fifo);
         self.renderer = Some(renderer);
         self.window = Some(window);
@@ -1366,9 +1389,14 @@ impl ApplicationHandler for Launcher {
         if let Some(game) = &mut self.game {
             return game.resumed(events);
         }
+        let had_window = self.window.is_some();
         if let Err(error) = self.open(events) {
+            let msg = error.to_string();
             self.fail(error);
-            events.exit();
+            if !had_window && self.renderer.is_none() && !msg.contains("Native window unavailable")
+            {
+                events.exit();
+            }
         } else {
             self.start_wallpaper();
         }
@@ -1493,7 +1521,15 @@ impl ApplicationHandler for Launcher {
                 }
                 Ok(())
             }
-            WindowEvent::RedrawRequested => self.draw_pages(),
+            WindowEvent::RedrawRequested => {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.draw_pages())) {
+                    Ok(res) => res,
+                    Err(_) => {
+                        horizon_client::ui_theme::reset_atlas();
+                        Err("Recovered from an unexpected launcher UI draw error".into())
+                    }
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if event.physical_key
                     == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
@@ -1547,6 +1583,78 @@ impl ApplicationHandler for Launcher {
             self.restore_launcher(events);
             return;
         }
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.about_to_wait_launcher(events);
+        }))
+        .is_err()
+        {
+            self.fail("Recovered from an unexpected launcher tick error");
+        }
+        if self.game.is_some() {
+            return;
+        }
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
+        if suspended || !self.focused {
+            events.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(50),
+            ));
+        } else if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
+            && !self.catalog.config.battery_perf_mode
+        {
+            events.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(8),
+            ));
+        } else {
+            let frame_ms = if self.worker.is_some()
+                || self.wallpaper_worker.is_some()
+                || self.tutorial.is_animating()
+                || self.launching
+                || self.session_worker.is_some()
+                || self.catalog.busy()
+                || self.drag.is_some()
+                || self.login.pending()
+                || self.control_editor.is_some()
+                || self
+                    .catalog
+                    .project_modal
+                    .as_ref()
+                    .is_some_and(|m| m.loading)
+                || self.anim.is_active()
+                || (self.focused && !self.catalog.config.battery_perf_mode
+                    && !horizon_client::ui_theme::motion::reduced_motion())
+                || ({
+                    let theme = horizon_client::ui_theme::active_theme();
+                    (theme.is_horizon || theme.is_nightly || theme.is_custom)
+                        && !horizon_client::ui_theme::motion::reduced_motion()
+                        && !horizon_client::ui_theme::motion::launcher_animations_disabled()
+                })
+                || self.wardrobe.is_animating()
+                || (self.catalog.page == Page::SkinOnline && self.skin_online.is_animating())
+                || self
+                    .feedback
+                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
+            {
+                16
+            } else {
+                33
+            };
+            events.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(frame_ms),
+            ));
+        }
+    }
+    fn exiting(&mut self, events: &ActiveEventLoop) {
+        if let Some(game) = &mut self.game {
+            game.exiting(events);
+        }
+    }
+}
+
+impl Launcher {
+    fn about_to_wait_launcher(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("launcher", || serde_json::json!({}));
         if let Some(result) = self
             .diagnostic_export
@@ -1731,71 +1839,8 @@ impl ApplicationHandler for Launcher {
             if let Err(error) = self.action(events) {
                 self.fail(error);
             }
-            if self.game.is_some() {
-                return;
-            }
-        }
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
-        let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
-        if suspended || !self.focused {
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(50),
-            ));
-        } else if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
-            && !self.catalog.config.battery_perf_mode
-        {
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(8),
-            ));
-        } else {
-            let frame_ms = if self.worker.is_some()
-                || self.wallpaper_worker.is_some()
-                || self.tutorial.is_animating()
-                || self.launching
-                || self.session_worker.is_some()
-                || self.catalog.busy()
-                || self.drag.is_some()
-                || self.login.pending()
-                || self.control_editor.is_some()
-                || self
-                    .catalog
-                    .project_modal
-                    .as_ref()
-                    .is_some_and(|m| m.loading)
-                || self.anim.is_active()
-                || (self.focused && !self.catalog.config.battery_perf_mode
-                    && !horizon_client::ui_theme::motion::reduced_motion())
-                || ({
-                    let theme = horizon_client::ui_theme::active_theme();
-                    (theme.is_horizon || theme.is_nightly || theme.is_custom)
-                        && !horizon_client::ui_theme::motion::reduced_motion()
-                        && !horizon_client::ui_theme::motion::launcher_animations_disabled()
-                })
-                || self.wardrobe.is_animating()
-                || (self.catalog.page == Page::SkinOnline && self.skin_online.is_animating())
-                || self
-                    .feedback
-                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
-            {
-                16
-            } else {
-                33
-            };
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(frame_ms),
-            ));
         }
     }
-    fn exiting(&mut self, events: &ActiveEventLoop) {
-        if let Some(game) = &mut self.game {
-            game.exiting(events);
-        }
-    }
-}
-
-impl Launcher {
     fn controller_frame(&mut self, events: &ActiveEventLoop) -> Result<()> {
         use horizon_client::gamepad::Button;
         use winit::keyboard::{Key, NamedKey};

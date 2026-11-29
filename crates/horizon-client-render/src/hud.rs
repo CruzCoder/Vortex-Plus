@@ -371,8 +371,15 @@ impl HudAtlas {
     }
     /// Empty slots written at run time: map textures (game/maps.rs), the
     /// minimap, downloaded skins, world and pack icons and the on-screen keyboard's text.
-    fn slots(images: &mut Vec<PackedImage>, trim: (u32, u32)) {
-        for i in 0..MAP_SLOTS {
+    fn slots(images: &mut Vec<PackedImage>, trim: (u32, u32), limit: u32) {
+        let compact = limit < 4096;
+        let map_slots = if compact { 8 } else { MAP_SLOTS };
+        let skin_slots = if compact { 8 } else { SKIN_SLOTS };
+        let hd_cape_slots = if compact { 0 } else { HD_CAPE_SLOTS };
+        let trim_slots = if compact { 4 } else { TRIM_SLOTS };
+        let world_icon_slots = if compact { 4 } else { WORLD_ICON_SLOTS };
+        let pack_icon_slots = if compact { 4 } else { PACK_ICON_SLOTS };
+        for i in 0..map_slots {
             images.push((format!("horizon/map{i}"), 128, 128, vec![0; 128 * 128 * 4]));
         }
         // The minimap extra's image (game/extras.rs).
@@ -383,11 +390,11 @@ impl HudAtlas {
             vec![0; crate::minimap::SIZE * crate::minimap::SIZE * 4],
         ));
         // Downloaded skins (game/scoreboard.rs).
-        for i in 0..SKIN_SLOTS {
+        for i in 0..skin_slots {
             images.push((format!("horizon/skin{i}"), 64, 64, vec![0; 64 * 64 * 4]));
         }
         // High-definition cape slot (256x128) for crisp local HD/animated capes.
-        for i in 0..HD_CAPE_SLOTS {
+        for i in 0..hd_cape_slots {
             images.push((
                 format!("horizon/hd-cape{i}"),
                 256,
@@ -395,7 +402,7 @@ impl HudAtlas {
                 vec![0; 256 * 128 * 4],
             ));
         }
-        for i in 0..TRIM_SLOTS {
+        for i in 0..trim_slots {
             images.push((
                 format!("horizon/trim{i}"),
                 trim.0,
@@ -403,7 +410,7 @@ impl HudAtlas {
                 vec![0; (trim.0 * trim.1 * 4) as usize],
             ));
         }
-        for i in 0..WORLD_ICON_SLOTS {
+        for i in 0..world_icon_slots {
             images.push((
                 format!("horizon/world-icon{i}"),
                 64,
@@ -412,7 +419,7 @@ impl HudAtlas {
             ));
         }
         let side = PACK_ICON_SIZE as usize;
-        for i in 0..PACK_ICON_SLOTS {
+        for i in 0..pack_icon_slots {
             images.push((
                 format!("horizon/pack-icon{i}"),
                 PACK_ICON_SIZE,
@@ -444,12 +451,23 @@ impl HudAtlas {
             }
         }
         // The on-screen keyboard's text and corner masks (ui_theme), plus smooth preview
-        // thumbnails (`y: 1024..2048`), rasterized at run time.
+        // thumbnails (`y: 1024..2048` on 4096px+ GPUs). Compact 2048px GPUs cannot pack a
+        // 2048-wide entry (`rw = 2049 > 2048`) alongside GLYPH_ROWS = 512.
+        let (ui_w, ui_h) = if !compact {
+            (2048u32, 2048u32)
+        } else if limit >= 2048 {
+            (1024u32, 1024u32)
+        } else {
+            (
+                limit.saturating_sub(1).clamp(128, 512),
+                limit.saturating_sub(GLYPH_ROWS + 1).clamp(128, 512),
+            )
+        };
         images.push((
             "horizon/ui-text".into(),
-            2048,
-            2048,
-            vec![0; 2048 * 2048 * 4],
+            ui_w,
+            ui_h,
+            vec![0; (ui_w * ui_h * 4) as usize],
         ));
     }
     /// Only the font's metrics, for a game that draws nothing (the
@@ -682,6 +700,70 @@ impl HudAtlas {
             }
         }
     }
+    #[cfg(any(target_os = "android", test))]
+    fn fit_mobile_atlas_with_slots(
+        images: &mut Vec<PackedImage>,
+        gui_sizes: &mut HashMap<String, (u32, u32)>,
+        flags: &HashMap<String, TextureFlags>,
+        limit: u32,
+    ) -> Result<()> {
+        if Self::fit_mobile_atlas(images, gui_sizes, flags, limit).is_ok() {
+            return Ok(());
+        }
+        let shrink_ui_text = |images: &mut [PackedImage], target_w: u32, target_h: u32| {
+            let tw = limit.saturating_sub(1).min(target_w).max(64);
+            let th = limit.saturating_sub(GLYPH_ROWS + 1).min(target_h).max(64);
+            for (name, w, h, rgba) in images.iter_mut() {
+                if name == "horizon/ui-text" && (*w > tw || *h > th) {
+                    *w = (*w).min(tw);
+                    *h = (*h).min(th);
+                    *rgba = vec![0; (*w * *h * 4) as usize];
+                    return true;
+                }
+            }
+            false
+        };
+        if shrink_ui_text(images, 1024, 512)
+            && Self::fit_mobile_atlas(images, gui_sizes, flags, limit).is_ok()
+        {
+            return Ok(());
+        }
+        let slot_keep = |name: &str| -> bool {
+            let check = |prefix: &str, max_keep: usize| -> Option<bool> {
+                name.strip_prefix(prefix)
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .map(|idx| idx < max_keep)
+            };
+            if let Some(keep) = check("horizon/map", 2) {
+                return keep;
+            }
+            if let Some(keep) = check("horizon/skin", 2) {
+                return keep;
+            }
+            if let Some(keep) = check("horizon/pack-icon", 2) {
+                return keep;
+            }
+            if let Some(keep) = check("horizon/trim", 2) {
+                return keep;
+            }
+            if let Some(keep) = check("horizon/world-icon", 2) {
+                return keep;
+            }
+            !name.starts_with("horizon/hd-cape")
+        };
+        let before = images.len();
+        images.retain(|(name, ..)| slot_keep(name));
+        if images.len() < before {
+            log::info!(
+                "Trimmed excess dynamic atlas slots to fit the adapter's {limit}px texture limit"
+            );
+            if Self::fit_mobile_atlas(images, gui_sizes, flags, limit).is_ok() {
+                return Ok(());
+            }
+        }
+        let _ = shrink_ui_text(images, 512, 512);
+        Self::fit_mobile_atlas(images, gui_sizes, flags, limit)
+    }
     /// Pack the textures under these folders of `textures/`, and for the
     /// `full` atlas the generated sprites and the run-time slots too.
     fn pack(root: &Path, defaults: &Path, folders: &[&str], full: bool) -> Result<Self> {
@@ -823,9 +905,13 @@ impl HudAtlas {
         {
             edition.3 = pixels;
         }
+        #[cfg(target_os = "android")]
+        let atlas_limit = crate::android_runtime::atlas_limit().min(MAX_ATLAS_SIZE);
+        #[cfg(not(target_os = "android"))]
+        let atlas_limit = MAX_ATLAS_SIZE;
         images.push(("horizon/white".into(), 4, 4, vec![255; 64]));
         if full {
-            Self::slots(&mut images, crate::trims::slot_size(root));
+            Self::slots(&mut images, crate::trims::slot_size(root), atlas_limit);
             // MissingTextureAtlasSprite.generateMissingImage: 16x16, magenta
             // and black quarters.
             let missing = (0..256)
@@ -837,12 +923,8 @@ impl HudAtlas {
             images.push((MISSING_SPRITE.into(), 16, 16, missing));
         }
         #[cfg(target_os = "android")]
-        let atlas_limit = crate::android_runtime::atlas_limit().min(MAX_ATLAS_SIZE);
-        #[cfg(not(target_os = "android"))]
-        let atlas_limit = MAX_ATLAS_SIZE;
-        #[cfg(target_os = "android")]
         if atlas_limit < MAX_ATLAS_SIZE {
-            Self::fit_mobile_atlas(&mut images, &mut gui_sizes, &flags, atlas_limit)?;
+            Self::fit_mobile_atlas_with_slots(&mut images, &mut gui_sizes, &flags, atlas_limit)?;
         }
         // Blurred sprites are sampled linearly in the atlas (screen.wgsl): a
         // border wrapped from their own edges keeps the filter off their
@@ -2922,6 +3004,29 @@ mod tests {
         assert!(images[4].3.iter().all(|p| *p == 77));
         assert_eq!((images[5].1, images[5].2), (256, 256));
         assert!(images[5].3.iter().all(|p| *p == 133));
+    }
+
+    #[test]
+    fn mobile_atlas_2048_fits_launcher_and_vanilla_gui_assets() {
+        let mut images = Vec::new();
+        for i in 0..8 {
+            images.push((format!("gui/panel_{i}"), 256, 256, vec![1; 256 * 256 * 4]));
+        }
+        for i in 0..4 {
+            images.push((format!("font/page_{i}"), 256, 256, vec![1; 256 * 256 * 4]));
+        }
+        for i in 0..1200 {
+            images.push((format!("item/s_{i}"), 16, 16, vec![1; 16 * 16 * 4]));
+        }
+        images.push(("horizon/white".into(), 4, 4, vec![255; 64]));
+        HudAtlas::slots(&mut images, (64, 32), 2048);
+        let mut sizes = HashMap::new();
+        HudAtlas::fit_mobile_atlas_with_slots(&mut images, &mut sizes, &HashMap::new(), 2048)
+            .unwrap();
+        images.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)));
+        let (w, _, glyph_region) = HudAtlas::layout(&images, 2048).unwrap();
+        assert!(w <= 2048);
+        assert!(glyph_region + GLYPH_ROWS <= 2048);
     }
 
     /// A synthetic default font: two 8x8 glyphs, 3 and 5 pixels wide.

@@ -98,7 +98,7 @@ pub fn process_cape_frames(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<V
 }
 
 /// Splits an HD (`width > 64`, 2:1 aspect per frame) static or vertical-strip
-/// animated cape texture into `512x256` RGBA frames for crisp in-game rendering.
+/// animated cape texture into `256x128` RGBA frames for crisp in-game rendering.
 /// Returns `None` for standard `64x32` / `22x17` capes.
 pub fn process_cape_frames_hd(
     width: u32,
@@ -115,8 +115,8 @@ pub fn process_cape_frames_hd(
     }
     let fh = frame_h as usize;
     let frame_bytes = w * fh * 4;
-    const OUT_W: usize = 512;
-    const OUT_H: usize = 256;
+    const OUT_W: usize = 256;
+    const OUT_H: usize = 128;
     let mut frames = Vec::with_capacity(count);
     for idx in 0..count {
         let start = idx * frame_bytes;

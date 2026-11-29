@@ -660,6 +660,7 @@ impl Launcher {
             game.exiting(events);
             drop(game);
         }
+        self.wardrobe.preview();
         crate::game::android_reset_bundled_mods();
         crate::document_store::set_game_active(false);
         crate::performance::stop();
@@ -1162,6 +1163,7 @@ impl Launcher {
             self.renderer = None;
             self.window = None;
             self.gui = None;
+            self.wardrobe.release_runtime_cache();
             horizon_client::ui_theme::reset_atlas();
             self.game = Some(game);
             self.game.as_mut().unwrap().resumed(events);

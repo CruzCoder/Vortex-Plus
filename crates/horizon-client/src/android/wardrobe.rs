@@ -649,6 +649,13 @@ impl Wardrobe {
         }
     }
 
+    pub fn release_runtime_cache(&mut self) {
+        self.preview_cape_frames.clear();
+        self.preview_cape_frames.shrink_to_fit();
+        self.preview_skin = None;
+        self.render_pending = false;
+    }
+
     pub fn preview(&mut self) {
         let selection = self
             .library

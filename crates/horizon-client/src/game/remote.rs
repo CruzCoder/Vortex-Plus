@@ -5442,7 +5442,7 @@ impl Game<'_> {
             }
             if appearance.hide_cape {
                 capes.remove(&local);
-            } else if !appearance.cape_hd_frames.is_empty() && appearance.cape_hd_size == (512, 256)
+            } else if !appearance.cape_hd_frames.is_empty() && appearance.cape_hd_size == (256, 128)
             {
                 const LOCAL_HD: &str = "capes/local-hd";
                 let frame_idx = if appearance.cape_hd_frames.len() > 1 {
@@ -5452,45 +5452,48 @@ impl Game<'_> {
                     0
                 };
                 let frame_rgba = &appearance.cape_hd_frames[frame_idx];
-                if !self.gui.atlas.sprites.contains_key(LOCAL_HD) {
-                    if let Some(rect) = self.gui.atlas.sprites.get("horizon/hd-cape0").copied() {
-                        let (w, h) =
-                            (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
-                        self.map_patches.push(horizon_client::font::Patch {
-                            x: (rect.u0 * w).round() as u32,
-                            y: (rect.v0 * h).round() as u32,
-                            width: 512,
-                            height: 256,
-                            rgba: frame_rgba.clone(),
-                        });
-                        self.gui.atlas.sprites.insert(LOCAL_HD.into(), rect);
-                        if let Some(r) = self.remote.as_mut() {
-                            r.cape_anim_frame.insert(LOCAL_HD.into(), frame_idx);
-                        }
-                    }
-                } else if appearance.cape_hd_frames.len() > 1 {
-                    let prev_idx = self
-                        .remote
-                        .as_ref()
-                        .and_then(|r| r.cape_anim_frame.get(LOCAL_HD).copied());
-                    if prev_idx != Some(frame_idx) {
-                        if let Some(rect) = self.gui.atlas.sprites.get(LOCAL_HD).copied() {
+                if frame_rgba.len() == 256 * 128 * 4 {
+                    if !self.gui.atlas.sprites.contains_key(LOCAL_HD) {
+                        if let Some(rect) = self.gui.atlas.sprites.get("horizon/hd-cape0").copied()
+                        {
                             let (w, h) =
                                 (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
                             self.map_patches.push(horizon_client::font::Patch {
                                 x: (rect.u0 * w).round() as u32,
                                 y: (rect.v0 * h).round() as u32,
-                                width: 512,
-                                height: 256,
+                                width: 256,
+                                height: 128,
                                 rgba: frame_rgba.clone(),
                             });
+                            self.gui.atlas.sprites.insert(LOCAL_HD.into(), rect);
+                            if let Some(r) = self.remote.as_mut() {
+                                r.cape_anim_frame.insert(LOCAL_HD.into(), frame_idx);
+                            }
                         }
-                        if let Some(r) = self.remote.as_mut() {
-                            r.cape_anim_frame.insert(LOCAL_HD.into(), frame_idx);
+                    } else if appearance.cape_hd_frames.len() > 1 {
+                        let prev_idx = self
+                            .remote
+                            .as_ref()
+                            .and_then(|r| r.cape_anim_frame.get(LOCAL_HD).copied());
+                        if prev_idx != Some(frame_idx) {
+                            if let Some(rect) = self.gui.atlas.sprites.get(LOCAL_HD).copied() {
+                                let (w, h) =
+                                    (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
+                                self.map_patches.push(horizon_client::font::Patch {
+                                    x: (rect.u0 * w).round() as u32,
+                                    y: (rect.v0 * h).round() as u32,
+                                    width: 256,
+                                    height: 128,
+                                    rgba: frame_rgba.clone(),
+                                });
+                            }
+                            if let Some(r) = self.remote.as_mut() {
+                                r.cape_anim_frame.insert(LOCAL_HD.into(), frame_idx);
+                            }
                         }
                     }
+                    capes.insert(local, LOCAL_HD.into());
                 }
-                capes.insert(local, LOCAL_HD.into());
             } else if !appearance.cape_frames.is_empty() {
                 const LOCAL: &str = "capes/local";
                 let frame_idx = if appearance.cape_frames.len() > 1 {

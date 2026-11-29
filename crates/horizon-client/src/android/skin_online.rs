@@ -2574,30 +2574,30 @@ fn draw_thunder_bolt(
     halo: [u8; 3],
     intensity: f32,
 ) {
-    let steps = 26usize;
+    let steps = 18usize;
     let mut prev_x = x0;
     let mut prev_y = y0;
     for s in 1..=steps {
         let t = s as f32 / steps as f32;
         let hval = (seed.wrapping_mul(1_103_515_245).wrapping_add(s as u32 * 12_345)) & 0xFFFF;
-        let jitter = ((hval as f32 / 65535.0) - 0.5) * 12.0 * (1.0 - (t - 0.5).abs() * 1.4);
+        let jitter = ((hval as f32 / 65535.0) - 0.5) * 6.5 * (1.0 - (t - 0.5).abs() * 1.4);
         let nx = x0 + (x1 - x0) * t + jitter;
         let ny = y0 + (y1 - y0) * t;
-        for p in 0..=6 {
-            let pt = p as f32 / 6.0;
+        for p in 0..=4 {
+            let pt = p as f32 / 4.0;
             let px = prev_x + (nx - prev_x) * pt;
             let py = prev_y + (ny - prev_y) * pt;
-            for dy in -3i32..=3 {
-                for dx in -3i32..=3 {
+            for dy in -2i32..=2 {
+                for dx in -2i32..=2 {
                     let ix = px.round() as i32 + dx;
                     let iy = py.round() as i32 + dy;
                     if ix >= 0 && ix < w as i32 && iy >= 0 && iy < h as i32 {
                         let d2 = (dx * dx + dy * dy) as f32;
                         let idx = iy as usize * w + ix as usize;
-                        if d2 <= 1.2 {
+                        if d2 <= 0.5 {
                             buf[idx] = add_glow(buf[idx], core, intensity);
-                        } else if d2 <= 9.5 {
-                            buf[idx] = add_glow(buf[idx], halo, intensity * (0.75 / (1.0 + d2)));
+                        } else if d2 <= 4.5 {
+                            buf[idx] = add_glow(buf[idx], halo, intensity * (0.65 / (1.0 + d2)));
                         }
                     }
                 }
@@ -2610,10 +2610,10 @@ fn draw_thunder_bolt(
 
 fn build_exclusive_capes() -> Vec<CapeItem> {
     let mut out = Vec::with_capacity(EXCLUSIVE_CAPE_SPECS.len());
-    let frame_w = 512u32;
-    let frame_h = 256u32;
-    let fw = 80usize;
-    let fh = 128usize;
+    let frame_w = 256u32;
+    let frame_h = 128u32;
+    let fw = 40usize;
+    let fh = 64usize;
 
     for spec in &EXCLUSIVE_CAPE_SPECS {
         let frames = match spec.anim {
@@ -2646,7 +2646,7 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
             };
             let mut front = vec![[0u8; 3]; fw * fh];
 
-            // 1. Sample & animate the full 80x128 front face
+            // 1. Sample & animate the 40x64 front face
             for py in 0..fh {
                 let fy_norm = py as f32 / fh as f32;
                 for px in 0..fw {
@@ -2658,8 +2658,8 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                             let is_sky = |c: [u8; 3]| c[2] > 165 && c[1] > 125 && c[0] < 95;
                             // Displace character pixels with height-dependent wind ripple from right to left
                             let gust = 0.5 + 0.5 * (phase - fy_norm * 3.8).sin();
-                            let push_x = (2.2 + 3.6 * gust) * (1.0 - fy_norm * 0.25);
-                            let sway_y = 1.0 * (phase * 2.0 + fx_norm * 3.0).cos();
+                            let push_x = (1.1 + 1.8 * gust) * (1.0 - fy_norm * 0.25);
+                            let sway_y = 0.5 * (phase * 2.0 + fx_norm * 3.0).cos();
                             let shifted = sample_rgba_bilinear(
                                 &base_img,
                                 (fx_norm * bw) + push_x * (bw / fw as f32),
@@ -2695,12 +2695,12 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                                 rgb = add_glow(rgb, [255, 42, 48], 0.28 * pulse + 0.22 * sheen);
                             }
                             // Rising golden-crimson embers
-                            for e in 0..8 {
-                                let ex = ((e * 19 + 9) % fw) as f32;
-                                let ey = ((fh as f32 - ((t * fh as f32 + e as f32 * 21.0) % fh as f32)) + fh as f32) % fh as f32;
+                            for e in 0..6 {
+                                let ex = ((e * 11 + 5) % fw) as f32;
+                                let ey = ((fh as f32 - ((t * fh as f32 + e as f32 * 11.0) % fh as f32)) + fh as f32) % fh as f32;
                                 let dist = ((px as f32 - ex).powi(2) + (py as f32 - ey).powi(2)).sqrt();
-                                if dist < 2.2 {
-                                    rgb = add_glow(rgb, [255, 190, 90], 0.72 * (2.2 - dist));
+                                if dist < 1.4 {
+                                    rgb = add_glow(rgb, [255, 190, 90], 0.85 * (1.4 - dist));
                                 }
                             }
                         }
@@ -2746,12 +2746,12 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                         }
                         ExclusiveAnim::WindFromRight => {
                             // Crisp diagonal wind streaks blowing right-to-left
-                            for s in 0..6 {
-                                let streak_y = (s as f32 * 22.0 + 10.0) % fh as f32;
-                                let head_x = fw as f32 - ((t * fw as f32 * 1.4 + s as f32 * 18.0) % (fw as f32 + 24.0));
+                            for s in 0..5 {
+                                let streak_y = (s as f32 * 13.0 + 6.0) % fh as f32;
+                                let head_x = fw as f32 - ((t * fw as f32 * 1.4 + s as f32 * 9.0) % (fw as f32 + 12.0));
                                 let dy_s = py as f32 - (streak_y + (px as f32 - head_x) * 0.16);
-                                if dy_s.abs() < 1.2 && px as f32 >= head_x && px as f32 <= head_x + 18.0 {
-                                    let fade = 1.0 - (px as f32 - head_x) / 18.0;
+                                if dy_s.abs() < 0.7 && px as f32 >= head_x && px as f32 <= head_x + 9.0 {
+                                    let fade = 1.0 - (px as f32 - head_x) / 9.0;
                                     rgb = blend_rgb(rgb, [225, 250, 255], 0.55 * fade);
                                 }
                             }
@@ -2772,10 +2772,10 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                             [255, 255, 255],
                             [95, 205, 255],
                             [
-                                (76.0, 2.0, 4.0, 124.0, 101 + jitter_step),
-                                (54.0, 38.0, 10.0, 20.0, 137 + jitter_step),
-                                (42.0, 60.0, 74.0, 88.0, 173 + jitter_step),
-                                (24.0, 90.0, 62.0, 124.0, 211 + jitter_step),
+                                (38.0, 1.0, 2.0, 62.0, 101 + jitter_step),
+                                (27.0, 19.0, 5.0, 10.0, 137 + jitter_step),
+                                (21.0, 30.0, 37.0, 44.0, 173 + jitter_step),
+                                (12.0, 45.0, 31.0, 62.0, 211 + jitter_step),
                             ],
                         ),
                         // Strike 2: Top-Left -> Bottom-Right opposite diagonal
@@ -2783,10 +2783,10 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                             [255, 240, 245],
                             [255, 60, 85],
                             [
-                                (4.0, 4.0, 74.0, 122.0, 307 + jitter_step),
-                                (26.0, 40.0, 72.0, 22.0, 349 + jitter_step),
-                                (38.0, 62.0, 6.0, 92.0, 389 + jitter_step),
-                                (56.0, 92.0, 20.0, 124.0, 431 + jitter_step),
+                                (2.0, 2.0, 37.0, 61.0, 307 + jitter_step),
+                                (13.0, 20.0, 36.0, 11.0, 349 + jitter_step),
+                                (19.0, 31.0, 3.0, 46.0, 389 + jitter_step),
+                                (28.0, 46.0, 10.0, 62.0, 431 + jitter_step),
                             ],
                         ),
                         // Strike 3: Bottom-Left -> Top-Right cross-cape storm arc
@@ -2794,10 +2794,10 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                             [255, 255, 255],
                             [130, 175, 255],
                             [
-                                (2.0, 96.0, 76.0, 16.0, 509 + jitter_step),
-                                (30.0, 66.0, 10.0, 8.0, 547 + jitter_step),
-                                (44.0, 50.0, 74.0, 118.0, 593 + jitter_step),
-                                (52.0, 40.0, 76.0, 68.0, 641 + jitter_step),
+                                (1.0, 48.0, 38.0, 8.0, 509 + jitter_step),
+                                (15.0, 33.0, 5.0, 4.0, 547 + jitter_step),
+                                (22.0, 25.0, 37.0, 59.0, 593 + jitter_step),
+                                (26.0, 20.0, 38.0, 34.0, 641 + jitter_step),
                             ],
                         ),
                     };
@@ -2811,35 +2811,35 @@ fn build_exclusive_capes() -> Vec<CapeItem> {
                 }
             }
 
-            // 4. Write 80x128 front face, back face & trim into 512x256 frame slot
+            // 4. Write 40x64 front face, back face & trim into 256x128 frame slot
             let y_off = f * frame_h;
             for py in 0..fh {
                 for px in 0..fw {
                     let c = front[py * fw + px];
                     let rgba = image::Rgba([c[0], c[1], c[2], 255]);
-                    // Front face: x = 8..88, y = 8..136
-                    sheet.put_pixel(8 + px as u32, y_off + 8 + py as u32, rgba);
-                    // Back face: darkened cohesive inner cape (x = 96..176, y = 8..136)
+                    // Front face: x = 4..44, y = 4..68
+                    sheet.put_pixel(4 + px as u32, y_off + 4 + py as u32, rgba);
+                    // Back face: darkened cohesive inner cape (x = 48..88, y = 4..68)
                     let back = image::Rgba([c[0] / 2, c[1] / 2, c[2] / 2, 255]);
-                    sheet.put_pixel(96 + (fw - 1 - px) as u32, y_off + 8 + py as u32, back);
+                    sheet.put_pixel(48 + (fw - 1 - px) as u32, y_off + 4 + py as u32, back);
                 }
             }
             // Top / bottom / side edges so 3D cape borders look seamless
             for py in 0..fh {
                 let left = front[py * fw];
                 let right = front[py * fw + (fw - 1)];
-                for d in 0..8u32 {
-                    sheet.put_pixel(d, y_off + 8 + py as u32, image::Rgba([left[0], left[1], left[2], 255]));
-                    sheet.put_pixel(88 + d, y_off + 8 + py as u32, image::Rgba([right[0], right[1], right[2], 255]));
+                for d in 0..4u32 {
+                    sheet.put_pixel(d, y_off + 4 + py as u32, image::Rgba([left[0], left[1], left[2], 255]));
+                    sheet.put_pixel(44 + d, y_off + 4 + py as u32, image::Rgba([right[0], right[1], right[2], 255]));
                 }
             }
             for px in 0..fw {
                 let top = front[px];
                 let bot = front[(fh - 1) * fw + px];
-                for d in 0..8u32 {
-                    sheet.put_pixel(8 + px as u32, y_off + d, image::Rgba([top[0], top[1], top[2], 255]));
-                    sheet.put_pixel(88 + px as u32, y_off + d, image::Rgba([bot[0], bot[1], bot[2], 255]));
-                    sheet.put_pixel(8 + px as u32, y_off + 136 + d, image::Rgba([bot[0], bot[1], bot[2], 255]));
+                for d in 0..4u32 {
+                    sheet.put_pixel(4 + px as u32, y_off + d, image::Rgba([top[0], top[1], top[2], 255]));
+                    sheet.put_pixel(44 + px as u32, y_off + d, image::Rgba([bot[0], bot[1], bot[2], 255]));
+                    sheet.put_pixel(4 + px as u32, y_off + 68 + d, image::Rgba([bot[0], bot[1], bot[2], 255]));
                 }
             }
         }

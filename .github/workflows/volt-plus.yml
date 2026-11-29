@@ -12,7 +12,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
   actions: read
   pages: write
   id-token: write
@@ -256,10 +256,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'package': 'vp.net.voltplus', 'experimental': True,
+              'version': '1.0', 'channel': 'release',
+              'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; experimental build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.0 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -365,7 +366,8 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'package': 'vp.net.voltplus', 'experimental': True,
+              'version': '1.0', 'channel': 'release',
+              'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
           }, indent=2) + '\n')
@@ -384,9 +386,96 @@ jobs:
         if: always()
         run: rm -f .local/android/ci.keystore .local/android/debug.keystore
 
-  deploy-website:
+  publish-release:
     needs: [build, universal]
     if: needs.build.result == 'success' && needs.universal.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Download signed Release APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*' --dir apks --repo "$GITHUB_REPOSITORY"
+      - name: Prepare Release 1.0 assets and checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, shutil
+          from pathlib import Path
+
+          out = Path('release-assets')
+          out.mkdir(parents=True, exist_ok=True)
+          mapping = {
+              'arm64-v8a': 'Volt-Plus-arm64-v8a.apk',
+              'armeabi-v7a': 'Volt-Plus-armeabi-v7a.apk',
+              'universal': 'Volt-Plus-universal.apk',
+          }
+          sums = []
+          for needle, target in mapping.items():
+              matches = [p for p in Path('apks').rglob('*.apk') if needle in p.name]
+              if len(matches) != 1:
+                  raise SystemExit(f'Expected 1 APK for {needle}, found {matches}')
+              dest = out / target
+              shutil.copyfile(matches[0], dest)
+              digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+              sums.append(f'{digest}  {target}')
+          (out / 'SHA256SUMS.txt').write_text('\n'.join(sums) + '\n', encoding='utf-8')
+          shutil.copyfile('LICENSE', out / 'LICENSE.txt')
+          shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
+
+          notes = "\n".join([
+              "## Volt Launcher Plus 1.0",
+              "",
+              "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
+              "",
+              "### Downloads",
+              "- **`Volt-Plus-arm64-v8a.apk`** — Recommended for modern 64-bit Android devices",
+              "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
+              "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
+              "",
+              "### Highlights in v1.0",
+              "- **Launcher & Themes:** Greenhouse default theme, 39 live wallpapers, custom video wallpapers, Dashboard Hide UI toggle, and Settings -> About",
+              "- **Rendering & Shaders:** Vulkan & GLES 3.0 renderer with Volt+ Extras (78+ mods), Volt Graphics, and hardened Android shader packs",
+              "- **Skins & Capes:** Skin Online browser, 3D Wardrobe studio, Wavey Capes, and `256x128` HD animated Exclusives capes",
+              "- **Controls & Recording:** Controls Studio (Pojav/Zalith/FCL JSON import), mouse customization, Replay Mod (`.mcpr` + MP4 export), and Gameplay Recorder",
+              "- **Multiplayer & Audio:** Built-in VPN tunnels, unlimited mod imports, Internet Music player, and Discord Rich Presence",
+              "- **Clean Permissions & Verification:** Signed v1/v2/v3 with the permanent Volt Plus release certificate, `REQUEST_INSTALL_PACKAGES` removed, and SHA-256 checksums included in `SHA256SUMS.txt`.",
+              "",
+              "### SHA-256 Checksums",
+              "```",
+              *sums,
+              "```",
+          ])
+          Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
+          PY
+      - name: Publish GitHub Release v1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v1.0 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit v1.0 \
+              --latest \
+              --title "Volt Launcher Plus 1.0" \
+              --notes-file release-notes.md \
+              --draft=false \
+              --prerelease=false \
+              --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create v1.0 release-assets/* \
+              --target "$GITHUB_SHA" \
+              --latest \
+              --title "Volt Launcher Plus 1.0" \
+              --notes-file release-notes.md \
+              --repo "$GITHUB_REPOSITORY"
+          fi
+
+  deploy-website:
+    needs: [build, universal, publish-release]
+    if: needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

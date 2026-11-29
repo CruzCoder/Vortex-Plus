@@ -1,19 +1,19 @@
-//! In-app GitHub release update detection, direct APK download, and PackageInstaller launcher for Android.
+//! In-app GitHub release update detection and trusted browser update handoff for Android.
 use serde_json::Value;
 use std::{
-    io::{Read, Write},
     net::ToSocketAddrs,
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub const CURRENT_VERSION: &str = "1.0";
 pub const REPO: &str = "entitybrian69-bit/volt-plus";
 pub const OWNER_GITHUB_URL: &str = "https://github.com/entitybrian69-bit";
+pub const WEBSITE_DOWNLOADS_URL: &str = "https://entitybrian69-bit.github.io/volt-plus/#downloads";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleaseInfo {
@@ -47,9 +47,7 @@ pub enum UpdateStatus {
 static HOME_DIR: OnceLock<PathBuf> = OnceLock::new();
 static STATUS: Mutex<Option<UpdateStatus>> = Mutex::new(None);
 static LAST_INFO: Mutex<Option<ReleaseInfo>> = Mutex::new(None);
-static LAST_DOWNLOADED_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 static CHECKING: AtomicBool = AtomicBool::new(false);
-static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
 static AUTO_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK_UP_TO_DATE: AtomicBool = AtomicBool::new(false);
@@ -115,11 +113,7 @@ pub fn last_check_up_to_date() -> bool {
 }
 
 pub fn last_downloaded_path() -> Option<PathBuf> {
-    LAST_DOWNLOADED_PATH
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .filter(|p| p.is_file())
+    None
 }
 
 pub fn get_status() -> UpdateStatus {
@@ -457,270 +451,71 @@ fn run_check(auto_prompt: bool) {
         .ok();
 }
 
-fn update_cache_dir(fallback_home: &Path) -> PathBuf {
+fn open_trusted_update_url(url: &str) -> bool {
     #[cfg(target_os = "android")]
     {
-        let found: Option<String> = crate::platform::with_context(|env, activity| {
+        let opened: Option<bool> = crate::platform::with_context(|env, activity| {
+            let j_url = env.new_string(url)?;
             let cls = env.get_object_class(activity)?;
-            let obj = env
-                .call_static_method(
-                    &cls,
-                    "getUpdateCacheDir",
-                    "(Landroid/content/Context;)Ljava/lang/String;",
-                    &[jni::objects::JValue::Object(activity)],
-                )?
-                .l()?;
-            if obj.is_null() {
-                return Ok(String::new());
-            }
-            let s: jni::objects::JString<'_> = obj.into();
-            Ok(String::from(env.get_string(&s)?))
+            env.call_static_method(
+                &cls,
+                "openUpdateUrl",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[
+                    jni::objects::JValue::Object(activity),
+                    jni::objects::JValue::Object(&j_url.into()),
+                ],
+            )?;
+            Ok(true)
         });
-        if let Some(dir) = found
-            && !dir.trim().is_empty()
-        {
-            return PathBuf::from(dir);
-        }
+        opened.unwrap_or(false)
     }
-    fallback_home.join("cache").join("updates")
-}
-
-fn sanitize_apk_filename(name: &str, version: &str) -> String {
-    let base: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
-        .collect();
-    if base.is_empty() || !base.to_ascii_lowercase().ends_with(".apk") {
-        let ver_safe: String = version
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
-            .collect();
-        format!("VoltPlus-{ver_safe}.apk")
-    } else {
-        base
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("Would open trusted update URL: {url}");
+        true
     }
 }
 
-/// Downloads the verified APK directly to the app's private update cache on a worker thread
-/// and automatically opens Android's Package Installer on completion.
+/// Hands off the update to the user's browser on the official GitHub Release or
+/// Volt Plus website so the app itself never requests `REQUEST_INSTALL_PACKAGES`.
 pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
     init_home(&home);
     AUTO_PROMPT_ACTIVE.store(false, Ordering::Relaxed);
     persist_seen_version(&info.version);
 
-    if let Some(existing) = last_downloaded_path()
-        && existing
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n == sanitize_apk_filename(&info.asset_name, &info.version))
-        && (info.size_bytes == 0
-            || std::fs::metadata(&existing).is_ok_and(|m| m.len() == info.size_bytes))
-    {
-        set_status(UpdateStatus::Downloaded {
-            path: existing.clone(),
-            version: info.version,
-        });
-        trigger_install(&existing);
-        return;
-    }
-
-    if DOWNLOADING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-
-    let Some(url) = info
+    let url = info
         .download_url
         .clone()
-        .filter(|u| u.starts_with(&format!("https://github.com/{REPO}/")))
-    else {
-        DOWNLOADING.store(false, Ordering::SeqCst);
-        set_status(UpdateStatus::Error("Release does not provide a valid APK download URL.".into()));
-        return;
-    };
-
-    let total_expected = info.size_bytes;
-    set_status(UpdateStatus::Downloading {
-        progress: 0.0,
-        downloaded: 0,
-        total: total_expected,
-    });
-
-    std::thread::Builder::new()
-        .name("ApkUpdater".into())
-        .spawn(move || {
-            let res = download_apk_blocking(&url, &info, &home);
-            DOWNLOADING.store(false, Ordering::SeqCst);
-            match res {
-                Ok(apk_path) => {
-                    *LAST_DOWNLOADED_PATH.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(apk_path.clone());
-                    set_status(UpdateStatus::Downloaded {
-                        path: apk_path.clone(),
-                        version: info.version,
-                    });
-                    trigger_install(&apk_path);
-                }
-                Err(err) => {
-                    log::warn!("Update download failed: {err}");
-                    set_status(UpdateStatus::Error(err));
-                }
-            }
+        .filter(|u| {
+            u.starts_with(&format!("https://github.com/{REPO}/"))
+                || u.starts_with("https://entitybrian69-bit.github.io/volt-plus/")
         })
-        .ok();
-}
+        .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
-fn download_apk_blocking(url: &str, info: &ReleaseInfo, home: &Path) -> Result<PathBuf, String> {
-    let dir = update_cache_dir(home);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not prepare update folder: {e}"))?;
-
-    // Remove older cached update APKs before writing the new one.
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_file() {
-                let _ = std::fs::remove_file(p);
-            }
-        }
-    }
-
-    let filename = sanitize_apk_filename(&info.asset_name, &info.version);
-    let final_path = dir.join(&filename);
-    let part_path = dir.join(format!("{filename}.partial"));
-
-    let agent = ureq::AgentBuilder::new()
-        .resolver(PreferIpv4Resolver)
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
-        .build();
-    let resp = agent
-        .get(url)
-        .set("User-Agent", &format!("VoltPlus-Android/{}", installed_version_name()))
-        .call()
-        .map_err(|e| format!("Download failed: {e}"))?;
-
-    let header_len = resp
-        .header("Content-Length")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
-    let total = if info.size_bytes > 0 { info.size_bytes } else { header_len };
-
-    let mut reader = resp.into_reader();
-    let mut out = std::fs::File::create(&part_path)
-        .map_err(|e| format!("Could not create update file: {e}"))?;
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut downloaded = 0u64;
-    let mut first_four = [0u8; 4];
-    let mut magic_len = 0usize;
-    let mut last_tick = Instant::now();
-
-    loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("Network error while downloading update: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        if magic_len < 4 {
-            let take = (4 - magic_len).min(n);
-            first_four[magic_len..magic_len + take].copy_from_slice(&buf[..take]);
-            magic_len += take;
-            if magic_len == 4 && first_four != [b'P', b'K', 0x03, 0x04] {
-                let _ = std::fs::remove_file(&part_path);
-                return Err("Downloaded file is not a valid APK archive.".into());
-            }
-        }
-        out.write_all(&buf[..n])
-            .map_err(|e| format!("Could not write update APK: {e}"))?;
-        downloaded += n as u64;
-        if downloaded > 512 * 1024 * 1024 {
-            let _ = std::fs::remove_file(&part_path);
-            return Err("Update APK exceeded maximum allowed size.".into());
-        }
-        if last_tick.elapsed() >= Duration::from_millis(80) {
-            let progress = if total > 0 {
-                (downloaded as f32 / total as f32).clamp(0.0, 0.99)
-            } else {
-                0.5
-            };
-            set_status(UpdateStatus::Downloading {
-                progress,
-                downloaded,
-                total,
-            });
-            last_tick = Instant::now();
-        }
-    }
-    out.flush().map_err(|e| format!("Could not finalize update APK: {e}"))?;
-    drop(out);
-
-    if downloaded < 1024 || magic_len < 4 {
-        let _ = std::fs::remove_file(&part_path);
-        return Err("Downloaded APK was incomplete.".into());
-    }
-    if info.size_bytes > 0 && downloaded != info.size_bytes {
-        let _ = std::fs::remove_file(&part_path);
-        return Err(format!(
-            "Downloaded APK size mismatch ({downloaded} of {} bytes).",
-            info.size_bytes
+    if open_trusted_update_url(&url) {
+        set_status(UpdateStatus::Available(info));
+    } else {
+        set_status(UpdateStatus::Error(
+            "Could not open the update download page on this device.".into(),
         ));
     }
-
-    std::fs::rename(&part_path, &final_path)
-        .map_err(|e| format!("Could not finalize update APK: {e}"))?;
-    Ok(final_path)
 }
 
-/// Launches Android's system Package Installer for the downloaded APK (`content://...apkupdate/...`).
-pub fn trigger_install(apk_path: &Path) {
-    if !apk_path.is_file() {
-        set_status(UpdateStatus::Error("Downloaded update file is missing. Please retry.".into()));
-        return;
-    }
-    #[cfg(target_os = "android")]
-    {
-        let path_str = apk_path.to_string_lossy().to_string();
-        let result: Option<String> = crate::platform::with_context(|env, activity| {
-            let j_path = env.new_string(&path_str)?;
-            let cls = env.get_object_class(activity)?;
-            let res_obj = env
-                .call_static_method(
-                    &cls,
-                    "installUpdateApk",
-                    "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
-                    &[
-                        jni::objects::JValue::Object(activity),
-                        jni::objects::JValue::Object(&j_path.into()),
-                    ],
-                )?
-                .l()?;
-            if res_obj.is_null() {
-                return Ok("Failed to launch package installer.".to_owned());
-            }
-            let s: jni::objects::JString<'_> = res_obj.into();
-            Ok(String::from(env.get_string(&s)?))
-        });
-        match result.as_deref() {
-            Some("OK") => {
-                log::info!("Launched Android Package Installer for {}", apk_path.display());
-            }
-            Some("PERMISSION_REQUIRED") => {
-                set_status(UpdateStatus::Error(
-                    "Allow 'Install unknown apps' in Android Settings, then tap Install Now.".into(),
-                ));
-            }
-            Some(err) => {
-                set_status(UpdateStatus::Error(err.to_owned()));
-            }
-            None => {
-                set_status(UpdateStatus::Error(
-                    "Could not connect to Android package installer.".into(),
-                ));
-            }
-        }
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        log::info!("Would launch APK installer for {}", apk_path.display());
+/// Re-opens the official update URL when an already-seen release action is triggered.
+pub fn trigger_install(_apk_path: &Path) {
+    let url = last_release_info()
+        .and_then(|info| info.download_url)
+        .filter(|u| {
+            u.starts_with(&format!("https://github.com/{REPO}/"))
+                || u.starts_with("https://entitybrian69-bit.github.io/volt-plus/")
+        })
+        .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
+
+    if !open_trusted_update_url(&url) {
+        set_status(UpdateStatus::Error(
+            "Could not open the update download page on this device.".into(),
+        ));
     }
 }
 

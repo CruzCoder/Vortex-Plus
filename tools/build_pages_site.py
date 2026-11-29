@@ -85,19 +85,17 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
             return False
         sha = run_meta.get("headSha") or os.environ.get("GITHUB_SHA", "")
         sha_short = sha[:7]
-        run_number = run_meta.get("runNumber") or os.environ.get("GITHUB_RUN_NUMBER", "")
-        tag_suffix = f"#{run_number}" if run_number else sha_short
         manifest.update(
             {
                 "status": "ready",
-                "tag_name": f"v1.0 ({tag_suffix})" if tag_suffix else "v1.0",
+                "tag_name": "v1.0",
                 "version": "1.0",
-                "name": "Volt Plus Release 1.0",
+                "name": "Volt Launcher Plus 1.0",
                 "published_at": run_meta.get("createdAt") or "",
                 "commit": sha,
                 "notes": (
-                    f"Latest signed Release build (commit {sha_short or 'latest'}). "
-                    "Official Release channel — no debug, no pre-release."
+                    f"Official Release v1.0 (commit {sha_short or 'latest'}). "
+                    "Signed Release channel — no debug, no pre-release."
                 ),
             }
         )

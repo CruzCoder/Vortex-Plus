@@ -10107,7 +10107,7 @@ impl Launcher {
                         ("Checking...", Action::CheckForUpdates, false)
                     }
                     crate::updater::UpdateStatus::Available(_) => {
-                        ("Download & Install", Action::TriggerUpdateInstall, true)
+                        ("Download Update", Action::TriggerUpdateInstall, true)
                     }
                     crate::updater::UpdateStatus::Downloading { .. } => {
                         ("Downloading...", Action::TriggerUpdateInstall, false)
@@ -10126,7 +10126,7 @@ impl Launcher {
                     }
                     crate::updater::UpdateStatus::Idle | crate::updater::UpdateStatus::Dismissed => {
                         if crate::updater::last_release_info().is_some() {
-                            ("Download & Install", Action::TriggerUpdateInstall, true)
+                            ("Download Update", Action::TriggerUpdateInstall, true)
                         } else {
                             ("Check for Updates", Action::CheckForUpdates, true)
                         }

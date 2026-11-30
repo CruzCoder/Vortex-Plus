@@ -655,9 +655,7 @@ impl Launcher {
             let mut settings = horizon_client::settings::Settings::load(&options);
             if !settings.horizon.shader_pack.trim().is_empty() {
                 settings.horizon.shader_pack.clear();
-                if let Err(error) = settings.save(&options) {
-                    log::warn!("Could not turn off the failed shader pack: {error}");
-                }
+                settings.save(&options);
             }
             let mut changed = false;
             if !catalog.config.shader_compatibility {

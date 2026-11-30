@@ -82,6 +82,24 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Verify signing credentials before building
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, tempfile, zipfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as directory:
+              jar = Path(directory) / 'test.jar'
+              with zipfile.ZipFile(jar, 'w') as archive:
+                  archive.writestr('test.txt', 'signing test')
+              command = ['jarsigner', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
+                  '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD',
+                  '-keypass:env', 'HORIZON_ANDROID_KEY_PASSWORD', str(jar),
+                  os.environ['HORIZON_ANDROID_KEY_ALIAS']]
+              result = subprocess.run(command, capture_output=True, text=True)
+              if result.returncode:
+                  print('::error::Signing credentials could not sign a test archive. Check the keystore password, alias and key password.')
+                  raise SystemExit(1)
+          PY
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.14'
@@ -211,7 +229,7 @@ jobs:
               seen = set()
               stripped = [re.sub(r'\x1b\[[0-9;]*m', '', line).strip() for line in lines]
               for index, clean in enumerate(stripped):
-                  if not re.search(r'\berror\b', clean):
+                  if not re.search(r'\berror\b|what went wrong|FAILURE:|execution failed for task', clean, re.I):
                       continue
                   # Keep the diagnostic with its file, line and help text: the annotation is
                   # all that can be read back when the raw log is not reachable.

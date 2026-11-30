@@ -25,7 +25,7 @@ jobs:
             echo '::warning::KVM unavailable; using software emulation.'
             echo 'option=-accel off' >> "$GITHUB_OUTPUT"
           fi
-      - name: Install and upgrade release APKs on ARM Android
+      - name: Install and upgrade release APKs on Android emulator
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
@@ -34,7 +34,6 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ steps.accel.outputs.option }}
           disable-animations: true
           script: |
-            set -o pipefail
-            adb install apks/Volt-Plus-arm64-v8a.apk 2>&1 | tee "$RUNNER_TEMP/install-result" || { echo "::error::$(cat "$RUNNER_TEMP/install-result")"; exit 1; }
+            if ! adb install apks/Volt-Plus-arm64-v8a.apk > "$RUNNER_TEMP/install-result" 2>&1; then echo "::error::$(cat "$RUNNER_TEMP/install-result")"; exit 1; fi
             adb install -r apks/Volt-Plus-universal.apk
             adb shell pm path vp.net.voltplus

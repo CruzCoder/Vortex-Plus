@@ -2388,7 +2388,12 @@ impl Loading {
                 crate::game::exit_app(event_loop);
             }
             WindowEvent::Resized(size) => {
-                if let Some(r) = &mut self.renderer {
+                if self
+                    .renderer_job
+                    .as_ref()
+                    .is_none_or(|job| job.is_finished())
+                    && let Some(r) = &mut self.renderer
+                {
                     r.resize(size.width, size.height);
                 }
                 self.apply_menu_settings();
@@ -2910,6 +2915,7 @@ mod tests {
             receiver,
             loaded: None,
             renderer_job: None,
+            renderer_job_failed: false,
             prepared_renderer: None,
             delivered: false,
             handle: None,

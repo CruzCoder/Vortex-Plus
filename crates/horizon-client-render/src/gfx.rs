@@ -2158,8 +2158,7 @@ impl Renderer {
             };
             (config, Vec::new(), None)
         };
-        let offscreen = surface
-            .is_none()
+        let offscreen = (surface.is_none() && previous.is_none())
             .then(|| Self::offscreen_target(&device, &config));
         if previous.is_none() {
             startup_step(format_args!("creating the pipelines"));
@@ -4231,7 +4230,7 @@ impl Renderer {
             hdr_output: self.hdr_output,
         }
     }
-    fn replacement_context(&self) -> ReplacementContext {
+    pub fn replacement_context(&self) -> ReplacementContext {
         let mut context = self.background_context();
         context.surface = self
             .spare_surface
@@ -4239,6 +4238,15 @@ impl Renderer {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         context
+    }
+    /// Drain in-flight GPU work, detach the live surface, and extract the
+    /// shared device/adapter context so the caller can drop `self` before
+    /// constructing the replacement renderer.
+    pub fn take_replacement_context(&mut self) -> ReplacementContext {
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        self.in_flight.clear();
+        self.release_surface();
+        self.replacement_context()
     }
     /// Only the event thread transfers/configures the live Android surface.
     pub fn activate_replacement(&mut self, previous: &mut Self) -> Result<()> {
@@ -4880,7 +4888,7 @@ impl Renderer {
             #[cfg(not(target_os = "android"))]
             let need_surface = size_changed;
             if need_surface {
-                self.configure_surface();
+                self.surface_unconfigured = !self.configure_surface();
             }
         } else if size_changed {
             self.offscreen = Some(Self::offscreen_target(&self.device, &self.config));
@@ -5536,7 +5544,7 @@ impl Renderer {
     }
     /// Configures the window surface again. One that fails is still the one
     /// wgpu configured before, which acquisition reports as a validation error.
-    fn configure_surface(&self) {
+    fn configure_surface(&self) -> bool {
         if let Some(surface) = &self.surface {
             let sc = self.surface_config();
             match Self::configure(
@@ -5551,6 +5559,7 @@ impl Renderer {
                         (u64::from(sc.width) << 32) | u64::from(sc.height),
                         std::sync::atomic::Ordering::Relaxed,
                     );
+                    true
                 }
                 Err(e) => {
                     log::warn!("Horizon renderer: the window surface did not configure ({e}); retrying safe Fifo config");
@@ -5572,9 +5581,14 @@ impl Renderer {
                             (u64::from(fallback.width) << 32) | u64::from(fallback.height),
                             std::sync::atomic::Ordering::Relaxed,
                         );
+                        true
+                    } else {
+                        false
                     }
                 }
             }
+        } else {
+            false
         }
     }
     /// HDR calibration's test picture (`crate::hdr_calibration`) while it runs, else None.

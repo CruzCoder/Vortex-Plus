@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 /// Native cube order: +X, -X, +Y, -Y, +Z, -Z (CubeMapTexture.SUFFIXES).
 const FACE_ORDER: [u8; 6] = [1, 3, 5, 4, 0, 2];
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Faces {
     pub size: u32,
     pub pixels: Vec<u8>,
@@ -32,8 +32,7 @@ impl Faces {
         faces
     }
 
-    #[cfg(any(target_os = "android", test))]
-    fn reduced(mut self, maximum: u32) -> Self {
+    pub fn reduced(mut self, maximum: u32) -> Self {
         let side = self.size.min(maximum.max(1));
         if side == self.size {
             return self;

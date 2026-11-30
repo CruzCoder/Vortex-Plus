@@ -20812,6 +20812,26 @@ fn build_renderer(
     prepared: Option<horizon_client::gfx::PreparedTextures>,
     api: horizon_client::graphics::GraphicsApi,
 ) -> Result<Renderer> {
+    build_renderer_with_context(
+        window,
+        offscreen,
+        pack,
+        gui,
+        previous.map(Renderer::replacement_context),
+        prepared,
+        api,
+    )
+}
+
+fn build_renderer_with_context(
+    window: Arc<Window>,
+    offscreen: bool,
+    pack: &PackResources,
+    gui: &UiResources,
+    previous: Option<horizon_client::gfx::ReplacementContext>,
+    prepared: Option<horizon_client::gfx::PreparedTextures>,
+    api: horizon_client::graphics::GraphicsApi,
+) -> Result<Renderer> {
     let assets = &pack.render;
     let atlas = &gui.atlas;
     // The new renderer's atlas texture starts from `HudAtlas.pixels`, which
@@ -20824,7 +20844,7 @@ fn build_renderer(
     atlas.font.reset_cache();
     // Made here when the worker did not: the renderer's own fallback has no LabPBR maps.
     let prepared = Some(prepared.unwrap_or_else(|| prepare_renderer_textures(pack)));
-    let mut renderer = pollster::block_on(Renderer::new(
+    let mut renderer = pollster::block_on(Renderer::new_with_context(
         window,
         offscreen,
         &assets.pixels,
@@ -21247,6 +21267,7 @@ struct Loading {
     receiver: Receiver<LoaderMsg>,
     loaded: Option<std::result::Result<Loaded, String>>,
     renderer_job: Option<JoinHandle<std::result::Result<Renderer, String>>>,
+    renderer_job_failed: bool,
     prepared_renderer: Option<Renderer>,
     /// The loader's `Done` arrived: its channel closing afterwards is expected.
     delivered: bool,
@@ -21267,10 +21288,41 @@ impl Loading {
                 return Ok(());
             }
             let job = self.renderer_job.take().unwrap();
-            self.prepared_renderer = Some(job.join().map_err(|_| "renderer worker panicked")??);
-            return Ok(());
+            #[cfg(target_os = "android")]
+            {
+                match job.join() {
+                    Ok(Ok(prepared)) => self.prepared_renderer = Some(prepared),
+                    Ok(Err(err)) => {
+                        log::warn!(
+                            "Horizon: background renderer preparation failed ({err}); falling back to direct handoff"
+                        );
+                        self.renderer_job_failed = true;
+                    }
+                    Err(_) => {
+                        log::warn!(
+                            "Horizon: background renderer worker panicked; falling back to direct handoff"
+                        );
+                        self.renderer_job_failed = true;
+                    }
+                }
+                return Ok(());
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                self.prepared_renderer =
+                    Some(job.join().map_err(|_| "renderer worker panicked")??);
+                return Ok(());
+            }
         }
-        if !cfg!(target_os = "android") || !self.shown || self.prepared_renderer.is_some() {
+        let low_end = cfg!(target_os = "android")
+            && (horizon_client::android_runtime::compatibility()
+                || cfg!(target_pointer_width = "32"));
+        if !cfg!(target_os = "android")
+            || low_end
+            || !self.shown
+            || self.prepared_renderer.is_some()
+            || self.renderer_job_failed
+        {
             return Ok(());
         }
         let Some(Ok(loaded)) = &mut self.loaded else {
@@ -21337,6 +21389,23 @@ impl Loading {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "android")]
         if let Some(renderer) = &mut self.renderer {
+            if let Some(job) = self.renderer_job.take() {
+                match job.join() {
+                    Ok(Ok(prepared)) => self.prepared_renderer = Some(prepared),
+                    Ok(Err(err)) => {
+                        log::warn!(
+                            "Horizon: background renderer preparation failed ({err}); falling back to direct handoff"
+                        );
+                        self.renderer_job_failed = true;
+                    }
+                    Err(_) => {
+                        log::warn!(
+                            "Horizon: background renderer worker panicked; falling back to direct handoff"
+                        );
+                        self.renderer_job_failed = true;
+                    }
+                }
+            }
             if let Err(error) = renderer.recreate_surface() {
                 self.error = Some(error);
                 crate::game::exit_app(event_loop);
@@ -21478,21 +21547,72 @@ impl Loading {
             self.started.elapsed().as_millis()
         );
         self.menu.set_root(root, &self.settings, gui.sounds.take());
+        #[cfg(target_os = "android")]
+        if let Some(renderer) = &self.renderer {
+            let limit = renderer.device.limits().max_texture_dimension_2d;
+            horizon_client::android_runtime::configure_atlas_limit(limit);
+            if gui.atlas.width.max(gui.atlas.height) > limit {
+                log::warn!(
+                    "Horizon: repacking HUD atlas ({}x{}) to fit GPU limit {limit}px",
+                    gui.atlas.width,
+                    gui.atlas.height
+                );
+                gui.atlas = HudAtlas::build_over(&self.menu.root, &self.vanilla_root)
+                    .unwrap_or_else(|e| {
+                        log::warn!(
+                            "Horizon: HUD atlas repack failed ({e}); using compact boot atlas"
+                        );
+                        HudAtlas::boot()
+                    });
+            }
+            if renderer.info.backend == wgpu::Backend::Gl && gui.panorama.size > 256 {
+                let faces = Arc::unwrap_or_clone(gui.panorama).reduced(256);
+                gui.panorama = Arc::new(faces);
+            }
+        }
         self.gui = Some(gui);
         horizon_client::ui_theme::reset_atlas();
         self.apply_menu_settings();
         let Some(window) = self.window.clone() else {
             return;
         };
-        let bundle = self.gui.as_ref().expect("the menu bundle was just set");
         if let Some(renderer) = &mut self.renderer {
-            if let Err(e) = renderer.set_loading_ui(&bundle.atlas, bundle.panorama.as_ref()) {
-                self.error = Some(e);
+            let set_ui_result = {
+                let bundle = self.gui.as_ref().expect("the menu bundle was just set");
+                renderer.set_loading_ui(&bundle.atlas, bundle.panorama.as_ref())
+            };
+            if let Err(e) = set_ui_result {
+                #[cfg(target_os = "android")]
+                {
+                    log::warn!(
+                        "Horizon: set_loading_ui failed ({e}); retrying with compact boot atlas"
+                    );
+                    let fallback_atlas = HudAtlas::boot();
+                    let fallback_panorama = Arc::new(horizon_client::gfx::panorama::Faces {
+                        size: 1,
+                        pixels: [0u8; 4].repeat(6),
+                    });
+                    if let Err(fallback_err) =
+                        renderer.set_loading_ui(&fallback_atlas, fallback_panorama.as_ref())
+                    {
+                        self.error = Some(fallback_err);
+                    } else if let Some(bundle) = &mut self.gui {
+                        bundle.atlas = fallback_atlas;
+                        bundle.panorama = fallback_panorama;
+                        horizon_client::hud::GUI_SCALE
+                            .store(self.settings.gui_scale, Ordering::Relaxed);
+                    }
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.error = Some(e);
+                }
             } else {
                 horizon_client::hud::GUI_SCALE.store(self.settings.gui_scale, Ordering::Relaxed);
             }
             return;
         }
+        let bundle = self.gui.as_ref().expect("the menu bundle was just set");
         let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
         match loading_renderer(
             window,
@@ -21512,7 +21632,12 @@ impl Loading {
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "android")]
-        if let (Some(w), Some(r)) = (&self.window, &mut self.renderer) {
+        if self
+            .renderer_job
+            .as_ref()
+            .is_none_or(|job| job.is_finished())
+            && let (Some(w), Some(r)) = (&self.window, &mut self.renderer)
+        {
             let _ = crate::display::apply(w, r);
         }
         #[cfg(target_os = "android")]
@@ -21667,7 +21792,7 @@ impl Loading {
             );
         }
     }
-    fn finish(&mut self, loaded: Loaded) -> Result<Option<split::Split<'static>>> {
+    fn finish(&mut self, mut loaded: Loaded) -> Result<Option<split::Split<'static>>> {
         let handoff_at = Instant::now();
         let mut options = self.options.take().ok_or("loading already finished")?;
         options.resources = loaded.root.clone();
@@ -21679,8 +21804,10 @@ impl Loading {
         let window = self.window.clone().ok_or("window closed")?;
         let renderer_at = Instant::now();
         let renderer = if let Some(mut renderer) = self.prepared_renderer.take() {
-            renderer
-                .activate_replacement(self.renderer.as_mut().ok_or("missing loading renderer")?)?;
+            let mut previous = self.renderer.take().ok_or("missing loading renderer")?;
+            let activated = renderer.activate_replacement(&mut previous);
+            drop(previous);
+            activated?;
             // Glyphs are still being drawn into the loading atlas until this
             // handoff; invalidate only now, after the new GPU atlas is ready.
             gui.atlas.font.reset_cache();
@@ -21721,18 +21848,41 @@ impl Loading {
                 .set_text_shader(&renderer.device, gui.atlas.text_shader.as_deref());
             renderer
         } else {
-            if let Some(renderer) = &mut self.renderer {
-                renderer.release_surface();
-            }
-            build_renderer(
+            let api = rendering_api(&self.settings);
+            let context = self
+                .renderer
+                .take()
+                .map(|mut previous| previous.take_replacement_context());
+            let built = build_renderer_with_context(
                 window.clone(),
                 options.offscreen,
                 &loaded.pack,
                 &gui,
-                self.renderer.as_ref(),
-                loaded.renderer_cpu,
-                rendering_api(&self.settings),
-            )?
+                context,
+                loaded.renderer_cpu.take(),
+                api,
+            );
+            #[cfg(target_os = "android")]
+            let built = match built {
+                Ok(r) => Ok(r),
+                Err(first_err) if api != horizon_client::graphics::GraphicsApi::OpenGl => {
+                    log::warn!(
+                        "Horizon: world renderer failed with {api:?} ({first_err}); retrying OpenGL ES"
+                    );
+                    horizon_client::android_runtime::configure_graphics(true);
+                    build_renderer_with_context(
+                        window.clone(),
+                        options.offscreen,
+                        &loaded.pack,
+                        &gui,
+                        None,
+                        None,
+                        horizon_client::graphics::GraphicsApi::OpenGl,
+                    )
+                }
+                Err(e) => Err(e),
+            };
+            built?
         };
         log::info!(
             "Horizon: world renderer ready after {} ms",
@@ -21977,6 +22127,7 @@ fn loading_app(
         receiver,
         loaded: None,
         renderer_job: None,
+        renderer_job_failed: false,
         prepared_renderer: None,
         delivered: false,
         handle: Some(loader),

@@ -55,6 +55,7 @@ pub(super) struct Launcher {
     install_paused: Arc<std::sync::atomic::AtomicBool>,
     install_cancelled: Arc<std::sync::atomic::AtomicBool>,
     install_transfer: crate::catalog::TransferTracker,
+    installed_cache: Option<(Instant, bool)>,
     road_game: Option<cross_road::RoadGame>,
     auto_launch_after_install: bool,
     pub(super) anim: pages::AnimState,
@@ -203,6 +204,20 @@ fn spawn_launcher_save_worker() -> mpsc::Sender<LauncherSaveJob> {
 }
 
 impl Launcher {
+    /// Avoid filesystem metadata reads on every launcher frame. Play itself
+    /// still checks the installation directly; refresh periodically for changes
+    /// made externally and immediately when the installer finishes.
+    pub(super) fn installed_for_display(&mut self) -> bool {
+        if let Some((checked, ready)) = self.installed_cache
+            && checked.elapsed() < Duration::from_secs(2)
+        {
+            return ready;
+        }
+        let ready = horizon_client::official_install::ready(&self.home);
+        self.installed_cache = Some((Instant::now(), ready));
+        ready
+    }
+
     fn start_wallpaper(&mut self) {
         if !self.catalog.config.use_wallpaper_background {
             crate::native_ime::wallpaper_stop();
@@ -798,6 +813,7 @@ impl Launcher {
             focused: true,
             feedback: None,
             install: Arc::default(),
+            installed_cache: None,
             install_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_transfer: Default::default(),
@@ -1821,10 +1837,14 @@ impl ApplicationHandler for Launcher {
         if self.game.is_some() {
             return;
         }
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
         let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
+        // Background launcher windows cannot present, so avoid repeatedly
+        // waking the GPU/CPU until focus or surface availability returns.
+        if !suspended && self.focused {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
         if suspended || !self.focused {
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(50),
@@ -1916,6 +1936,7 @@ impl Launcher {
         }
         if let Some(result) = self.worker.as_ref().and_then(|w| w.try_recv().ok()) {
             self.worker = None;
+            self.installed_cache = None;
             if self.install_cancelled.load(std::sync::atomic::Ordering::Relaxed) {
                 self.road_game = None;
                 self.auto_launch_after_install = false;

@@ -235,6 +235,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override protected void onResume() {
         super.onResume();
         MusicPlayer.get().onAppResume();
+        applyKeepScreenOn(getWindow());
         applyHighRefreshRate(this, 0);
         hideOsPointer(this);
     }
@@ -247,6 +248,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            applyKeepScreenOn(getWindow());
             applyHighRefreshRate(this, 0);
             hideOsPointer(this);
         }
@@ -254,6 +256,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     @Override public void onContentChanged() {
         super.onContentChanged();
+        applyKeepScreenOn(getWindow());
         hideOsPointer(this);
     }
 
@@ -335,6 +338,10 @@ public final class HorizonActivity extends android.app.NativeActivity {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
         setKeepScreenOnTree(window.getDecorView(), sKeepScreenOn);
+    }
+
+    public void updateKeepScreenOn(final boolean enable) {
+        setKeepScreenOnFlag(this, enable);
     }
 
     public static void setKeepScreenOnFlag(final android.app.Activity activity, final boolean enable) {

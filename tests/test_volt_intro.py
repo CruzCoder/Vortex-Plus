@@ -45,13 +45,14 @@ class VoltIntroTests(unittest.TestCase):
         self.assertIn('"Exit volt plus?"', pages)
         self.assertNotIn('"Exit Horizon Android?"', pages)
 
-    def test_reveal_blocks_hits_and_respects_reduced_motion(self):
+    def test_dashboard_controls_do_not_depend_on_reveal_animation(self):
         pages = source('crates/horizon-client/src/android/launcher_pages.rs')
-        self.assertIn('self.anim.reveal_start = Some', pages)
-        self.assertIn('let item_progress = ((reveal - 0.24 - i as f32 * 0.045)', pages)
-        self.assertIn('if reveal < 1.0 {\n            self.targets.clear();\n            self.list_targets.clear();', pages)
-        self.assertIn('let reveal = if horizon_client::ui_theme::motion::reduced_motion() { 1.0 }', pages)
-        self.assertIn('let from = [12.0, 98.0', pages)
+        draw = pages.split('fn draw_pages_with(', 1)[1].split('fn draw_compiler_page(', 1)[0]
+        self.assertIn('let reveal = 1.0;', draw)
+        self.assertIn('self.anim.reveal_start = None;', draw)
+        self.assertNotIn('self.anim.trigger_page_transition();', draw)
+        self.assertIn('Action::Play', draw)
+        self.assertIn('let from = [12.0, 98.0', draw)
 
     def test_touch_coalesces_cpu_work_and_invalidates_old_appearance(self):
         wardrobe = source('crates/horizon-client/src/android/wardrobe.rs')

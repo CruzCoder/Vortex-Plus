@@ -1799,17 +1799,10 @@ impl Launcher {
         if r.suspended {
             return Ok(());
         }
-        // Start the smooth 0.45s reveal immediately (starting at 0.35 so Frame 1 already shows
-        // the dashboard rather than a blank screen with only "Skin Online" and "Hide UI").
-        let reveal = if horizon_client::ui_theme::motion::reduced_motion() {
-            1.0
-        } else {
-            let start = *self
-                .anim
-                .reveal_start
-                .get_or_insert_with(std::time::Instant::now);
-            (0.35 + (start.elapsed().as_secs_f32() / 0.45) * 0.65).clamp(0.35, 1.0)
-        };
+        // Essential launcher controls must not depend on receiving enough redraws
+        // to finish a startup animation. Slow devices can otherwise remain with
+        // a partially visible navigation bar and no Play button.
+        let reveal = 1.0;
         custom_background_poll(&self.home);
         self.poll_wallpaper_previews();
         self.targets.clear();
@@ -2107,7 +2100,7 @@ impl Launcher {
             );
         } else if page == Page::Play {
             use horizon_client::official_install::InstallStage;
-            let installed = horizon_client::official_install::ready(&self.home);
+            let installed = self.installed_for_display();
             let installing = self.worker.is_some();
             let progress = *self.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if installing {
@@ -3547,8 +3540,7 @@ impl Launcher {
         }
         if rendered && !self.anim.intro_done {
             self.anim.intro_done = true;
-            self.anim.reveal_start.get_or_insert_with(std::time::Instant::now);
-            self.anim.trigger_page_transition();
+            self.anim.reveal_start = None;
         }
         Ok(())
     }

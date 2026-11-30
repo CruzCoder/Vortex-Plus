@@ -21403,15 +21403,40 @@ impl Loading {
             });
             stop
         });
+        #[cfg(target_os = "android")]
+        if let Err(err) = crate::display::prepare(&window) {
+            log::warn!("Horizon: display::prepare before loading_renderer failed: {err}");
+        }
         let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
-        match loading_renderer(
+        let api = rendering_api(&self.settings);
+        let renderer_result = loading_renderer(
             window.clone(),
             offscreen,
             Some(&self.boot),
             None,
             None,
-            rendering_api(&self.settings),
-        ) {
+            api,
+        );
+        #[cfg(target_os = "android")]
+        let renderer_result = match renderer_result {
+            Ok(r) => Ok(r),
+            Err(first_err) if api != horizon_client::graphics::GraphicsApi::OpenGl => {
+                log::warn!(
+                    "Horizon: loading_renderer failed with {api:?} ({first_err}); retrying OpenGL ES"
+                );
+                horizon_client::android_runtime::configure_graphics(true);
+                loading_renderer(
+                    window.clone(),
+                    offscreen,
+                    Some(&self.boot),
+                    None,
+                    None,
+                    horizon_client::graphics::GraphicsApi::OpenGl,
+                )
+            }
+            Err(e) => Err(e),
+        };
+        match renderer_result {
             Ok(mut r) => {
                 r.set_present_mode(self.settings.vsync, self.settings.horizon.present_mode);
                 self.renderer = Some(r);

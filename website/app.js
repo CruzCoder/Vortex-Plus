@@ -376,8 +376,8 @@
 
   let currentReleaseState = {
     ready: false,
-    version: '1.1.1',
-    tag: 'v1.1.1',
+    version: '1.1.1.1',
+    tag: 'v1.1.1.1',
     assets: {
       arm64: { filename: TARGET_FILES.arm64, url: githubLatestApkUrl(TARGET_FILES.arm64), sizeMb: '57 MB', sha256: 'Verified on GitHub Releases' },
       armv7: { filename: TARGET_FILES.armv7, url: githubLatestApkUrl(TARGET_FILES.armv7), sizeMb: '52 MB', sha256: 'Verified on GitHub Releases' },
@@ -494,8 +494,8 @@
       const rel = await res.json();
       if (!rel || rel.draft || rel.prerelease) return false;
 
-      const tag = String(rel.tag_name || 'v1.1.1').trim();
-      const version = tag.replace(/^[vV]/, '') || '1.1.1';
+      const tag = String(rel.tag_name || 'v1.1.1.1').trim();
+      const version = tag.replace(/^[vV]/, '') || '1.1.1.1';
       const nextAssets = {};
 
       for (const item of rel.assets || []) {
@@ -564,8 +564,8 @@
       if (localReady) {
         currentReleaseState = {
           ready: true,
-          version: baked.version || baked.tag_name || '1.1.1',
-          tag: baked.tag_name || 'v1.1.1',
+          version: baked.version || baked.tag_name || '1.1.1.1',
+          tag: baked.tag_name || 'v1.1.1.1',
           publishedAt: baked.published_at || '',
           assets: candidateAssets
         };
@@ -581,8 +581,8 @@
       if (localProbes.every(Boolean)) {
         currentReleaseState = {
           ready: true,
-          version: baked?.version || '1.1.1',
-          tag: baked?.tag_name || 'v1.1.1',
+          version: baked?.version || '1.1.1.1',
+          tag: baked?.tag_name || 'v1.1.1.1',
           publishedAt: baked?.published_at || '',
           assets: {
             arm64: { ...currentReleaseState.assets.arm64, url: `./downloads/${TARGET_FILES.arm64}` },

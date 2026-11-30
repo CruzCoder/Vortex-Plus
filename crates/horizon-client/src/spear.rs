@@ -437,11 +437,17 @@ fn hits_along(
         } else if let Some(at) = bounds.clip(from, to) {
             Some(at)
         } else if margin > 0.0 {
-            bounds.inflate(grow).clip(from, to).and_then(|outside| {
+            let inflated = bounds.inflate(grow);
+            if inflated.contains(from) {
                 let centre = bounds.center();
-                let toward = clip(outside, centre).unwrap_or(centre);
-                bounds.clip(outside, toward)
-            })
+                clip(from, centre).is_none().then_some(from)
+            } else {
+                inflated.clip(from, to).and_then(|outside| {
+                    let centre = bounds.center();
+                    let toward = clip(outside, centre).unwrap_or(centre);
+                    bounds.clip(outside, toward)
+                })
+            }
         } else {
             None
         };
@@ -496,5 +502,31 @@ mod tests {
         assert!((third_person_attack_arm(0.05) - 90f32.to_radians()).abs() < 1e-5);
         assert!(third_person_attack_arm(0.2) < 0.0);
         assert!(third_person_attack_arm(1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hits_along_detects_target_when_starting_inside_inflated_hitbox() {
+        let target = Aabb::new(1.0, 0.0, -0.5, 2.0, 2.0, 0.5);
+        // Eye starts inside the margin-inflated hitbox (at x=0.88, margin=0.25 -> inflated min_x=0.75)
+        // looking forward into the hitbox; previously inflated.clip(from, to) missed this case.
+        let hits = hits_along(
+            &[(42, target)],
+            Vec3d::new(0.88, 1.0, 0.0),
+            Vec3d::new(2.5, 1.0, 0.0),
+            0.25,
+            |_, _| None,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, 42);
+
+        // Starting directly inside the uninflated AABB must also hit immediately at `from`.
+        let inside_hits = hits_along(
+            &[(7, target)],
+            Vec3d::new(1.5, 1.0, 0.0),
+            Vec3d::new(2.5, 1.0, 0.0),
+            0.25,
+            |_, _| None,
+        );
+        assert_eq!(inside_hits, vec![(7, Vec3d::new(1.5, 1.0, 0.0))]);
     }
 }

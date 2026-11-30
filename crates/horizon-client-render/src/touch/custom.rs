@@ -497,7 +497,7 @@ impl TouchControls {
                     && !t.starts_with("action:horizon.hide_layer:")
             });
             if local_handled && !has_non_local {
-                if placement.passthrough && !self.in_menu && !self.ctrl_origin_fingers.contains(&id) {
+                if placement.passthrough && !self.in_menu {
                     self.passthrough_fingers.insert(id);
                     self.fingers.insert(
                         id,
@@ -548,14 +548,31 @@ impl TouchControls {
                     }
                 }
             }
-            if !placement.passthrough || self.in_menu {
-                if !is_swipe || !self.fingers.contains_key(&id) {
-                    self.fingers.insert(id, (Role::Ignore, point));
+            if placement.passthrough && !self.in_menu {
+                self.passthrough_fingers.insert(id);
+                if !self
+                    .fingers
+                    .get(&id)
+                    .is_some_and(|(r, _)| matches!(r, Role::Look { .. }))
+                {
+                    self.fingers.insert(
+                        id,
+                        (
+                            Role::Look {
+                                start: point,
+                                since: Instant::now(),
+                                dragged: false,
+                                held_use: false,
+                                committed: false,
+                            },
+                            point,
+                        ),
+                    );
                 }
-                return true;
+            } else if !is_swipe || !self.fingers.contains_key(&id) {
+                self.fingers.insert(id, (Role::Ignore, point));
             }
-            self.passthrough_fingers.insert(id);
-            return false;
+            return true;
         }
 
         let mut to_emit = Vec::with_capacity(active.len());
@@ -571,7 +588,7 @@ impl TouchControls {
         self.custom_fingers.insert(id, active);
         self.custom_events.extend(to_emit);
 
-        if placement.passthrough && !self.in_menu && !self.ctrl_origin_fingers.contains(&id) {
+        if placement.passthrough && !self.in_menu {
             self.passthrough_fingers.insert(id);
             if !self
                 .fingers
@@ -612,13 +629,16 @@ impl TouchControls {
         if ended {
             self.custom_last_pos.remove(&id);
             self.ctrl_origin_fingers.remove(&id);
+            self.builtin_swipe_ctrl.remove(&id);
             let had_swipe = self.custom_swipe_btn.remove(&id).is_some();
             if self.custom_fingers.contains_key(&id) {
+                self.passthrough_fingers.remove(&id);
                 self.release_custom_finger_key(id);
                 let _ = self.fingers.remove(&id);
                 return true;
             }
             if had_swipe {
+                self.passthrough_fingers.remove(&id);
                 let _ = self.fingers.remove(&id);
                 return true;
             }
@@ -688,23 +708,18 @@ impl TouchControls {
                 if self.custom_fingers.contains_key(&id) {
                     self.release_custom_finger_key(id);
                 }
+                self.builtin_swipe_ctrl.remove(&id);
                 let _ = self.activate_custom_button_at(id, idx, sample, true);
                 swiped_any = true;
             }
         }
 
-        if self.custom_fingers.contains_key(&id) || swiped_any {
-            if self.ctrl_origin_fingers.contains(&id) {
-                if !self.in_menu
-                    && self.custom_at(point).is_none()
-                    && self.control_at(point).is_some_and(|c| c != Control::Move)
-                {
-                    return false;
-                }
-                return true;
-            }
-            // If Pass-through is enabled in gameplay, allow TouchControls::update to also compute camera look delta!
+        if self.custom_fingers.contains_key(&id) || swiped_any || self.passthrough_fingers.contains(&id) {
+            // If Pass-through is enabled (or the finger started on the camera surface), allow
+            // `TouchControls::update` to compute the camera look delta.
             if !self.in_menu
+                && (self.passthrough_fingers.contains(&id)
+                    || !self.ctrl_origin_fingers.contains(&id))
                 && self
                     .fingers
                     .get(&id)
@@ -712,7 +727,14 @@ impl TouchControls {
             {
                 return false;
             }
-            return true;
+            if self.ctrl_origin_fingers.contains(&id)
+                && !self.in_menu
+                && self.custom_at(point).is_none()
+                && self.control_at(point).is_some_and(|c| c != Control::Move)
+            {
+                return false;
+            }
+            return self.custom_fingers.contains_key(&id) || swiped_any;
         }
         false
     }
@@ -1050,5 +1072,42 @@ mod tests {
                 ("key.mouse.right".into(), true),
             ]
         );
+    }
+
+    #[test]
+    fn custom_button_passthrough_swipe_and_toggleable_behave_accurately() {
+        let mut settings = Settings::default();
+        settings.mode = Mode::Crosshair;
+        let mut btn = CustomButton::new("key.keyboard.f".into(), 0);
+        for m in 0..3 {
+            btn.layouts[m].center = [0.75, 0.50];
+            btn.layouts[m].size = 0.12;
+            btn.layouts[m].passthrough = true;
+            btn.layouts[m].swipeable = true;
+            btn.layouts[m].toggleable = true;
+        }
+        settings.custom_buttons.push(btn);
+
+        let mut t = TouchControls {
+            settings,
+            ..Default::default()
+        };
+        t.viewport(1000, 500);
+
+        // Finger starts outside in empty look space, swipes onto the passthrough+swipeable+toggleable button,
+        // keeps looking while passing through, and toggles state on entry without breaking Look.
+        t.update(10, [0.50, 0.50], true, false);
+        t.update(10, [0.75, 0.50], false, false);
+        assert_eq!(t.key_events(), [("key.keyboard.f".into(), true)]);
+        t.update(10, [0.85, 0.50], false, false);
+        let state = t.poll_state();
+        assert!(state.look[0].abs() > 0.0, "passthrough custom button must keep camera look active");
+        t.update(10, [0.85, 0.50], false, true);
+
+        // Swiping back over it toggles it off cleanly.
+        t.update(11, [0.50, 0.50], true, false);
+        t.update(11, [0.75, 0.50], false, false);
+        assert_eq!(t.key_events(), [("key.keyboard.f".into(), false)]);
+        t.update(11, [0.75, 0.50], false, true);
     }
 }

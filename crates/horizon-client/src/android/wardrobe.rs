@@ -135,6 +135,7 @@ pub(super) struct Wardrobe {
     appearance_generation: u64,
     render_worker: PersistentRenderWorker,
     render_pending: bool,
+    last_drag_render: std::time::Instant,
     head_bitmap: Vec<([f32; 4], u32)>,
     rect: [f32; 4],
     fingers: std::collections::BTreeMap<u64, [f32; 2]>,
@@ -180,6 +181,7 @@ impl Wardrobe {
             appearance_generation: 0,
             render_worker: PersistentRenderWorker::spawn(),
             render_pending: false,
+            last_drag_render: now,
             head_bitmap: vec![],
             rect: [0.0; 4],
             view: [0.0; 3],
@@ -781,7 +783,11 @@ impl Wardrobe {
         self.start_camera_render();
     }
     fn start_camera_render(&mut self) {
-        if !self.render_pending {
+        if !self.render_pending || self.render_worker.busy() {
+            return;
+        }
+        let dragging = !self.fingers.is_empty();
+        if dragging && self.last_drag_render.elapsed() < std::time::Duration::from_millis(28) {
             return;
         }
         let Some(skin) = self.preview_skin.clone() else {
@@ -790,10 +796,11 @@ impl Wardrobe {
         let anim_t = self.anim_origin.elapsed().as_secs_f32();
         let frame_idx = self.current_cape_frame(anim_t);
         let cape = self.preview_cape_frames.get(frame_idx).cloned();
-        let size = if self.fingers.is_empty() {
+        let size = if !dragging {
             [384, 480]
         } else {
-            [240, 300]
+            self.last_drag_render = std::time::Instant::now();
+            [160, 200]
         };
         self.render_pending = false;
         self.render_worker.submit(RenderJob {
@@ -884,13 +891,13 @@ impl Wardrobe {
             horizon_client::hud::rgba(8, 10, 20, 100));
         if !ui.scene_avatar(self.bitmap.width(), self.bitmap.height(), self.bitmap.as_raw(), self.bitmap_revision,
             ox, oy, 160.0 * scale, 200.0 * scale) {
-            // Small boot atlases have no room for the reserved slot.
+            // Ultra-compact fallback when an atlas has no room for the avatar slot.
             let ratio = self.bitmap.width().max(1) as f32 / 160.0;
-            for py in (0..self.bitmap.height()).step_by(3) {
-                for px in (0..self.bitmap.width()).step_by(3) {
+            for py in (0..self.bitmap.height()).step_by(8) {
+                for px in (0..self.bitmap.width()).step_by(8) {
                     let [r, g, b, a] = self.bitmap.get_pixel(px, py).0;
                     if a > 0 { ui.rounded(ox + px as f32 / ratio * scale, oy + py as f32 / ratio * scale,
-                        1.25 * scale, 1.25 * scale, 0.0, rgba(r, g, b, a)); }
+                        3.2 * scale, 3.2 * scale, 0.0, rgba(r, g, b, a)); }
                 }
             }
         }
@@ -933,8 +940,13 @@ impl Wardrobe {
                 self.camera.zoom(distance(point) / before);
             }
         } else {
+            let dx = point[0] - old[0];
+            let dy = point[1] - old[1];
+            if dx.abs() < 0.05 && dy.abs() < 0.05 {
+                return true;
+            }
             // Horizontal & vertical drag matches user finger direction in both front and back views
-            self.camera.drag(point[0] - old[0], point[1] - old[1]);
+            self.camera.drag(dx, dy);
         }
         self.fingers.insert(touch.id, point);
         self.queue_camera_render();

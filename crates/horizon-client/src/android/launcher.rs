@@ -127,6 +127,78 @@ pub(super) struct Launcher {
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    pub(super) cached_game_settings: Option<(PathBuf, horizon_client::settings::Settings)>,
+    pub(super) cached_touch_settings: Option<(PathBuf, horizon_client::touch::Settings)>,
+    pub(super) cached_diagnostics: Option<(Instant, String, String)>,
+    pub(super) last_theme_sample: Instant,
+    pub(super) pending_config_save: bool,
+    pub(super) pending_game_settings_save: bool,
+    pub(super) pending_touch_settings_save: bool,
+    pub(super) last_save_flush: Instant,
+    save_tx: mpsc::Sender<LauncherSaveJob>,
+}
+
+enum LauncherSaveJob {
+    Config(PathBuf, crate::catalog::Config),
+    Options(PathBuf, horizon_client::settings::Settings),
+    Touch(PathBuf, horizon_client::touch::Settings),
+    Flush(mpsc::Sender<()>),
+}
+
+fn spawn_launcher_save_worker() -> mpsc::Sender<LauncherSaveJob> {
+    let (tx, rx) = mpsc::channel::<LauncherSaveJob>();
+    let _ = std::thread::Builder::new()
+        .name("launcher-settings-save".into())
+        .spawn(move || {
+            while let Ok(first) = rx.recv() {
+                let mut cfg: Option<(PathBuf, crate::catalog::Config)> = None;
+                let mut opts: Option<(PathBuf, horizon_client::settings::Settings)> = None;
+                let mut touch: Option<(PathBuf, horizon_client::touch::Settings)> = None;
+                let mut flush_ack: Option<mpsc::Sender<()>> = None;
+
+                let mut take_job = |job: LauncherSaveJob| -> bool {
+                    match job {
+                        LauncherSaveJob::Config(home, c) => cfg = Some((home, c)),
+                        LauncherSaveJob::Options(path, s) => opts = Some((path, s)),
+                        LauncherSaveJob::Touch(game_home, t) => touch = Some((game_home, t)),
+                        LauncherSaveJob::Flush(ack) => {
+                            flush_ack = Some(ack);
+                            return true;
+                        }
+                    }
+                    false
+                };
+
+                let mut hit_flush = take_job(first);
+                while !hit_flush {
+                    match rx.try_recv() {
+                        Ok(next) => hit_flush = take_job(next),
+                        Err(_) => break,
+                    }
+                }
+                if let Some((home, c)) = cfg {
+                    let _ = c.save(&home);
+                }
+                if let Some((path, s)) = opts {
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    s.save(&path);
+                }
+                if let Some((game_home, t)) = touch {
+                    let _ = std::fs::create_dir_all(&game_home);
+                    if !t.is_default_preset() {
+                        let _ = t.save_replace_preset(&game_home);
+                    } else {
+                        let _ = t.save_to(&game_home.join("horizon-touch.json"));
+                    }
+                }
+                if let Some(ack) = flush_ack {
+                    let _ = ack.send(());
+                }
+            }
+        });
+    tx
 }
 
 impl Launcher {
@@ -790,6 +862,119 @@ impl Launcher {
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
+            cached_game_settings: None,
+            cached_touch_settings: None,
+            cached_diagnostics: None,
+            last_theme_sample: Instant::now() - Duration::from_secs(1),
+            pending_config_save: false,
+            pending_game_settings_save: false,
+            pending_touch_settings_save: false,
+            last_save_flush: Instant::now(),
+            save_tx: spawn_launcher_save_worker(),
+        }
+    }
+
+    pub(super) fn invalidate_settings_cache(&mut self) {
+        self.cached_game_settings = None;
+        self.cached_touch_settings = None;
+        self.cached_diagnostics = None;
+    }
+
+    pub(super) fn game_settings(&mut self) -> horizon_client::settings::Settings {
+        let path = self.catalog.config.game_home(&self.home).join("options.txt");
+        if let Some((cached_path, cached)) = &self.cached_game_settings
+            && cached_path == &path
+        {
+            return cached.clone();
+        }
+        let loaded = horizon_client::settings::Settings::load(&path);
+        self.cached_game_settings = Some((path, loaded.clone()));
+        loaded
+    }
+
+    pub(super) fn touch_settings(&mut self) -> horizon_client::touch::Settings {
+        let path = self
+            .catalog
+            .config
+            .game_home(&self.home)
+            .join("horizon-touch.json");
+        if let Some((cached_path, cached)) = &self.cached_touch_settings
+            && cached_path == &path
+        {
+            return cached.clone();
+        }
+        let loaded = horizon_client::touch::Settings::load_from(&path);
+        self.cached_touch_settings = Some((path, loaded.clone()));
+        self.mouse_touch = loaded.clone();
+        loaded
+    }
+
+    pub(super) fn mark_config_dirty(&mut self) {
+        self.pending_config_save = true;
+    }
+
+    pub(super) fn flush_pending_saves(&mut self, wait: bool) {
+        if !wait
+            && (self.pending_config_save
+                || self.pending_game_settings_save
+                || self.pending_touch_settings_save)
+            && self.last_save_flush.elapsed() < Duration::from_millis(160)
+        {
+            return;
+        }
+        let mut queued_any = false;
+        if std::mem::take(&mut self.pending_config_save) {
+            let _ = self.save_tx.send(LauncherSaveJob::Config(
+                self.home.clone(),
+                self.catalog.config.clone(),
+            ));
+            queued_any = true;
+        }
+        if std::mem::take(&mut self.pending_game_settings_save)
+            && let Some((path, settings)) = &self.cached_game_settings
+        {
+            let _ = self
+                .save_tx
+                .send(LauncherSaveJob::Options(path.clone(), settings.clone()));
+            queued_any = true;
+        }
+        if std::mem::take(&mut self.pending_touch_settings_save) {
+            let game_home = self.catalog.config.game_home(&self.home);
+            if let Some((_, touch)) = &self.cached_touch_settings {
+                let _ = self
+                    .save_tx
+                    .send(LauncherSaveJob::Touch(game_home, touch.clone()));
+                queued_any = true;
+            }
+        }
+        if queued_any {
+            self.last_save_flush = Instant::now();
+        }
+        if wait {
+            let (ack_tx, ack_rx) = mpsc::channel();
+            if self.save_tx.send(LauncherSaveJob::Flush(ack_tx)).is_ok() {
+                let _ = ack_rx.recv_timeout(Duration::from_secs(2));
+            }
+            horizon_client::touch::Settings::flush_async_saves();
+        }
+    }
+
+    fn run_game_guarded<R>(&mut self, events: &ActiveEventLoop, f: impl FnOnce(&mut Box<dyn ApplicationHandler>) -> R) {
+        let Some(mut game) = self.game.take() else {
+            return;
+        };
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut game)));
+        match res {
+            Ok(_) => {
+                self.game = Some(game);
+            }
+            Err(_) => {
+                let msg = "Game stopped unexpectedly (recovered safely). If Play closed on Vulkan, switch Renderer to OpenGL in Settings > Video.".to_owned();
+                log::error!("Horizon: {msg}");
+                horizon_client::android_runtime::return_to_launcher();
+                self.restore_launcher(events);
+                self.fail(msg);
+            }
         }
     }
 
@@ -798,9 +983,12 @@ impl Launcher {
             return;
         }
         if let Some(mut game) = self.game.take() {
-            game.exiting(events);
-            drop(game);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                game.exiting(events);
+                drop(game);
+            }));
         }
+        self.invalidate_settings_cache();
         self.wardrobe.preview();
         crate::game::android_reset_bundled_mods();
         crate::document_store::set_game_active(false);
@@ -811,9 +999,7 @@ impl Launcher {
         self.catalog.refresh_replays(&self.home);
         self.catalog.refresh_worlds(&self.home);
         self.catalog.refresh_screenshots(&self.home);
-        let game_home = self.catalog.config.game_home(&self.home);
-        self.mouse_touch =
-            horizon_client::touch::Settings::load_from(&game_home.join("horizon-touch.json"));
+        self.mouse_touch = self.touch_settings();
         self.session_ready = false;
         self.prepared_session = None;
         self.launching = false;
@@ -821,11 +1007,7 @@ impl Launcher {
         self.pending_replay = None;
         self.pending_world = None;
         self.pending_server = None;
-        let dp_enabled = horizon_client::settings::Settings::load(
-            &self.catalog.config.game_home(&self.home).join("options.txt"),
-        )
-        .extras
-        .discord_presence;
+        let dp_enabled = self.game_settings().extras.discord_presence;
         self.discord_presence_enabled = dp_enabled;
         crate::discord_presence_android::register_sink(false);
         if dp_enabled {
@@ -859,8 +1041,10 @@ impl Launcher {
         }
         if let Err(error) = self.open(events) {
             let had_window = self.window.is_some();
+            let msg = error.to_string();
             self.fail(error);
-            if !had_window {
+            if !had_window && self.renderer.is_none() && !msg.contains("Native window unavailable")
+            {
                 events.exit();
             }
         } else {
@@ -871,12 +1055,7 @@ impl Launcher {
         use horizon_client::discord_presence::{
             self as presence, LauncherSection, PresenceDetails, Status,
         };
-        let dp_enabled = horizon_client::settings::Settings::load(
-            &self.catalog.config.game_home(&self.home).join("options.txt"),
-        )
-        .extras
-        .discord_presence;
-        if !dp_enabled {
+        if !self.discord_presence_enabled {
             presence::set(Status::Off);
             return;
         }
@@ -1315,6 +1494,8 @@ impl Launcher {
                     return Err(error);
                 }
             };
+            // Flush any debounced launcher/settings/touch saves before handing off to the game.
+            self.flush_pending_saves(true);
             // Stop decoding while the game owns the Android window.
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
@@ -1328,7 +1509,8 @@ impl Launcher {
             self.wardrobe.release_runtime_cache();
             horizon_client::ui_theme::reset_atlas();
             self.game = Some(game);
-            self.game.as_mut().unwrap().resumed(events);
+            self.run_game_guarded(events, |g| g.resumed(events));
+            self.restore_launcher(events);
             self.configure_screen();
             crate::platform::hide_os_pointer();
         } else {
@@ -1386,8 +1568,10 @@ impl Launcher {
 impl ApplicationHandler for Launcher {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         self.configure_screen();
-        if let Some(game) = &mut self.game {
-            return game.resumed(events);
+        if self.game.is_some() {
+            self.run_game_guarded(events, |g| g.resumed(events));
+            self.restore_launcher(events);
+            return;
         }
         let had_window = self.window.is_some();
         if let Err(error) = self.open(events) {
@@ -1403,8 +1587,11 @@ impl ApplicationHandler for Launcher {
     }
     fn suspended(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
-        if let Some(game) = &mut self.game {
-            return game.suspended(events);
+        self.flush_pending_saves(true);
+        if self.game.is_some() {
+            self.run_game_guarded(events, |g| g.suspended(events));
+            self.restore_launcher(events);
+            return;
         }
         self.drag = None;
         self.focused = false;
@@ -1427,8 +1614,8 @@ impl ApplicationHandler for Launcher {
             self.focused = *focused;
             if *focused { self.configure_screen(); }
         }
-        if let Some(game) = &mut self.game {
-            game.window_event(events, id, event);
+        if self.game.is_some() {
+            self.run_game_guarded(events, |g| g.window_event(events, id, event));
             self.restore_launcher(events);
             return;
         }
@@ -1568,8 +1755,8 @@ impl ApplicationHandler for Launcher {
             self.mouse_down = false;
             self.drag = None;
         }
-        if let Some(game) = &mut self.game {
-            game.device_event(events, id, event);
+        if self.game.is_some() {
+            self.run_game_guarded(events, |g| g.device_event(events, id, event));
         } else {
             horizon_client::android_runtime::gamepad_event(
                 winit::platform::android::native_device_id(id),
@@ -1578,8 +1765,8 @@ impl ApplicationHandler for Launcher {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        if let Some(game) = &mut self.game {
-            game.about_to_wait(events);
+        if self.game.is_some() {
+            self.run_game_guarded(events, |g| g.about_to_wait(events));
             self.restore_launcher(events);
             return;
         }
@@ -1590,6 +1777,7 @@ impl ApplicationHandler for Launcher {
         {
             self.fail("Recovered from an unexpected launcher tick error");
         }
+        self.flush_pending_saves(false);
         if self.game.is_some() {
             return;
         }
@@ -1605,9 +1793,11 @@ impl ApplicationHandler for Launcher {
             && !self.catalog.config.battery_perf_mode
         {
             events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(8),
+                Instant::now() + Duration::from_millis(12),
             ));
         } else {
+            let live_wallpaper =
+                self.wallpaper_has_frame && self.catalog.config.use_wallpaper_background;
             let frame_ms = if self.worker.is_some()
                 || self.wallpaper_worker.is_some()
                 || self.tutorial.is_animating()
@@ -1623,8 +1813,7 @@ impl ApplicationHandler for Launcher {
                     .as_ref()
                     .is_some_and(|m| m.loading)
                 || self.anim.is_active()
-                || (self.focused && !self.catalog.config.battery_perf_mode
-                    && !horizon_client::ui_theme::motion::reduced_motion())
+                || live_wallpaper
                 || ({
                     let theme = horizon_client::ui_theme::active_theme();
                     (theme.is_horizon || theme.is_nightly || theme.is_custom)
@@ -1639,7 +1828,7 @@ impl ApplicationHandler for Launcher {
             {
                 16
             } else {
-                33
+                50
             };
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(frame_ms),
@@ -1647,8 +1836,11 @@ impl ApplicationHandler for Launcher {
         }
     }
     fn exiting(&mut self, events: &ActiveEventLoop) {
+        self.flush_pending_saves(true);
         if let Some(game) = &mut self.game {
-            game.exiting(events);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                game.exiting(events);
+            }));
         }
     }
 }

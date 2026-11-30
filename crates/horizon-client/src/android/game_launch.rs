@@ -66,7 +66,9 @@ pub(crate) fn start(
         horizon_client::android_runtime::configure_graphics(true);
     } else {
         horizon_client::android_runtime::configure_graphics(false);
-        horizon_client::android_runtime::set_prefer_vulkan(true);
+        // Use Auto (Vulkan first with automatic OpenGL ES fallback) so PowerVR and
+        // devices with broken Vulkan drivers never instantly fail when tapping Play.
+        horizon_client::android_runtime::set_prefer_vulkan(false);
     }
     horizon_client::android_runtime::configure_gpu(request.gpu_batching);
     crate::game::android_reset_bundled_mods();

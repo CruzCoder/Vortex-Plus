@@ -110,13 +110,14 @@ impl Game<'_> {
 
     /// `ProjectileUtil.getHitEntitiesAlong` with the spear's `AttackRange`.
     fn stab_targets(&self, eye: Vec3, look: Vec3, movement: Vec3) -> Vec<usize> {
-        // AttackRange.effectiveMinRange and effectiveMaxRange for a player.
-        let (min, max) = if self.creative {
-            (REACH.min_creative, REACH.max_creative)
+        // Allow close-range and inside-hitbox hits (`min = 0.0`) so dashing
+        // straight into or inside an entity's hitbox always registers damage.
+        let max = if self.creative {
+            REACH.max_creative
         } else {
-            (REACH.min, REACH.max)
+            REACH.max
         };
-        let reach = (min, max, REACH.hitbox_margin);
+        let reach = (0.0, max, REACH.hitbox_margin);
         let clip = |from, to| self.clip_collider(from, to);
         let boxes = self.hittable_mob_boxes();
         hits_in_reach(&boxes, eye, look, movement, reach, clip)
@@ -158,7 +159,6 @@ impl Game<'_> {
             if recent {
                 continue;
             }
-            self.stabbed.insert(key, now);
             let target_speed = look.dot(self.mob_speed(i));
             let relative = (attacker_speed - target_speed).max(0.0);
             // An entity factor of 1 for a player.
@@ -168,7 +168,10 @@ impl Game<'_> {
             if dismounts || pushes || damages {
                 // The attack damage attribute's base value (1) and the speed.
                 let amount = 1.0 + (relative * f64::from(kinetic.damage_multiplier)).floor() as f32;
-                affected |= self.stab_mob(i, amount, damages, pushes, dismounts);
+                if self.stab_mob(i, amount, damages, pushes, dismounts) {
+                    self.stabbed.insert(key, now);
+                    affected = true;
+                }
             }
         }
         if affected {

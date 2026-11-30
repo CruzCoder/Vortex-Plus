@@ -209,6 +209,7 @@ struct Cache {
     shelf: (u32, u32, u32),
     image_shelf: (u32, u32, u32),
     scene: Option<Rect>,
+    avatar_slot: Option<(u32, u32, u32, u32)>,
     avatar_revision: Option<u64>,
     pending: Vec<crate::font::Patch>,
     glyph_scratch: Vec<(f32, f32, Rect)>,
@@ -233,6 +234,7 @@ fn with_cache<R>(atlas: &HudAtlas, f: impl FnOnce(&mut Cache) -> R) -> R {
             shelf: (0, 0, 0),
             image_shelf: (0, 320, 0),
             scene: None,
+            avatar_slot: None,
             avatar_revision: None,
             pending: Vec::with_capacity(64),
             glyph_scratch: Vec::with_capacity(128),
@@ -245,6 +247,7 @@ fn with_cache<R>(atlas: &HudAtlas, f: impl FnOnce(&mut Cache) -> R) -> R {
             cache.shelf = (0, 0, 0);
             cache.image_shelf = (0, 320, 0);
             cache.scene = None;
+            cache.avatar_slot = None;
             cache.avatar_revision = None;
             cache.pending.clear();
         }
@@ -794,6 +797,8 @@ impl Cache {
         }
         if y + h > text_band_h {
             self.entries.clear();
+            self.avatar_slot = None;
+            self.avatar_revision = None;
             x = 0;
             y = 0;
             row = 0;
@@ -878,19 +883,87 @@ impl Cache {
         self.scene = Some(rect);
         Some(rect)
     }
-    // Separate fixed slot beside the landscape; only upload when the camera or skin changes.
+    // Separate fixed slot beside the landscape (or compact/2x slot on smaller atlases);
+    // only upload when the camera or skin changes.
     fn scene_avatar(&mut self, atlas: &HudAtlas, w: u32, h: u32, rgba: &[u8], revision: u64) -> Option<Rect> {
         let region = Self::region(atlas)?;
-        if w == 0 || h == 0 || 900 + w > region.w || 512 + h > region.h
-            || rgba.len() != (w as usize * h as usize * 4) { return None; }
-        let ax = (region.u0 * atlas.width as f32).round() as u32 + 900;
-        let ay = (region.v0 * atlas.height as f32).round() as u32 + 512;
-        if self.avatar_revision != Some(revision) {
-            self.pending.push(crate::font::Patch { x: ax, y: ay, width: w, height: h, rgba: rgba.to_vec() });
+        if w == 0 || h == 0 || rgba.len() != (w as usize * h as usize * 4) {
+            return None;
+        }
+        let base_ax = (region.u0 * atlas.width as f32).round() as u32;
+        let base_ay = (region.v0 * atlas.height as f32).round() as u32;
+        let (ax, ay, uw, uh, upload_rgba): (u32, u32, u32, u32, Option<Vec<u8>>) =
+            if 900 + w <= region.w && 512 + h <= region.h {
+                (
+                    base_ax + 900,
+                    base_ay + 512,
+                    w,
+                    h,
+                    (self.avatar_revision != Some(revision)).then(|| rgba.to_vec()),
+                )
+            } else if w <= region.w && 512 + h <= region.h {
+                (
+                    base_ax + (region.w - w),
+                    base_ay + 512,
+                    w,
+                    h,
+                    (self.avatar_revision != Some(revision)).then(|| rgba.to_vec()),
+                )
+            } else {
+                let dw = (w / 2).max(1);
+                let dh = (h / 2).max(1);
+                let slot = match self.avatar_slot {
+                    Some((sx, sy, sw, sh)) if dw <= sw && dh <= sh => Some((sx, sy)),
+                    _ => {
+                        let alloc_w = dw.max(192).min(region.w);
+                        let alloc_h = dh.max(240).min(region.h);
+                        self.place(atlas, alloc_w, alloc_h)
+                            .or_else(|| self.place(atlas, dw, dh))
+                            .map(|(sx, sy, _)| {
+                                let sw = if alloc_w >= dw && alloc_h >= dh { alloc_w } else { dw };
+                                let sh = if alloc_w >= dw && alloc_h >= dh { alloc_h } else { dh };
+                                self.avatar_slot = Some((sx, sy, sw, sh));
+                                self.avatar_revision = None;
+                                (sx, sy)
+                            })
+                    }
+                };
+                let (sx, sy) = slot?;
+                let bytes = if self.avatar_revision != Some(revision) {
+                    let mut out = vec![0u8; (dw * dh * 4) as usize];
+                    for dy in 0..dh {
+                        let sy0 = (dy * 2).min(h - 1) as usize;
+                        for dx in 0..dw {
+                            let sx0 = (dx * 2).min(w - 1) as usize;
+                            let src = (sy0 * w as usize + sx0) * 4;
+                            let dst = (dy * dw + dx) as usize * 4;
+                            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+                        }
+                    }
+                    Some(out)
+                } else {
+                    None
+                };
+                (base_ax + sx, base_ay + sy, dw, dh, bytes)
+            };
+        if let Some(patch_rgba) = upload_rgba {
+            self.pending.push(crate::font::Patch {
+                x: ax,
+                y: ay,
+                width: uw,
+                height: uh,
+                rgba: patch_rgba,
+            });
             self.avatar_revision = Some(revision);
         }
-        Some(Rect { u0: ax as f32 / atlas.width as f32, v0: ay as f32 / atlas.height as f32,
-            u1: (ax + w) as f32 / atlas.width as f32, v1: (ay + h) as f32 / atlas.height as f32, w, h })
+        Some(Rect {
+            u0: ax as f32 / atlas.width as f32,
+            v0: ay as f32 / atlas.height as f32,
+            u1: (ax + uw) as f32 / atlas.width as f32,
+            v1: (ay + uh) as f32 / atlas.height as f32,
+            w: uw,
+            h: uh,
+        })
     }
     fn upload(&mut self, atlas: &HudAtlas, w: u32, h: u32, alpha: &[f32]) -> Option<Rect> {
         let rgba: Vec<u8> = alpha
@@ -4753,6 +4826,28 @@ mod tests {
             atlas.sprites["horizon/white"].texels((atlas.width, atlas.height)),
             (4, 4)
         );
+    }
+
+    #[test]
+    fn compact_boot_atlas_reuses_avatar_slot_without_leaking() {
+        let atlas = HudAtlas::boot();
+        reset_atlas();
+        let idle = vec![255; 384 * 480 * 4];
+        let drag = vec![128; 160 * 200 * 4];
+        with_cache(&atlas, |cache| {
+            let r1 = cache.scene_avatar(&atlas, 384, 480, &idle, 1).unwrap();
+            let slot1 = cache.avatar_slot;
+            assert!(slot1.is_some());
+            // Dragging at smaller resolution must reuse the same slot instead of leaking a new one.
+            let r2 = cache.scene_avatar(&atlas, 160, 200, &drag, 2).unwrap();
+            assert_eq!(cache.avatar_slot, slot1);
+            assert!(r2.w <= r1.w && r2.h <= r1.h);
+            // Returning to idle full resolution reuses the exact same slot.
+            let r3 = cache.scene_avatar(&atlas, 384, 480, &idle, 3).unwrap();
+            assert_eq!(cache.avatar_slot, slot1);
+            assert_eq!((r3.w, r3.h), (r1.w, r1.h));
+        });
+        reset_atlas();
     }
 
     #[test]

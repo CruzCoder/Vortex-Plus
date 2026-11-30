@@ -1004,10 +1004,16 @@ impl TouchControls {
                     if self.settings.sprint_toggle
                         || self.placement(Control::Sprint).toggleable =>
                 {
+                    if self.placement(Control::Sprint).passthrough {
+                        self.passthrough_fingers.insert(id);
+                    }
                     self.sprint_latched = !self.sprint_latched;
                     Role::Ignore
                 }
                 Some(c) if self.placement(c).toggleable => {
+                    if self.placement(c).passthrough {
+                        self.passthrough_fingers.insert(id);
+                    }
                     self.latched_controls ^= 1 << (c as u16);
                     Role::Ignore
                 }
@@ -1040,11 +1046,12 @@ impl TouchControls {
             return [0.0; 2];
         }
         // Built-in Swipe-Through: release a built-in control when sliding off it onto
-        // another control (or off a swipeable/non-passthrough control), and activate any
-        // control slid onto from another control (or any `swipeable` control).
-        // A finger that started on a control (`ctrl_origin_fingers`) slides only between
-        // controls and NEVER rotates the camera.
-        if !self.in_menu {
+        // another control (or off a swipeable control), and activate any control slid onto
+        // from another control (or any `swipeable` control).
+        // Skip built-in swipe activation while this finger is dragging a `Pass-Thru` custom button.
+        let dragging_custom_passthrough =
+            self.custom_fingers.contains_key(&id) && self.passthrough_fingers.contains(&id);
+        if !self.in_menu && !dragging_custom_passthrough {
             let started_on_ctrl =
                 self.ctrl_origin_fingers.contains(&id) || self.builtin_swipe_ctrl.contains_key(&id);
             let hit_ctrl = self.control_at(point);
@@ -1054,13 +1061,13 @@ impl TouchControls {
             {
                 let old_p = self.placement(old_c);
                 let switched = hit_ctrl.is_some_and(|c| c != Control::Move);
-                if switched || old_p.swipeable || (!old_p.passthrough && !old_p.toggleable) {
+                if switched || old_p.swipeable {
                     self.builtin_swipe_ctrl.remove(&id);
                     if let Some((role, _)) = self.fingers.get_mut(&id)
                         && matches!(role, Role::Button(_) | Role::Shield)
                     {
                         *role = if !self.ctrl_origin_fingers.contains(&id)
-                            && self.passthrough_fingers.contains(&id)
+                            || self.passthrough_fingers.contains(&id)
                         {
                             Role::Look {
                                 start: point,
@@ -1086,7 +1093,7 @@ impl TouchControls {
             {
                 self.builtin_swipe_ctrl.insert(id, c);
                 self.clicked = true;
-                if !self.ctrl_origin_fingers.contains(&id) && self.placement(c).passthrough {
+                if self.placement(c).passthrough {
                     self.passthrough_fingers.insert(id);
                 }
                 match c {
@@ -1122,7 +1129,15 @@ impl TouchControls {
                 }
             }
         }
-        if self.ctrl_origin_fingers.contains(&id) {
+        let attack_look =
+            self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
+        let allow_origin_look = self.passthrough_fingers.contains(&id)
+            || (attack_look
+                && matches!(
+                    self.fingers.get(&id),
+                    Some((Role::Button(Button::RightTrigger), _))
+                ));
+        if self.ctrl_origin_fingers.contains(&id) && !allow_origin_look {
             if let Some((_, previous)) = self.fingers.get_mut(&id) {
                 *previous = point;
             }
@@ -1133,8 +1148,6 @@ impl TouchControls {
             || self
                 .control_at(point)
                 .is_some_and(|c| self.placement(c).passthrough);
-        let attack_look =
-            self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
         let is_custom_passthrough = self.custom_fingers.contains_key(&id);
         if let Some((role, previous)) = self.fingers.get_mut(&id) {
             let delta = if let Role::Look {
@@ -1167,10 +1180,9 @@ impl TouchControls {
                     }
                     [0.0; 2]
                 }
-            } else if (matches!(role, Role::Button(_) | Role::Shield)
-                && passthrough_at_point
-                && (!matches!(role, Role::Button(Button::RightTrigger))
-                    || self.settings.attack_button_look))
+            } else if (passthrough_at_point
+                && (matches!(role, Role::Button(_) | Role::Shield)
+                    || self.passthrough_fingers.contains(&id)))
                 || (attack_look && matches!(role, Role::Button(Button::RightTrigger)))
             {
                 let d = [point[0] - previous[0], point[1] - previous[1]];
@@ -3038,5 +3050,39 @@ mod tests {
         touch.update(2, center, false, true);
         touch.poll_state(); // consume the queued tap
         assert!(!touch.poll_state().held(Button::LeftStick));
+    }
+    #[test]
+    fn passthrough_and_swipeable_builtin_controls_behave_accurately() {
+        let mut settings = Settings::default();
+        settings.mode = Mode::Crosshair;
+        settings.attack_button_look = false;
+        let atk_idx = Control::Attack as usize;
+        let use_idx = Control::Use as usize;
+        settings.placements_mut()[atk_idx].passthrough = true;
+        settings.placements_mut()[use_idx].swipeable = true;
+        let atk_center = settings.placement(Control::Attack).center;
+        let use_center = settings.placement(Control::Use).center;
+        let mut touch = TouchControls {
+            settings,
+            ..Default::default()
+        };
+        touch.viewport(1000, 500);
+
+        // Pass-Thru on Attack allows camera look immediately while pressing & dragging on the button.
+        touch.update(1, atk_center, true, false);
+        assert!(touch.poll_state().held(Button::RightTrigger));
+        touch.update(1, [atk_center[0] + 0.12, atk_center[1]], false, false);
+        let state = touch.poll_state();
+        assert!(state.look[0].abs() > 0.0, "passthrough button should rotate camera");
+        touch.update(1, [atk_center[0] + 0.12, atk_center[1]], false, true);
+
+        // Swipeable Use activates on slide-in and releases on slide-out.
+        touch.update(2, [0.5, 0.5], true, false);
+        assert!(!touch.poll_state().held(Button::LeftTrigger));
+        touch.update(2, use_center, false, false);
+        assert!(touch.poll_state().held(Button::LeftTrigger));
+        touch.update(2, [0.5, 0.5], false, false);
+        assert!(!touch.poll_state().held(Button::LeftTrigger));
+        touch.update(2, [0.5, 0.5], false, true);
     }
 }

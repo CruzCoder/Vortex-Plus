@@ -1615,7 +1615,11 @@ impl Launcher {
                             );
                         });
                     }
-                    if let Some((base, accent)) = crate::wallpapers::sample_theme_colors(bytes) {
+                    if (self.wallpaper_color.is_none()
+                        || self.last_theme_sample.elapsed() >= std::time::Duration::from_millis(300))
+                        && let Some((base, accent)) = crate::wallpapers::sample_theme_colors(bytes)
+                    {
+                        self.last_theme_sample = std::time::Instant::now();
                         self.wallpaper_color = Some(match self.wallpaper_color {
                             Some(old) => std::array::from_fn(|i| {
                                 ((u16::from(old[i]) * 15 + u16::from(base[i])) / 16) as u8
@@ -1754,7 +1758,11 @@ impl Launcher {
                 let frame = if self.focused && expected > 0 { crate::native_ime::wallpaper_frame(expected, &mut self.wallpaper_buffer) } else { None };
                 if let Some(bytes) = frame.as_ref() {
                     self.wallpaper_has_frame = true;
-                    if let Some((base, accent)) = crate::wallpapers::sample_theme_colors(bytes) {
+                    if (self.wallpaper_color.is_none()
+                        || self.last_theme_sample.elapsed() >= std::time::Duration::from_millis(300))
+                        && let Some((base, accent)) = crate::wallpapers::sample_theme_colors(bytes)
+                    {
+                        self.last_theme_sample = std::time::Instant::now();
                         self.wallpaper_color = Some(match self.wallpaper_color {
                             Some(old) => std::array::from_fn(|i| ((u16::from(old[i]) * 15 + u16::from(base[i])) / 16) as u8),
                             None => base,
@@ -1791,14 +1799,16 @@ impl Launcher {
         if r.suspended {
             return Ok(());
         }
-        // Start the 1.6s rise-from-below reveal after the first frame actually presents so
-        // frame-0 wallpaper/atlas/GPU initialization never consumes the animation window.
+        // Start the smooth 0.45s reveal immediately (starting at 0.35 so Frame 1 already shows
+        // the dashboard rather than a blank screen with only "Skin Online" and "Hide UI").
         let reveal = if horizon_client::ui_theme::motion::reduced_motion() {
             1.0
         } else {
-            self.anim
+            let start = *self
+                .anim
                 .reveal_start
-                .map_or(0.0, |t| (t.elapsed().as_secs_f32() / 1.6).min(1.0))
+                .get_or_insert_with(std::time::Instant::now);
+            (0.35 + (start.elapsed().as_secs_f32() / 0.45) * 0.65).clamp(0.35, 1.0)
         };
         custom_background_poll(&self.home);
         self.poll_wallpaper_previews();
@@ -1935,7 +1945,7 @@ impl Launcher {
                 "Background images", Action::OpenWallpapers, false);
         }
 
-        ui.set_stagger_transition(1.0, 0.0, 0.0);
+        ui.set_stagger_transition((reveal * 3.0).min(1.0), 0.0, 0.0);
         let page = self.catalog.page;
         if page == Page::Play {
             button(
@@ -2040,7 +2050,7 @@ impl Launcher {
             ui.rounded(content_x - 12.0, 54.0, content_w + 22.0, (h - 58.0).max(100.0), 20.0, my3_surface());
             ui.stroke_rounded(content_x - 12.0, 54.0, content_w + 22.0, (h - 58.0).max(100.0), 20.0, 1.0, my3_border());
         }
-        let content_reveal = ((reveal - 0.38) / 0.62).clamp(0.0, 1.0);
+        let content_reveal = ((reveal - 0.25) / 0.75).clamp(0.0, 1.0);
         ui.set_stagger_transition(self.anim.page_fade.min(content_reveal), 0.0, 52.0);
 
         // When any catalog item (Mod, Pack, Shader) is downloading/installing, take the entire
@@ -3503,8 +3513,8 @@ impl Launcher {
         if !self.hide_ui {
             crate::documents::draw_ui(&mut ui);
         }
-        // Do not activate controls before they have finished entering.
-        if reveal < 1.0 {
+        // Do not activate controls before they have entered.
+        if reveal < 0.65 {
             self.targets.clear();
             self.list_targets.clear();
         }
@@ -3537,7 +3547,7 @@ impl Launcher {
         }
         if rendered && !self.anim.intro_done {
             self.anim.intro_done = true;
-            self.anim.reveal_start = Some(std::time::Instant::now());
+            self.anim.reveal_start.get_or_insert_with(std::time::Instant::now);
             self.anim.trigger_page_transition();
         }
         Ok(())
@@ -7804,13 +7814,23 @@ impl Launcher {
         ui.rounded(gx, log_y, gw, log_h, 12.0, my3_card_bg());
         ui.border(gx, log_y, gw, log_h, 12.0, my3_card_border());
 
-        let summary_str = crate::diagnostics::summary(&self.home);
-        let err_str = std::fs::read_to_string(self.home.join("android-error.txt"))
-            .ok()
-            .map(|e| crate::diagnostics::redact(&e))
-            .unwrap_or_else(|| {
-                "None — last session exited cleanly with zero unhandled errors.".into()
-            });
+        let (summary_str, err_str) = match &self.cached_diagnostics {
+            Some((at, summary, err)) if at.elapsed() < std::time::Duration::from_secs(2) => {
+                (summary.clone(), err.clone())
+            }
+            _ => {
+                let summary = crate::diagnostics::summary(&self.home);
+                let err = std::fs::read_to_string(self.home.join("android-error.txt"))
+                    .ok()
+                    .map(|e| crate::diagnostics::redact(&e))
+                    .unwrap_or_else(|| {
+                        "None — last session exited cleanly with zero unhandled errors.".into()
+                    });
+                self.cached_diagnostics =
+                    Some((std::time::Instant::now(), summary.clone(), err.clone()));
+                (summary, err)
+            }
+        };
 
         ui.text(
             Face::SemiBold,
@@ -7902,8 +7922,7 @@ impl Launcher {
             "Import custom control layouts (Pojav, Zalith, FCL, MCPE, Horizon) or customize HUD controls",
         );
 
-        let game_home = self.catalog.config.game_home(&self.home);
-        let touch_cfg = TouchSettings::load_from(&game_home.join("horizon-touch.json"));
+        let touch_cfg = self.touch_settings();
         let active_style = touch_cfg.control_style;
 
         // Mode selector strip (MCPE vs GoyControl)
@@ -8322,11 +8341,8 @@ impl Launcher {
         let card_h = 58.0;
         let step_y = 66.0;
 
-        let game_home = self.catalog.config.game_home(&self.home);
-        let opts = horizon_client::settings::Settings::load(&game_home.join("options.txt"));
-        let touch_cfg =
-            horizon_client::touch::Settings::load_from(&game_home.join("horizon-touch.json"));
-        self.mouse_touch = touch_cfg.clone();
+        let opts = self.game_settings();
+        let touch_cfg = self.touch_settings();
 
         match cat {
             SettingsCategory::Video => {
@@ -10484,16 +10500,10 @@ impl Launcher {
         self.feedback = action.map(|action| (action, std::time::Instant::now()));
         self.focus = None;
         if action.is_some() && horizon_client::official_install::ready(&self.home) {
+            let settings = self.game_settings();
             let audio = self.audio.get_or_insert_with(|| {
                 let mut audio = horizon_client::audio::Audio::new(
                     &self.home.join(".local/horizon-client/26.3"),
-                );
-                let settings = horizon_client::settings::Settings::load(
-                    &self
-                        .catalog
-                        .config
-                        .game_home(&self.home)
-                        .join("options.txt"),
                 );
                 audio.master = settings.volumes[0];
                 let mut volumes = settings.volumes;
@@ -10608,7 +10618,7 @@ impl Launcher {
             Some(Action::ChooseUiScale(pct)) => {
                 self.catalog.config.ui_scale_percent = pct;
                 horizon_client::ui_theme::set_ui_scale_percent(pct);
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.chooser = None;
                 self.catalog.status = format!(
                     "Launcher UI scale set to {}.",
@@ -10621,7 +10631,7 @@ impl Launcher {
                     .clamp(25, 100) as u32;
                 let scale = crate::display::RenderScale::new(next_pct);
                 self.catalog.config.render_scale = scale;
-                let _ = self.catalog.config.save(&self.home);
+                self.mark_config_dirty();
                 self.modify_game_settings(|s| {
                     s.horizon.resolution_scale = next_pct;
                 });
@@ -10665,7 +10675,7 @@ impl Launcher {
                 if now_uncapped {
                     self.catalog.config.battery_perf_mode = false;
                 }
-                let _ = self.catalog.config.save(&self.home);
+                self.mark_config_dirty();
             }
             Some(Action::CycleGraphicsPreset) => {
                 self.modify_game_settings(|s| {
@@ -10695,7 +10705,7 @@ impl Launcher {
                     self.catalog.config.max_fps_mode = true;
                     self.catalog.config.battery_perf_mode = false;
                 }
-                let _ = self.catalog.config.save(&self.home);
+                self.mark_config_dirty();
             }
             Some(Action::ToggleSmoothLighting) => {
                 self.modify_game_settings(|s| s.smooth_lighting = !s.smooth_lighting);
@@ -10724,8 +10734,8 @@ impl Launcher {
                 horizon_client::ui_theme::motion::set_reduced_motion(
                     self.catalog.config.super_perf_mode || self.catalog.config.battery_perf_mode,
                 );
-                self.catalog.config.save(&self.home)?;
-                self.catalog.config.apply_experimental_to_game(&self.home);
+                self.mark_config_dirty();
+                self.apply_experimental_in_memory();
                 self.catalog.status = if self.catalog.config.super_perf_mode {
                     "Super Performance Mode enabled: fast chunk culling, minimal particles & Vulkan batching."
                 } else {
@@ -10746,8 +10756,8 @@ impl Launcher {
                 horizon_client::ui_theme::motion::set_reduced_motion(
                     self.catalog.config.super_perf_mode || self.catalog.config.battery_perf_mode,
                 );
-                self.catalog.config.save(&self.home)?;
-                self.catalog.config.apply_experimental_to_game(&self.home);
+                self.mark_config_dirty();
+                self.apply_experimental_in_memory();
                 self.catalog.status = if self.catalog.config.battery_perf_mode {
                     "Battery Performance Mode enabled: 60 FPS cap with VSync and balanced workers."
                 } else {
@@ -10773,8 +10783,8 @@ impl Launcher {
                     });
                 }
                 crate::device_runtime::configure(self.catalog.config.device);
-                self.catalog.config.save(&self.home)?;
-                self.catalog.config.apply_experimental_to_game(&self.home);
+                self.mark_config_dirty();
+                self.apply_experimental_in_memory();
                 self.catalog.status = if self.catalog.config.max_fps_mode {
                     "Max FPS Mode enabled: 260 FPS uncapped with VSync disabled and high-refresh requested."
                 } else {
@@ -10784,8 +10794,8 @@ impl Launcher {
             }
             Some(Action::ToggleZeroLatencyTouch) => {
                 self.catalog.config.zero_latency_touch = !self.catalog.config.zero_latency_touch;
-                self.catalog.config.save(&self.home)?;
-                self.catalog.config.apply_experimental_to_game(&self.home);
+                self.mark_config_dirty();
+                self.apply_experimental_in_memory();
                 self.catalog.status = if self.catalog.config.zero_latency_touch {
                     "Zero-Latency Touch Pipeline active: zero deadzone on look and virtual mouse."
                 } else {
@@ -10795,8 +10805,8 @@ impl Launcher {
             }
             Some(Action::ToggleFastChunkUpload) => {
                 self.catalog.config.fast_chunk_upload = !self.catalog.config.fast_chunk_upload;
-                self.catalog.config.save(&self.home)?;
-                self.catalog.config.apply_experimental_to_game(&self.home);
+                self.mark_config_dirty();
+                self.apply_experimental_in_memory();
                 self.catalog.status = if self.catalog.config.fast_chunk_upload {
                     "Fast Chunk Mesh Upload Boost active."
                 } else {
@@ -10807,10 +10817,9 @@ impl Launcher {
             // Controls & Control Editor actions
             Some(Action::SelectControlMode(style)) => {
                 let game_home = self.catalog.config.game_home(&self.home);
-                let mut touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
-                );
+                let mut touch = self.touch_settings();
                 touch.switch_control_system(&game_home, style);
+                self.invalidate_settings_cache();
                 self.catalog.status = format!(
                     "Control Mode set to {} (Active preset: '{}').",
                     style.label(),
@@ -10819,12 +10828,11 @@ impl Launcher {
             }
             Some(Action::ActivateStudioPreset(style, idx)) => {
                 let game_home = self.catalog.config.game_home(&self.home);
-                let mut touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
-                );
+                let mut touch = self.touch_settings();
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     touch.select_preset(&game_home, style, &meta.id);
+                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Activated {} preset '{}'.",
                         style.label(),
@@ -10834,13 +10842,12 @@ impl Launcher {
             }
             Some(Action::DeleteStudioPreset(style, idx)) => {
                 let game_home = self.catalog.config.game_home(&self.home);
-                let mut touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
-                );
+                let mut touch = self.touch_settings();
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     match touch.delete_preset(&game_home, style, &meta.id) {
                         Ok(()) => {
+                            self.invalidate_settings_cache();
                             self.catalog.status = format!(
                                 "Deleted {} preset '{}'.",
                                 style.label(),
@@ -10882,13 +10889,12 @@ impl Launcher {
             }
             Some(Action::ChooseControlProfile(idx)) => {
                 let game_home = self.catalog.config.game_home(&self.home);
-                let mut touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
-                );
+                let mut touch = self.touch_settings();
                 let style = touch.control_style;
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     touch.select_preset(&game_home, style, &meta.id);
+                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Selected {} preset '{}' ({}).",
                         style.label(),
@@ -10953,11 +10959,10 @@ impl Launcher {
             Some(Action::ConfirmReplaceDuplicatePreset) => {
                 if let Some((_, name, desc)) = self.catalog.duplicate_preset_confirm.take() {
                     let game_home = self.catalog.config.game_home(&self.home);
-                    let mut touch = horizon_client::touch::Settings::load_from(
-                        &game_home.join("horizon-touch.json"),
-                    );
+                    let mut touch = self.touch_settings();
                     if let Ok(meta) = touch.save_or_replace_preset_by_name(&game_home, &name, &desc)
                     {
+                        self.invalidate_settings_cache();
                         self.catalog.status = format!(
                             "Replaced {} preset '{}' (controls/{}/{}.json).",
                             meta.system.label(),
@@ -11167,17 +11172,17 @@ impl Launcher {
             }
             Some(Action::Immersive) => {
                 self.catalog.config.screen.immersive ^= true;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.configure_screen();
             }
             Some(Action::Cutout) => {
                 self.catalog.config.screen.avoid_cutout ^= true;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.configure_screen();
             }
             Some(Action::KeepScreenOn) => {
                 self.catalog.config.screen.keep_screen_on ^= true;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.configure_screen();
                 self.catalog.status = if self.catalog.config.screen.keep_screen_on {
                     "Keep screen on enabled: display stays awake."
@@ -11189,14 +11194,14 @@ impl Launcher {
             Some(Action::Aspect) => self.open_chooser(chooser::Kind::Aspect),
             Some(Action::ChooseAspect(aspect)) => {
                 self.catalog.config.screen.aspect = aspect;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.configure_screen();
                 self.chooser = None;
             }
             Some(Action::CacheBudget) => self.open_chooser(chooser::Kind::CacheBudget),
             Some(Action::ChooseCacheBudget(mib)) => {
                 self.catalog.config.cache_budget_mib = mib.min(1024);
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.chooser = None;
                 self.catalog.status = "Disposable cache budget saved. Applies on next Play; not a total RAM or VRAM limit.".into();
             }
@@ -11223,7 +11228,7 @@ impl Launcher {
             Some(Action::WorkerLimit) => self.open_chooser(chooser::Kind::WorkerLimit),
             Some(Action::ChooseWorkerLimit(limit)) => {
                 self.catalog.config.worker_limit = limit.min(64);
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.chooser = None;
                 self.catalog.status = "Chunk worker ceiling saved. Applies on the next Play; other engine threads are unchanged.".into();
             }
@@ -11231,33 +11236,33 @@ impl Launcher {
             Some(Action::ChooseDisplayHz(hz)) => {
                 self.catalog.config.device.display_hz = hz;
                 self.catalog.config.device.sanitize();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 crate::device_runtime::configure(self.catalog.config.device);
                 self.chooser = None;
             }
             Some(Action::PerformanceHints) => {
                 self.catalog.config.device.performance_hints ^= true;
                 self.catalog.status="ADPF gives Android CPU frame-work hints on supported devices. It does not cap FPS or guarantee a speedup.".into();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 crate::device_runtime::configure(self.catalog.config.device);
             }
             Some(Action::GpuProfile) => {
                 self.catalog.config.device.gpu_profile ^= true;
                 self.catalog.status="Detailed GPU profiling records diagnostics and has overhead. Reports remain on this device.".into();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 crate::device_runtime::configure(self.catalog.config.device);
             }
 
             Some(Action::ShaderSource(origin)) => {
                 self.catalog.config.shader_source = origin;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.offset = 0;
                 self.catalog.scroll = 0.0;
                 self.catalog.browse(&self.home);
             }
             Some(Action::ModSource(origin)) => {
                 self.catalog.config.mod_source = origin;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.offset = 0;
                 self.catalog.scroll = 0.0;
                 self.catalog.browse(&self.home);
@@ -11955,7 +11960,7 @@ impl Launcher {
                 self.catalog.config.theme.sanitize();
                 let resolved = self.catalog.config.theme.resolve();
                 horizon_client::ui_theme::set_active_theme(resolved);
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::OpenWallpapers) => {
                 self.wallpapers_open = true;
@@ -11987,7 +11992,7 @@ impl Launcher {
             Some(Action::SceneGyro(direction)) => {
                 self.catalog.config.scene_gyro_sensitivity =
                     (self.catalog.config.scene_gyro_sensitivity as i32 + i32::from(direction) * 25).clamp(0, 300) as u32;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::Profile) => self.open_chooser(chooser::Kind::Profile),
             Some(Action::Renderer) => self.open_chooser(chooser::Kind::Renderer),
@@ -11995,7 +12000,7 @@ impl Launcher {
             Some(Action::ChooseRenderScale(scale)) => {
                 let pct = scale.percent();
                 self.catalog.config.render_scale = scale;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.chooser = None;
                 self.modify_game_settings(|s| {
                     s.horizon.resolution_scale = pct;
@@ -12008,19 +12013,19 @@ impl Launcher {
             Some(Action::InputHost) => self.open_chooser(chooser::Kind::InputHost),
             Some(Action::ChooseInputHost(mode)) => {
                 self.catalog.config.input_host = mode;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.chooser = None;
                 crate::configure_input_mode(mode);
             }
             Some(Action::ChooseOrientation(mode)) => {
                 self.catalog.config.orientation = mode;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.chooser = None;
                 crate::platform::set_orientation(mode);
             }
             Some(Action::ChooseRenderer(mode)) => {
                 self.catalog.config.renderer = mode;
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.chooser = None;
             }
             Some(Action::ChooseProfile(profile)) => {
@@ -12031,14 +12036,12 @@ impl Launcher {
                         .join("profiles")
                         .join(format!("profile-{profile}"))
                 })?;
+                self.flush_pending_saves(true);
                 self.catalog.config.profile = profile;
                 self.catalog.config.save(&self.home)?;
+                self.invalidate_settings_cache();
                 self.catalog.refresh(&self.home);
-                self.discord_presence_enabled = horizon_client::settings::Settings::load(
-                    &self.catalog.config.game_home(&self.home).join("options.txt"),
-                )
-                .extras
-                .discord_presence;
+                self.discord_presence_enabled = self.game_settings().extras.discord_presence;
                 self.sync_discord_presence();
                 self.chooser = None;
             }
@@ -12079,7 +12082,7 @@ impl Launcher {
                 horizon_client::ui_theme::motion::set_launcher_animations_disabled(
                     self.catalog.config.disable_launcher_animations,
                 );
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.status = if self.catalog.config.disable_launcher_animations {
                     "Launcher animations disabled (instant page & modal transitions)."
                 } else {
@@ -12091,8 +12094,8 @@ impl Launcher {
                 let next = !self.catalog.config.disable_game_animations;
                 self.catalog.config.disable_game_animations = next;
                 horizon_client::ui_theme::motion::set_game_animations_disabled(next);
-                self.catalog.config.save(&self.home)?;
-                self.catalog.config.apply_experimental_to_game(&self.home);
+                self.mark_config_dirty();
+                self.apply_experimental_in_memory();
                 self.modify_touch_settings(|t| t.disable_game_animations = next);
                 self.catalog.status = if next {
                     "In-game animations disabled (static textures, instant FOV/menus, no view bobbing)."
@@ -12145,7 +12148,7 @@ impl Launcher {
                 if !self.catalog.config.record_performance {
                     crate::performance::stop();
                 }
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.status = if self.catalog.config.record_performance {
                     "Recording starts on Play. Detailed timings add overhead. Return here to save the report."
                 } else { "Performance recording off." }.into();
@@ -12163,7 +12166,7 @@ impl Launcher {
                 self.wallpaper_has_frame = false;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.status = format!("Applied '{}' theme.", preset.label());
             }
             Some(Action::SetThemeAppearance(appearance)) => {
@@ -12177,7 +12180,7 @@ impl Launcher {
                 }
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.status = format!("Switched to {}.", appearance.label());
             }
             Some(Action::SetThemeBackgroundMode(mode)) => {
@@ -12190,7 +12193,7 @@ impl Launcher {
                 self.catalog.config.theme.background_mode = mode;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.status = format!("Background style set to {}.", mode.label());
                 // Custom GIF: pick a file the first time, or when Custom is tapped again.
                 if mode == horizon_client::ui_theme::BackgroundMode::Custom
@@ -12217,7 +12220,7 @@ impl Launcher {
                     horizon_client::ui_theme::BackgroundMode::Gradient;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 self.catalog.status = format!("Gradient direction set to {}.", dir.label());
             }
             Some(Action::ToggleGradientThreeStops) => {
@@ -12230,7 +12233,7 @@ impl Launcher {
                     horizon_client::ui_theme::BackgroundMode::Gradient;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::StepGradientMidPos(dir)) => {
                 self.catalog.config.use_wallpaper_background = false;
@@ -12255,7 +12258,7 @@ impl Launcher {
                     horizon_client::ui_theme::BackgroundMode::Gradient;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::SelectAccentSwatch(rgb)) => {
                 self.catalog.config.theme.custom_accent_hex =
@@ -12263,7 +12266,7 @@ impl Launcher {
                 self.catalog.config.theme.preset = horizon_client::ui_theme::ThemePreset::Custom;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::SelectBgSwatch(rgb)) => {
                 self.catalog.config.use_wallpaper_background = false;
@@ -12276,7 +12279,7 @@ impl Launcher {
                     horizon_client::ui_theme::BackgroundMode::Solid;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::SelectGradStartSwatch(rgb)) => {
                 self.catalog.config.use_wallpaper_background = false;
@@ -12289,7 +12292,7 @@ impl Launcher {
                     horizon_client::ui_theme::BackgroundMode::Gradient;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::SelectGradEndSwatch(rgb)) => {
                 self.catalog.config.use_wallpaper_background = false;
@@ -12302,13 +12305,13 @@ impl Launcher {
                     horizon_client::ui_theme::BackgroundMode::Gradient;
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
             }
             Some(Action::ToggleWallpaperBackground) => {
                 self.catalog.config.use_wallpaper_background =
                     !self.catalog.config.use_wallpaper_background;
                 self.anim.trigger_theme_pulse();
-                self.catalog.config.save(&self.home)?;
+                self.mark_config_dirty();
                 if self.catalog.config.use_wallpaper_background {
                     self.start_wallpaper();
                     self.catalog.status = "Live wallpaper background enabled.".into();
@@ -13169,26 +13172,104 @@ impl Launcher {
     }
 
     fn modify_game_settings(&mut self, f: impl FnOnce(&mut horizon_client::settings::Settings)) {
-        let game_home = self.catalog.config.game_home(&self.home);
-        let _ = std::fs::create_dir_all(&game_home);
-        let path = game_home.join("options.txt");
-        let mut s = horizon_client::settings::Settings::load(&path);
+        let mut s = self.game_settings();
         f(&mut s);
-        s.save(&path);
+        let path = self.catalog.config.game_home(&self.home).join("options.txt");
+        self.cached_game_settings = Some((path, s));
+        self.pending_game_settings_save = true;
     }
 
     fn modify_touch_settings(&mut self, f: impl FnOnce(&mut horizon_client::touch::Settings)) {
-        let game_home = self.catalog.config.game_home(&self.home);
-        let _ = std::fs::create_dir_all(&game_home);
-        let mut t =
-            horizon_client::touch::Settings::load_from(&game_home.join("horizon-touch.json"));
+        let mut t = self.touch_settings();
         f(&mut t);
-        if !t.is_default_preset() {
-            let _ = t.save_replace_preset(&game_home);
-        } else {
-            let _ = t.save_to(&game_home.join("horizon-touch.json"));
-        }
-        self.mouse_touch = t;
+        let path = self
+            .catalog
+            .config
+            .game_home(&self.home)
+            .join("horizon-touch.json");
+        self.mouse_touch = t.clone();
+        self.cached_touch_settings = Some((path, t));
+        self.pending_touch_settings_save = true;
+    }
+
+    fn apply_experimental_in_memory(&mut self) {
+        let cfg = self.catalog.config.clone();
+        horizon_client::ui_theme::motion::set_game_animations_disabled(
+            cfg.disable_game_animations,
+        );
+        self.modify_game_settings(|settings| {
+            if cfg.disable_game_animations {
+                settings.horizon.animated_textures = false;
+                settings.chunk_fade = 0.0;
+                settings.view_bobbing = false;
+                settings.menu_blur = 0;
+            } else if !cfg.super_perf_mode {
+                settings.horizon.animated_textures = true;
+                settings.chunk_fade = 1.0;
+                settings.view_bobbing = true;
+            }
+            if cfg.super_perf_mode {
+                settings.render_distance = settings.render_distance.min(8);
+                settings.simulation_distance = settings.simulation_distance.min(6);
+                settings.menu_blur = 0;
+                settings.clouds = "false".into();
+                settings.particles = 2;
+                settings.entity_shadows = false;
+                settings.cutout_leaves = false;
+                settings.smooth_lighting = false;
+                settings.graphics_preset = "fast".into();
+                settings.horizon.upload_budget_kib = 1536;
+            }
+            settings.horizon.battery = cfg.battery_perf_mode;
+            if cfg.battery_perf_mode {
+                settings.render_distance = settings.render_distance.min(8);
+                settings.simulation_distance = settings.simulation_distance.min(5);
+                settings.max_fps = 60;
+                settings.vsync = true;
+                settings.menu_blur = 0;
+                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
+            } else if cfg.max_fps_mode || cfg.super_perf_mode {
+                settings.max_fps = 260;
+                settings.vsync = false;
+                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
+                settings.inactivity_fps_limit = "minimized".into();
+            } else if !settings.vsync || settings.max_fps >= 260 {
+                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
+                settings.inactivity_fps_limit = "minimized".into();
+            }
+            if cfg.fast_chunk_upload {
+                settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
+            } else if !cfg.super_perf_mode {
+                settings.horizon.upload_budget_kib = 2048;
+            }
+            settings.horizon.cave_culling = true;
+            settings.horizon.entity_culling = true;
+            if !(cfg.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
+                settings.horizon.resolution_scale = cfg.render_scale.percent().clamp(25, 100);
+            }
+            match cfg.renderer {
+                crate::catalog::RendererMode::OpenGl => {
+                    settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
+                    settings.file.set(
+                        "preferredGraphicsBackend",
+                        horizon_client::options_file::V::Str("opengl".into()),
+                    );
+                }
+                crate::catalog::RendererMode::Vulkan
+                | crate::catalog::RendererMode::VulkanCompatibility => {
+                    settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
+                    settings.file.set(
+                        "preferredGraphicsBackend",
+                        horizon_client::options_file::V::Str("vulkan".into()),
+                    );
+                }
+            }
+        });
+        self.modify_touch_settings(|touch_cfg| {
+            touch_cfg.disable_game_animations = cfg.disable_game_animations;
+            touch_cfg.resolution_scale_percent = cfg.render_scale.percent().clamp(25, 100);
+            touch_cfg.zero_latency_touch = cfg.zero_latency_touch;
+        });
     }
 
     fn apply_slider_fraction(&mut self, action: Action, frac: f32) {
@@ -13198,7 +13279,7 @@ impl Launcher {
                 let next_pct = (25.0 + t * 75.0).round() as u32;
                 let scale = crate::display::RenderScale::new(next_pct);
                 self.catalog.config.render_scale = scale;
-                let _ = self.catalog.config.save(&self.home);
+                self.mark_config_dirty();
                 self.modify_game_settings(|s| {
                     s.horizon.resolution_scale = next_pct;
                 });
@@ -13251,7 +13332,7 @@ impl Launcher {
                 self.catalog.config.theme.ui_opacity = v.clamp(0.10, 1.0);
                 self.catalog.config.theme.sanitize();
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
-                let _ = self.catalog.config.save(&self.home);
+                self.mark_config_dirty();
             }
             _ => {}
         }
@@ -13299,7 +13380,9 @@ impl Launcher {
             && !self.exit_confirmation
             && self.wardrobe.gesture(&t, self.ui_density())
         {
-            if let Some(window) = &self.window {
+            if !matches!(t.phase, winit::event::TouchPhase::Moved)
+                && let Some(window) = &self.window
+            {
                 window.request_redraw();
             }
             return Ok(());
@@ -13353,10 +13436,12 @@ impl Launcher {
                     };
                     crate::platform::show(&text);
                 }
-                if ended || closed {
-                    let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                if ended {
+                    tc.settings.save_async();
                 }
                 if closed || tc.editor.is_none() {
+                    let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Saved {} preset '{}' (controls/{}/{}.json).",
                         tc.settings.control_style.label(),

@@ -76,23 +76,11 @@ jobs:
               password = os.environ['RELEASE_KEYSTORE_PASSWORD']
               alias = os.environ['RELEASE_KEY_ALIAS']
               key_password = os.environ.get('RELEASE_KEY_PASSWORD', '') or password
-          elif os.environ.get('GITHUB_REF') == 'refs/heads/arena/d8a7f449-volt-plus':
-              # A disposable key for this branch's side-by-side debug builds only.
-              # APKs signed in separate jobs/runs cannot update each other.
-              import subprocess
-              path = Path('.local/android/ci.keystore')
-              path.parent.mkdir(parents=True, exist_ok=True)
-              password, alias, key_password = 'android', 'androiddebugkey', 'android'
-              subprocess.run(['keytool', '-genkeypair', '-keystore', str(path),
-                  '-storepass', password, '-keypass', key_password, '-alias', alias,
-                  '-keyalg', 'RSA', '-validity', '30', '-dname', 'CN=Temporary Debug'], check=True)
-              value = None
           else:
               raise SystemExit('Missing ANDROID_DEV_KEYSTORE_BASE64 or ANDROID_KEYSTORE_BASE64 secret')
           path = Path('.local/android/ci.keystore')
           path.parent.mkdir(parents=True, exist_ok=True)
-          if value is not None:
-              path.write_bytes(base64.b64decode(value, validate=True))
+          path.write_bytes(base64.b64decode(value, validate=True))
           path.chmod(0o600)
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
               env.write(f'HORIZON_ANDROID_KEYSTORE={path.resolve()}\n')
@@ -245,23 +233,11 @@ jobs:
               password = os.environ['RELEASE_KEYSTORE_PASSWORD']
               alias = os.environ['RELEASE_KEY_ALIAS']
               key_password = os.environ.get('RELEASE_KEY_PASSWORD', '') or password
-          elif os.environ.get('GITHUB_REF') == 'refs/heads/arena/d8a7f449-volt-plus':
-              # A disposable key for this branch's side-by-side debug builds only.
-              # APKs signed in separate jobs/runs cannot update each other.
-              import subprocess
-              path = Path('.local/android/ci.keystore')
-              path.parent.mkdir(parents=True, exist_ok=True)
-              password, alias, key_password = 'android', 'androiddebugkey', 'android'
-              subprocess.run(['keytool', '-genkeypair', '-keystore', str(path),
-                  '-storepass', password, '-keypass', key_password, '-alias', alias,
-                  '-keyalg', 'RSA', '-validity', '30', '-dname', 'CN=Temporary Debug'], check=True)
-              value = None
           else:
               raise SystemExit('Missing ANDROID_DEV_KEYSTORE_BASE64 or ANDROID_KEYSTORE_BASE64 secret')
           path = Path('.local/android/ci.keystore')
           path.parent.mkdir(parents=True, exist_ok=True)
-          if value is not None:
-              path.write_bytes(base64.b64decode(value, validate=True))
+          path.write_bytes(base64.b64decode(value, validate=True))
           path.chmod(0o600)
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
               env.write(f'HORIZON_ANDROID_KEYSTORE={path.resolve()}\n')

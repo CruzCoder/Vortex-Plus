@@ -647,6 +647,31 @@ impl Launcher {
                 catalog.status = "Vulkan startup was interrupted repeatedly on this GPU. Switched to OpenGL ES for stability; you can change Rendering mode in Settings.".into();
             }
         }
+        // A shader pack that killed the previous game start is turned off here instead
+        // of being launched again: a shader pack must never be able to close the game.
+        let shader_home = catalog.config.game_home(&home);
+        if let Some(pack) = horizon_client::shader_guard::take_pending(&shader_home) {
+            let options = shader_home.join("options.txt");
+            let mut settings = horizon_client::settings::Settings::load(&options);
+            if !settings.horizon.shader_pack.trim().is_empty() {
+                settings.horizon.shader_pack.clear();
+                if let Err(error) = settings.save(&options) {
+                    log::warn!("Could not turn off the failed shader pack: {error}");
+                }
+            }
+            let mut changed = false;
+            if !catalog.config.shader_compatibility {
+                catalog.config.shader_compatibility = true;
+                changed = true;
+            }
+            if changed && let Err(error) = catalog.config.save(&home) {
+                log::warn!("Could not save shader compatibility: {error}");
+            }
+            horizon_client::android_runtime::configure_shader_compat(true);
+            catalog.status = format!(
+                "Shader pack '{pack}' interrupted the last game start, so it was turned off. Mobile Shader Compatibility is on; you can pick another pack in Shaders."
+            );
+        }
         crate::configure_input_mode(catalog.config.input_host);
         crate::device_runtime::configure(catalog.config.device);
         catalog.config.apply_experimental_to_game(&home);
@@ -1007,6 +1032,9 @@ impl Launcher {
             }));
         }
         self.invalidate_settings_cache();
+        // The game returned normally (or recovered from a panic), so a pending
+        // shader-launch marker no longer means a crash: do not turn the pack off.
+        horizon_client::shader_guard::clear_pending(&self.catalog.config.game_home(&self.home));
         self.wardrobe.preview();
         crate::game::android_reset_bundled_mods();
         crate::document_store::set_game_active(false);
@@ -1509,6 +1537,13 @@ impl Launcher {
                 open_gl: self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl,
                 gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
             };
+            // Remember which shader pack this launch uses: if the process dies while its
+            // pipelines are built, the next launcher start turns that pack off.
+            let guard_home = self.catalog.config.game_home(&self.home);
+            let pack = horizon_client::settings::Settings::load(&guard_home.join("options.txt"))
+                .horizon
+                .shader_pack;
+            horizon_client::shader_guard::mark_pending(&guard_home, &pack);
             // Flush any debounced launcher/settings/touch saves before handing off to the game.
             self.flush_pending_saves(true);
             let can_reuse_renderer = self

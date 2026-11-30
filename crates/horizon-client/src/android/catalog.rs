@@ -96,6 +96,13 @@ pub struct Config {
     pub disable_launcher_animations: bool,
     #[serde(default)]
     pub disable_game_animations: bool,
+    /// Gesture Control: hide the on-screen HUD and play with touch gestures.
+    #[serde(default)]
+    pub gesture_controls: bool,
+    /// Render shader packs through the safe Android fallback rather than
+    /// installing a device pipeline that may not compile.
+    #[serde(default = "default_true")]
+    pub shader_compatibility: bool,
     #[serde(default)]
     pub last_name_changed: String,
     #[serde(default)]
@@ -160,6 +167,8 @@ impl Default for Config {
             fast_chunk_upload: true,
             disable_launcher_animations: false,
             disable_game_animations: false,
+            gesture_controls: false,
+            shader_compatibility: true,
             last_name_changed: String::new(),
             custom_profile_name: String::new(),
             custom_profile_desc: String::new(),
@@ -296,6 +305,7 @@ impl Config {
         horizon_client::ui_theme::motion::set_game_animations_disabled(
             config.disable_game_animations,
         );
+        horizon_client::android_runtime::configure_shader_compat(config.shader_compatibility);
         config
     }
     pub fn save(&self, home: &Path) -> Result<(), String> {
@@ -365,6 +375,7 @@ impl Config {
         horizon_client::ui_theme::motion::set_game_animations_disabled(
             self.disable_game_animations,
         );
+        horizon_client::android_runtime::configure_shader_compat(self.shader_compatibility);
         if self.disable_game_animations {
             settings.horizon.animated_textures = false;
             settings.chunk_fade = 0.0;
@@ -428,6 +439,7 @@ impl Config {
         let touch_path = game.join("horizon-touch.json");
         let mut touch_cfg = horizon_client::touch::Settings::load_from(&touch_path);
         touch_cfg.disable_game_animations = self.disable_game_animations;
+        touch_cfg.gesture_controls = self.gesture_controls;
         touch_cfg.resolution_scale_percent = self.render_scale.percent().clamp(25, 100);
         touch_cfg.zero_latency_touch = self.zero_latency_touch;
         let _ = touch_cfg.save_to(&touch_path);

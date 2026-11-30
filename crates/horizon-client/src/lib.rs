@@ -132,6 +132,7 @@ pub use horizon_server_files as server;
 pub mod server_packs;
 pub mod shadows;
 pub mod spear;
+pub mod shader_guard;
 pub mod spectator_menu;
 pub mod sprint;
 pub mod stations;

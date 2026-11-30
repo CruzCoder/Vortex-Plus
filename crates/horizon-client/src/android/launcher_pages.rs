@@ -522,6 +522,8 @@ pub(super) enum Action {
     // Animation & Diagnostics Modal actions
     ToggleLauncherAnimations,
     ToggleGameAnimations,
+    ToggleGestureControls,
+    ToggleShaderCompatibility,
     ToggleDiscordPresence,
     CloseDiagnosticsSummary,
     OpenReportsFolder,
@@ -8530,16 +8532,16 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 12;
+                let count = 14;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 if self.catalog.editing == Some("server")
                     && let Some(ime_y) = ime_top_dp
                 {
-                    let server_y = list_top + 9.0 * step_y - self.catalog.scroll;
+                    let server_y = list_top + 11.0 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + 9.0 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + 11.0 * step_y + card_h - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
@@ -8565,8 +8567,9 @@ impl Launcher {
                     c.server.clone()
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
+                let gesture_on = c.gesture_controls || touch_cfg.gesture_controls;
 
-                let rows: [(&str, &str, SettingControl<'_>); 12] = [
+                let rows: [(&str, &str, SettingControl<'_>); 14] = [
                     (
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
@@ -8584,6 +8587,19 @@ impl Launcher {
                         "Disable In-Game Animations",
                         "Turn off animated block textures, chunk fade, view bobbing & HUD animations in-game",
                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
+                    ),
+                    (
+                        "Gesture Control",
+                        "Hide the whole touch HUD and play by touching the world: drag the screen to look, tap to interact and hold to mine. Turn off to get the buttons back",
+                        SettingControl::Toggle(gesture_on, Action::ToggleGestureControls),
+                    ),
+                    (
+                        "Mobile Shader Compatibility",
+                        "Render shader packs with the safe built-in mobile shader instead of device GPU programs, so a pack can never close the game",
+                        SettingControl::Toggle(
+                            c.shader_compatibility,
+                            Action::ToggleShaderCompatibility,
+                        ),
                     ),
                     (
                         "Enable Discord Rich Presence",
@@ -12095,6 +12111,30 @@ impl Launcher {
                     "In-game animations disabled (static textures, instant FOV/menus, no view bobbing)."
                 } else {
                     "In-game animations enabled."
+                }
+                .into();
+            }
+            Some(Action::ToggleGestureControls) => {
+                let next = !self.catalog.config.gesture_controls;
+                self.catalog.config.gesture_controls = next;
+                self.mark_config_dirty();
+                self.modify_touch_settings(|t| t.gesture_controls = next);
+                self.catalog.status = if next {
+                    "Gesture Control is on: no on-screen buttons. Drag to look, drag the left half to walk, tap the world to interact and hold to mine."
+                } else {
+                    "Gesture Control is off: the touch controls are shown again."
+                }
+                .into();
+            }
+            Some(Action::ToggleShaderCompatibility) => {
+                let next = !self.catalog.config.shader_compatibility;
+                self.catalog.config.shader_compatibility = next;
+                horizon_client::android_runtime::configure_shader_compat(next);
+                self.mark_config_dirty();
+                self.catalog.status = if next {
+                    "Mobile Shader Compatibility is on: shader packs use the safe built-in mobile shader."
+                } else {
+                    "Mobile Shader Compatibility is off: shader packs build their own GPU programs. A pack that cannot compile may close the game."
                 }
                 .into();
             }

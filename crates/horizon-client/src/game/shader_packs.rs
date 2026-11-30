@@ -284,6 +284,7 @@ impl Game<'_> {
                     active = renderer.has_active_shader_pack();
                 }
                 if active {
+                    self.finish_shader_launch();
                     self.pack_ids = Some(PackIds {
                         items: prepared.items,
                         missing_item: prepared.missing_item,
@@ -327,6 +328,15 @@ impl Game<'_> {
         }
     }
 
+    /// The picked pack has finished loading (loaded, fallen back, or was refused):
+    /// a marker left by the launcher is no longer needed. If the process dies
+    /// before this point, the launcher turns the pack off on the next start.
+    fn finish_shader_launch(&self) {
+        if let Some(home) = Self::options_path().parent() {
+            horizon_client::shader_guard::clear_pending(home);
+        }
+    }
+
     /// Loads the pack for the current dimension when it changed, and returns this frame's
     /// inputs to the pack's uniforms.
     pub(super) fn shader_pack_inputs(&mut self, camera: glam::DVec3, partial: f32) -> PackInputs {
@@ -354,10 +364,12 @@ impl Game<'_> {
             }
         }
         if picked.is_empty() {
+            self.finish_shader_launch();
             return PackInputs::default();
         }
         if picked == super::native_shaders::VOLT_SHADERS_PICKED {
             self.tick_volt_shaders();
+            self.finish_shader_launch();
         } else {
             let name = picked.to_owned();
             let dimension = match self.dim {
@@ -384,6 +396,32 @@ impl Game<'_> {
             if horizon_shader_api::package::is_pack(&path) {
                 // One of Horizon's own packs (game/native_shaders.rs).
                 self.tick_native_shader_pack(&path);
+                self.finish_shader_launch();
+            } else if cfg!(target_os = "android")
+                && horizon_client::android_runtime::shader_compat()
+            {
+                // Mobile Shader Compatibility: a Java shader pack is rendered by the
+                // built-in compatibility shader instead of compiling device pipelines
+                // that can abort the process (a shader pack must never close the game).
+                if self.native_shaders.fallback_dim != Some(dimension) {
+                    self.native_shaders.fallback_dim = Some(dimension);
+                    self.pack_ids = None;
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.set_shader_pack(dimension, None, &[]);
+                    }
+                    if !self.apply_android_shader_fallback(&name) {
+                        log::warn!(
+                            "shader pack {name}: mobile compatibility shader unavailable; keeping the vanilla look"
+                        );
+                    }
+                    self.system_message(Text::colored(
+                        format!(
+                            "{name}: mobile shader compatibility is on, so the safe built-in shader is used instead of the pack's GPU programs."
+                        ),
+                        0xFFAA33,
+                    ));
+                }
+                self.finish_shader_launch();
             } else if self.native_shaders.fallback_dim != Some(dimension)
                 && self
                     .renderer
@@ -555,6 +593,7 @@ impl Game<'_> {
                                     active = renderer.has_active_shader_pack();
                                 }
                                 if active {
+                                    self.finish_shader_launch();
                                     self.pack_ids = Some(PackIds {
                                         items: built_pack.items,
                                         missing_item: built_pack.missing_item,
@@ -697,6 +736,7 @@ impl Game<'_> {
     /// Turns off the pack `name` after loading it panicked: nothing runs in its place, it is no
     /// longer the picked pack (so the next start does not load it again), and the chat says so.
     fn shader_pack_failed(&mut self, name: &str, dimension: i32, error: &str) {
+        self.finish_shader_launch();
         log::error!("shader pack {name}: fallback for dimension {dimension} (kept enabled in settings): {error}");
         self.pack_ids = None;
         if let Some(renderer) = &mut self.renderer {

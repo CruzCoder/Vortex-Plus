@@ -1456,6 +1456,22 @@ const MOUSE_AND_ACTION_ITEMS: &[(&str, &str)] = &[
     ("Action: Debug Info (F3)", "action:key.debug.overlay"),
     ("Action: Perspective (F5)", "action:key.togglePerspective"),
     ("Action: Advancements (L)", "action:key.advancements"),
+    (
+        "Drawer: Toggle Group 1",
+        "action:horizon.toggle_drawer:drawer_1",
+    ),
+    (
+        "Drawer: Toggle Group 2",
+        "action:horizon.toggle_drawer:drawer_2",
+    ),
+    (
+        "Drawer: Toggle Group 3",
+        "action:horizon.toggle_drawer:drawer_3",
+    ),
+    (
+        "Drawer: Toggle Groups 1+2",
+        "action:horizon.toggle_drawer:drawer_1,drawer_2",
+    ),
 ];
 
 fn draw_input_picker_modal(
@@ -8242,7 +8258,7 @@ pub fn draw_hud_editor(
     if ed.props_open {
         ui.fill(0.0, 0.0, w, h, rgba(4, 7, 15, 208));
         let dw = (w - 16.0).clamp(350.0, 640.0);
-        let dh = (h - 12.0).clamp(256.0, 384.0);
+        let dh = (h - 12.0).clamp(300.0, 424.0);
         let dx = (w - dw) * 0.5;
         let dy = (h - dh) * 0.5;
 
@@ -9568,6 +9584,39 @@ pub fn draw_hud_editor(
                         st_cyan,
                         "Preset Vis All",
                     );
+
+                    // Drawer group: buttons sharing a group open/close together from one
+                    // trigger button, so a single button can show or hide a whole chosen set.
+                    if let Some(group) = ed
+                        .selected_custom
+                        .and_then(|idx| tc.settings.custom_buttons.get(idx))
+                        .and_then(|b| b.drawer_group())
+                    {
+                        let dr_y = vy + 38.0;
+                        ui.rounded(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_cyan_soft);
+                        ui.border(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_cyan);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            9.6,
+                            [wx + 18.0, dr_y, ww - 36.0, 30.0],
+                            st_cyan,
+                            &format!(
+                                "{} — tap to change. Give the trigger button a 'Drawer: Toggle Group' action.",
+                                crate::touch::drawer_group_label(group)
+                            ),
+                        );
+                    } else if ed.selected_custom.is_some() {
+                        let dr_y = vy + 38.0;
+                        ui.rounded(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_card);
+                        ui.border(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_border);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            9.6,
+                            [wx + 18.0, dr_y, ww - 36.0, 30.0],
+                            st_muted,
+                            "Drawer Group: None — tap to join Drawer 1",
+                        );
+                    }
                 }
             }
         }
@@ -10648,7 +10697,7 @@ pub fn touch_hud_editor(
         // 3. If Component Property Inspector Dialog is open (Studio Layout matching `90511.png`):
         if ed.props_open {
             let dw = (w - 16.0).clamp(350.0, 640.0);
-            let dh = (h - 12.0).clamp(256.0, 384.0);
+            let dh = (h - 12.0).clamp(300.0, 424.0);
             let dx = (w - dw) * 0.5;
             let dy = (h - dh) * 0.5;
 
@@ -11389,6 +11438,30 @@ pub fn touch_hud_editor(
                         tc.settings.apply_visibility_preset_all();
                         tc.settings.save_async();
                         ed.status_msg = Some("Applied preset visibility to all controls.".into());
+                        tc.clicked = true;
+                        return false;
+                    }
+                    // Drawer group assignment for the selected custom button.
+                    if let Some(idx) = ed.selected_custom
+                        && inside([wx + 12.0, vy + 38.0, ww - 24.0, 30.0])
+                    {
+                        push_undo_snapshot(&mut ed, &tc.settings);
+                        if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
+                            let next = match btn.drawer_group() {
+                                None => Some(0),
+                                Some(g) if g + 1 < crate::touch::DRAWER_GROUPS => Some(g + 1),
+                                Some(_) => None,
+                            };
+                            btn.set_drawer_group(next);
+                            ed.status_msg = Some(match next {
+                                Some(g) => format!(
+                                    "Button joined {}. Use a 'Drawer: Toggle Group' action to open/close it.",
+                                    crate::touch::drawer_group_label(g)
+                                ),
+                                None => "Button left its drawer group.".to_owned(),
+                            });
+                        }
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }

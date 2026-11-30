@@ -56,6 +56,14 @@ impl LaunchRequest {
 pub(crate) fn start(
     request: LaunchRequest,
 ) -> horizon_client::Result<Box<dyn winit::application::ApplicationHandler>> {
+    start_with_handoff(request, || None)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn start_with_handoff(
+    request: LaunchRequest,
+    take_handoff: impl FnOnce() -> Option<crate::game::AndroidLauncherHandoff>,
+) -> horizon_client::Result<Box<dyn winit::application::ApplicationHandler>> {
     if !request.game_home.is_absolute() || !request.resources.is_absolute() {
         return Err("Game and resource directories must be absolute".into());
     }
@@ -66,11 +74,13 @@ pub(crate) fn start(
         horizon_client::android_runtime::configure_graphics(true);
     } else {
         horizon_client::android_runtime::configure_graphics(false);
-        horizon_client::android_runtime::set_prefer_vulkan(true);
+        // Use Auto (Vulkan first with automatic OpenGL ES fallback) so PowerVR and
+        // devices with broken Vulkan drivers never instantly fail when tapping Play.
+        horizon_client::android_runtime::set_prefer_vulkan(false);
     }
     horizon_client::android_runtime::configure_gpu(request.gpu_batching);
     crate::game::android_reset_bundled_mods();
-    let result = crate::game::android_game(request.arguments());
+    let result = crate::game::android_game_with_handoff(request.arguments(), take_handoff);
     if result.is_err() {
         let _ = std::env::set_current_dir(previous);
     }

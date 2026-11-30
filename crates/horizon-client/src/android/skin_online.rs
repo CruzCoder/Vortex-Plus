@@ -73,7 +73,7 @@ const EXCLUSIVE_CAPE_SPECS: [ExclusiveCapeSpec; 5] = [
     },
     ExclusiveCapeSpec {
         title: "not void..",
-        password: "Voidbhaiii",
+        password: "TheVoidx27",
         anim: ExclusiveAnim::WindFromRight,
         base_png: include_bytes!("../../assets/exclusives/not_void.png"),
     },

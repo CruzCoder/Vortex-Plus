@@ -510,7 +510,7 @@ pub fn apply_editor_button_label_output(
     } else if let Some(c) = sel_ctrl {
         tc.settings.control_labels[c as usize] = new_label;
     }
-    let _ = tc.settings.save();
+    tc.settings.save_async();
     true
 }
 struct RelativeTouch {
@@ -2208,7 +2208,7 @@ impl TouchUi {
                     TouchPhase::Ended | TouchPhase::Cancelled => {
                         self.floating_drag = None;
                         if moved {
-                            let _ = settings.save();
+                            settings.save_async();
                         } else if phase == TouchPhase::Ended {
                             self.floating_menu = !self.floating_menu;
                             if self.floating_menu {
@@ -7257,7 +7257,7 @@ fn duplicate_selected_editor_button(ed: &mut crate::touch::Editor, tc: &mut crat
             tc.settings.custom_buttons.push(copy);
             ed.selected_custom = Some(new_idx);
             ed.selected = None;
-            let _ = tc.settings.save();
+            tc.settings.save_async();
             ed.status_msg = Some(format!("Copied button '{lbl}'."));
         }
     } else if let Some(ctrl) = ed.selected {
@@ -7290,7 +7290,7 @@ fn duplicate_selected_editor_button(ed: &mut crate::touch::Editor, tc: &mut crat
             tc.settings.custom_buttons.push(copy);
             ed.selected_custom = Some(new_idx);
             ed.selected = None;
-            let _ = tc.settings.save();
+            tc.settings.save_async();
             ed.status_msg = Some(format!("Copied '{lbl}' as a custom button."));
         }
     }
@@ -10169,7 +10169,7 @@ pub fn touch_hud_editor(
                                     ed.menu_open = !ed.menu_open;
                                     ed.props_open = false;
                                 }
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                             } else {
                                 ed.active_drag =
                                     Some((drag_id, EditorDragKind::FloatingPod { offset, moved }));
@@ -10221,7 +10221,7 @@ pub fn touch_hud_editor(
                                                     {
                                                         btn.custom_label = (*lbl).to_owned();
                                                     }
-                                                    let _ = tc.settings.save();
+                                                    tc.settings.save_async();
                                                 }
                                                 ed.picker_step = PickerStep::None;
                                                 ed.status_msg = Some(format!(
@@ -10288,7 +10288,7 @@ pub fn touch_hud_editor(
                             }
                             if ended {
                                 ed.active_drag = None;
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                             }
                         }
                         EditorDragKind::Resize {
@@ -10328,7 +10328,7 @@ pub fn touch_hud_editor(
                             }
                             if ended {
                                 ed.active_drag = None;
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                             }
                         }
                         EditorDragKind::PropsSlider { tab, index, rect } => {
@@ -10339,7 +10339,7 @@ pub fn touch_hud_editor(
                             apply_props_slider(tc, &ed, tab, index, t);
                             if ended {
                                 ed.active_drag = None;
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                             }
                         }
                     }
@@ -10373,13 +10373,13 @@ pub fn touch_hud_editor(
                     return false;
                 }
                 let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
             if inside(back_r) {
                 tc.settings = ed.original.clone();
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
@@ -10413,7 +10413,7 @@ pub fn touch_hud_editor(
                 let _ = tc
                     .settings
                     .save_or_replace_preset_by_name(std::path::Path::new("."), &name, &desc);
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
@@ -10460,7 +10460,7 @@ pub fn touch_hud_editor(
                     return false;
                 }
                 let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
@@ -10507,7 +10507,7 @@ pub fn touch_hud_editor(
                 let _ = tc
                     .settings
                     .save_new_preset(std::path::Path::new("."), &name, &desc);
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
@@ -10546,7 +10546,7 @@ pub fn touch_hud_editor(
                             && let Some(btn) = tc.settings.custom_buttons.get_mut(idx)
                         {
                             btn.set_event_slot(event_slot, String::new());
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                         }
                         ed.picker_step = PickerStep::None;
                         tc.clicked = true;
@@ -10628,7 +10628,7 @@ pub fn touch_hud_editor(
                                         l.passthrough = true;
                                     }
                                 }
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                             }
                             ed.picker_step = PickerStep::None;
                             ed.status_msg = Some(format!(
@@ -10658,7 +10658,7 @@ pub fn touch_hud_editor(
                 || !inside([dx, dy, dw, dh])
             {
                 ed.props_open = false;
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return false;
             }
@@ -10701,7 +10701,7 @@ pub fn touch_hud_editor(
                     ed.props_open = false;
                     ed.status_msg = Some("Deleted custom button.".into());
                 }
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return false;
             }
@@ -10720,7 +10720,7 @@ pub fn touch_hud_editor(
                     tc.settings.layouts[mode_idx][slot].center[0] = 0.5;
                 }
                 ed.status_msg = Some("Centered component horizontally (X = 50%).".into());
-                let _ = tc.settings.save();
+                tc.settings.save_async();
                 tc.clicked = true;
                 return false;
             }
@@ -10758,7 +10758,7 @@ pub fn touch_hud_editor(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.layouts[mode_idx][slot].use_goy_style =
                                 !tc.settings.layouts[mode_idx][slot].use_goy_style;
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -10780,7 +10780,7 @@ pub fn touch_hud_editor(
                                         rect,
                                     },
                                 ));
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -10790,7 +10790,7 @@ pub fn touch_hud_editor(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.joystick_style.move_area =
                                 tc.settings.joystick_style.move_area.next();
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -10803,7 +10803,7 @@ pub fn touch_hud_editor(
                             if inside([sx, sw_row_y, sw_d, sw_d]) {
                                 push_undo_snapshot(&mut ed, &tc.settings);
                                 tc.settings.joystick_style.stick_color = *col;
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -10824,7 +10824,7 @@ pub fn touch_hud_editor(
                                 .unwrap_or(0);
                             tc.settings.joystick_style.stick_stroke_color =
                                 COLOR_SWATCHES[(cur + 1) % COLOR_SWATCHES.len()].0;
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -10843,7 +10843,7 @@ pub fn touch_hud_editor(
                                 Mode::Crosshair => Mode::Tap,
                                 Mode::Tap => Mode::Dpad,
                             };
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -10865,7 +10865,7 @@ pub fn touch_hud_editor(
                                         rect,
                                     },
                                 ));
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -10879,7 +10879,7 @@ pub fn touch_hud_editor(
                             if inside([sx, sw_row_y, sw_d, sw_d]) {
                                 push_undo_snapshot(&mut ed, &tc.settings);
                                 tc.settings.joystick_style.base_color = *col;
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -10900,7 +10900,7 @@ pub fn touch_hud_editor(
                                 .unwrap_or(0);
                             tc.settings.joystick_style.base_stroke_color =
                                 COLOR_SWATCHES[(cur + 1) % COLOR_SWATCHES.len()].0;
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -10912,7 +10912,7 @@ pub fn touch_hud_editor(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.joystick_style.move_area =
                                 tc.settings.joystick_style.move_area.next();
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -10931,7 +10931,7 @@ pub fn touch_hud_editor(
                                     rect: sz_rect,
                                 },
                             ));
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -10944,21 +10944,21 @@ pub fn touch_hud_editor(
                             if next {
                                 tc.settings.button_visibility[Control::Move as usize] = 1;
                             }
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
                         if inside([wx + 12.0 + col4_w + 4.0, y6, col4_w, 34.0]) {
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.layouts[mode_idx][slot].visible_in_menu ^= true;
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
                         if inside([wx + 12.0 + (col4_w + 4.0) * 2.0, y6, col4_w, 34.0]) {
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.apply_visibility_preset_all();
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             ed.status_msg =
                                 Some("Applied preset visibility to all controls.".into());
                             tc.clicked = true;
@@ -10980,7 +10980,7 @@ pub fn touch_hud_editor(
                                 "Deleted Joystick. Open Control Manager (=) to restore it anytime."
                                     .into(),
                             );
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -11021,7 +11021,7 @@ pub fn touch_hud_editor(
                     if inside([wx + ww - st_pill_w - 12.0, body_y - 2.0, st_pill_w, 24.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.use_goy_style = !pl.use_goy_style);
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
@@ -11102,7 +11102,7 @@ pub fn touch_hud_editor(
                                     }
                                 }
                             }
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -11114,7 +11114,7 @@ pub fn touch_hud_editor(
                         mutate_placement(tc, &ed, &|pl| {
                             pl.icon_id = (pl.icon_id + 1) % 13;
                         });
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
@@ -11128,7 +11128,7 @@ pub fn touch_hud_editor(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             let c_val = *col;
                             mutate_placement(tc, &ed, &move |pl| pl.button_color = c_val);
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -11147,7 +11147,7 @@ pub fn touch_hud_editor(
                             pl.on_click_stroke_color =
                                 COLOR_SWATCHES[(idx + 2) % COLOR_SWATCHES.len()].0;
                         });
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
@@ -11162,7 +11162,7 @@ pub fn touch_hud_editor(
                             pl.on_toggle_stroke_color =
                                 COLOR_SWATCHES[(idx + 3) % COLOR_SWATCHES.len()].0;
                         });
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
@@ -11181,7 +11181,7 @@ pub fn touch_hud_editor(
                                 pl.stroke_roundness = 10.0;
                             }
                         });
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
@@ -11202,7 +11202,7 @@ pub fn touch_hud_editor(
                                     rect,
                                 },
                             ));
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -11223,7 +11223,7 @@ pub fn touch_hud_editor(
                                     rect,
                                 },
                             ));
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -11241,7 +11241,7 @@ pub fn touch_hud_editor(
                                 pl.stroke_roundness = 10.0;
                             }
                         });
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
@@ -11255,7 +11255,7 @@ pub fn touch_hud_editor(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             let c_val = *col;
                             mutate_placement(tc, &ed, &move |pl| pl.stroke_color = c_val);
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -11277,7 +11277,7 @@ pub fn touch_hud_editor(
                             pl.stroke_size = 1.5;
                             pl.shadow_size = 4.0;
                         });
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
@@ -11311,7 +11311,7 @@ pub fn touch_hud_editor(
                                     nb.layouts[m].use_goy_style = is_goy;
                                 }
                                 tc.settings.custom_buttons.push(nb);
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                                 ed.selected_custom = Some(idx);
                                 ed.selected = None;
                             }
@@ -11351,7 +11351,7 @@ pub fn touch_hud_editor(
                                     }
                                 }
                             }
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             tc.clicked = true;
                             return false;
                         }
@@ -11361,21 +11361,21 @@ pub fn touch_hud_editor(
                     if inside([wx + 12.0, vy, col4_w, 30.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.visible_in_game = !pl.visible_in_game);
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
                     if inside([wx + 12.0 + col4_w + 10.0, vy, col4_w, 30.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.visible_in_menu = !pl.visible_in_menu);
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         tc.clicked = true;
                         return false;
                     }
                     if inside([wx + 12.0 + (col4_w + 10.0) * 2.0, vy, col4_w, 30.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         tc.settings.snap_to_grid = !tc.settings.snap_to_grid;
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         ed.status_msg = Some(if tc.settings.snap_to_grid {
                             "Snap to Grid & Neighbor Buttons: ON".into()
                         } else {
@@ -11387,7 +11387,7 @@ pub fn touch_hud_editor(
                     if inside([wx + 12.0 + (col4_w + 10.0) * 3.0, vy, col4_w, 30.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         tc.settings.apply_visibility_preset_all();
-                        let _ = tc.settings.save();
+                        tc.settings.save_async();
                         ed.status_msg = Some("Applied preset visibility to all controls.".into());
                         tc.clicked = true;
                         return false;
@@ -11511,7 +11511,7 @@ pub fn touch_hud_editor(
                         2 => tc.settings.snap_to_grid = !tc.settings.snap_to_grid,
                         _ => ed.show_hidden = !ed.show_hidden,
                     }
-                    let _ = tc.settings.save();
+                    tc.settings.save_async();
                     tc.clicked = true;
                     return false;
                 }
@@ -11547,7 +11547,7 @@ pub fn touch_hud_editor(
                                 ed.redo_stack.push(tc.settings.clone());
                                 tc.settings = prev;
                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                                 ed.status_msg = Some("Undid last change.".into());
                             }
                         }
@@ -11557,7 +11557,7 @@ pub fn touch_hud_editor(
                                 ed.undo_stack.push(tc.settings.clone());
                                 tc.settings = next;
                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                                 ed.status_msg = Some("Redid change.".into());
                             }
                         }
@@ -11586,7 +11586,7 @@ pub fn touch_hud_editor(
                             // Toggle Snap to Grid & Neighbor Edge-Sticking
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.snap_to_grid = !tc.settings.snap_to_grid;
-                            let _ = tc.settings.save();
+                            tc.settings.save_async();
                             ed.status_msg = Some(if tc.settings.snap_to_grid {
                                 "Snap to Grid & Neighbor Buttons: ON".into()
                             } else {
@@ -11612,7 +11612,7 @@ pub fn touch_hud_editor(
                                 if !is_goy {
                                     ed.picker_step = PickerStep::AskInputType { event_slot: 0 };
                                 }
-                                let _ = tc.settings.save();
+                                tc.settings.save_async();
                             }
                         }
                         6 => {

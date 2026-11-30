@@ -1112,6 +1112,16 @@ impl Settings {
         }
         self.save_to(std::path::Path::new("horizon-touch.json"))
     }
+    /// Save touch settings asynchronously on a dedicated serialized background writer
+    /// so interactive toggles and sliders never stall the render/UI thread.
+    pub fn save_async(&self) {
+        let home = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        touch_save_worker().enqueue(home, self.clone());
+    }
+    /// Block briefly until any queued asynchronous touch settings writes finish.
+    pub fn flush_async_saves() {
+        touch_save_worker().flush();
+    }
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -2540,6 +2550,72 @@ impl Settings {
 }
 pub fn contains([x, y, w, h]: [f32; 4], p: [f32; 2]) -> bool {
     (x..=x + w).contains(&p[0]) && (y..=y + h).contains(&p[1])
+}
+
+struct TouchSaveWorker {
+    tx: std::sync::mpsc::Sender<TouchSaveMsg>,
+}
+
+enum TouchSaveMsg {
+    Write(std::path::PathBuf, Settings),
+    Flush(std::sync::mpsc::Sender<()>),
+}
+
+impl TouchSaveWorker {
+    fn new() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<TouchSaveMsg>();
+        let _ = std::thread::Builder::new()
+            .name("touch-settings-save".into())
+            .spawn(move || {
+                while let Ok(msg) = rx.recv() {
+                    let mut latest: Option<(std::path::PathBuf, Settings)> = None;
+                    let mut flush_ack: Option<std::sync::mpsc::Sender<()>> = None;
+                    match msg {
+                        TouchSaveMsg::Write(home, s) => latest = Some((home, s)),
+                        TouchSaveMsg::Flush(ack) => flush_ack = Some(ack),
+                    }
+                    // Coalesce burst writes while keeping ordering before Flush.
+                    while flush_ack.is_none() {
+                        match rx.try_recv() {
+                            Ok(TouchSaveMsg::Write(home, s)) => latest = Some((home, s)),
+                            Ok(TouchSaveMsg::Flush(ack)) => {
+                                flush_ack = Some(ack);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    if let Some((home, s)) = latest {
+                        if !s.is_default_preset() {
+                            let _ = s.save_profile(&home, &s.preset_id);
+                        } else {
+                            Settings::ensure_system_storage(&home, s.control_style);
+                        }
+                        let _ = s.save_to(&home.join("horizon-touch.json"));
+                    }
+                    if let Some(ack) = flush_ack {
+                        let _ = ack.send(());
+                    }
+                }
+            });
+        Self { tx }
+    }
+
+    fn enqueue(&self, home: std::path::PathBuf, settings: Settings) {
+        let _ = self.tx.send(TouchSaveMsg::Write(home, settings));
+    }
+
+    fn flush(&self) {
+        let (ack_tx, ack_rx) = std::sync::mpsc::channel();
+        if self.tx.send(TouchSaveMsg::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv_timeout(std::time::Duration::from_secs(2));
+        }
+    }
+}
+
+fn touch_save_worker() -> &'static TouchSaveWorker {
+    static WORKER: std::sync::OnceLock<TouchSaveWorker> = std::sync::OnceLock::new();
+    WORKER.get_or_init(TouchSaveWorker::new)
 }
 
 #[cfg(test)]

@@ -256,11 +256,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.1.1.1', 'channel': 'release',
+              'version': '1.1.2', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1.1.1 build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1.2 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -366,7 +366,7 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.1.1.1', 'channel': 'release',
+              'version': '1.1.2', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
@@ -427,7 +427,7 @@ jobs:
           shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
 
           notes = "\n".join([
-              "## Volt Launcher Plus 1.1.1.1",
+              "## Volt Launcher Plus 1.1.2",
               "",
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
               "",
@@ -436,7 +436,11 @@ jobs:
               "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
               "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
               "",
-              "### Fixes in v1.1.1.1",
+              "### New in v1.1.2",
+              "- **Exclusive `not void..` cape refreshed:** the animated cape artwork now shows the crowned character render from the Skin Online > Exclusives preview, with the wind-from-right sway and golden-crown shimmer kept intact.",
+              "- **New `not void..` unlock password:** the exclusive cape in Skin Online > Exclusives is now unlocked with its own secret password (the previous one no longer works).",
+              "",
+              "### Fixes carried into v1.1.2",
               "- **Launcher UI Reveal & Atlas Fix:** Starts the launcher dashboard reveal cleanly from Frame 1 so the UI never stays stuck on `Skin Online` + `Hide UI`, adds `1024x1024` and compact `1024x512` `scene_avatar` atlas slot support (without slot leaks on drag), and optimizes the ultra-compact avatar fallback.",
               "- **Smooth 3D Character Rotation & Live Wallpaper Playback on Low-End Devices:** Paces drag-time software character renders at `[160, 200]`, removes redundant `TouchPhase::Moved` redraw floods, and throttles theme color sampling from video frames so rotating the 3D character no longer stalls background video playback.",
               "- **Lag-Free Launcher & Touch Editor:** Eliminates per-frame disk reads across Settings, Controls Studio, and Diagnostics, moves launcher config/settings and touch layout saves onto background writer threads, and optimizes redraw pacing.",
@@ -450,24 +454,24 @@ jobs:
           ])
           Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
           PY
-      - name: Publish GitHub Release v1.1.1.1
+      - name: Publish GitHub Release v1.1.2
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.1.1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload v1.1.1.1 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit v1.1.1.1 \
+          if gh release view v1.1.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v1.1.2 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit v1.1.2 \
               --latest \
-              --title "Volt Launcher Plus 1.1.1.1" \
+              --title "Volt Launcher Plus 1.1.2" \
               --notes-file release-notes.md \
               --draft=false \
               --prerelease=false \
               --repo "$GITHUB_REPOSITORY"
           else
-            gh release create v1.1.1.1 release-assets/* \
+            gh release create v1.1.2 release-assets/* \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "Volt Launcher Plus 1.1.1.1" \
+              --title "Volt Launcher Plus 1.1.2" \
               --notes-file release-notes.md \
               --repo "$GITHUB_REPOSITORY"
           fi

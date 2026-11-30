@@ -88,13 +88,13 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
         manifest.update(
             {
                 "status": "ready",
-                "tag_name": "v1.1.1.1",
-                "version": "1.1.1.1",
-                "name": "Volt Launcher Plus 1.1.1.1",
+                "tag_name": "v1.1.2",
+                "version": "1.1.2",
+                "name": "Volt Launcher Plus 1.1.2",
                 "published_at": run_meta.get("createdAt") or "",
                 "commit": sha,
                 "notes": (
-                    f"Official Release v1.1.1.1 (commit {sha_short or 'latest'}). "
+                    f"Official Release v1.1.2 (commit {sha_short or 'latest'}). "
                     "Signed Release channel — no debug, no pre-release."
                 ),
             }
@@ -134,8 +134,8 @@ def main() -> int:
 
     manifest = {
         "status": "pending_deploy",
-        "tag_name": "v1.1.1.1",
-        "version": "1.1.1.1",
+        "tag_name": "v1.1.2",
+        "version": "1.1.2",
         "name": "Volt Plus Release",
         "published_at": "",
         "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
@@ -178,7 +178,7 @@ def main() -> int:
                 break
 
         if selected_release is not None:
-            tag = selected_release.get("tag_name", "v1.1.1.1").strip()
+            tag = selected_release.get("tag_name", "v1.1.2").strip()
             manifest.update(
                 {
                     "status": "ready",

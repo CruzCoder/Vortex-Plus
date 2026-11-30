@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.request
+import zipfile
 
 DISALLOWED = re.compile(
     r"(debug|dev|pre[-_.]?release|alpha|beta|rc\d*|nightly|snapshot|canary|unsigned)",
@@ -47,6 +48,20 @@ def download_file(url: str, dest: Path, token: str) -> None:
     )
     with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as f:
         shutil.copyfileobj(resp, f)
+
+
+def verify_apk(path: Path, asset: dict) -> str:
+    """Reject incomplete downloads and API error bodies before publishing them."""
+    if path.stat().st_size != asset.get("size") or not zipfile.is_zipfile(path):
+        raise ValueError(f"Invalid or incomplete APK: {asset.get('name', path.name)}")
+    with zipfile.ZipFile(path) as archive:
+        if "AndroidManifest.xml" not in archive.namelist():
+            raise ValueError(f"Missing Android manifest: {path.name}")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    expected = asset.get("digest") or ""
+    if expected.startswith("sha256:") and digest != expected[7:].lower():
+        raise ValueError(f"Checksum mismatch: {path.name}")
+    return digest
 
 
 def match_abi(name: str):
@@ -193,13 +208,14 @@ def main() -> int:
                 dest = downloads / TARGET_NAMES[abi]
                 print(f"Downloading release asset {asset['name']} -> {dest}", flush=True)
                 download_file(asset["url"], dest, token)
-                data = dest.read_bytes()
+                digest = verify_apk(dest, asset)
+                size = dest.stat().st_size
                 manifest["assets"][abi] = {
                     "filename": TARGET_NAMES[abi],
                     "url": f"./downloads/{TARGET_NAMES[abi]}",
-                    "size_bytes": len(data),
-                    "size_mb": f"{len(data) / (1024 * 1024):.1f} MB",
-                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "size_bytes": size,
+                    "size_mb": f"{size / (1024 * 1024):.1f} MB",
+                    "sha256": digest,
                 }
             bundled = True
 

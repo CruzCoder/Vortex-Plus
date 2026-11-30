@@ -2,7 +2,7 @@ name: Volt Plus Website (GitHub Pages)
 
 on:
   push:
-    branches: [android, arena/16c8aaea-volt-plus]
+    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus]
     paths:
       - 'website/**'
       - 'tools/build_pages_site.py'
@@ -39,16 +39,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/build_pages_site.py --repo "${{ github.repository }}"
-
-      - name: Avoid racing legacy GitHub Pages branch sync on push
-        if: github.event_name == 'push'
-        run: sleep 45
-
-      - name: Ensure GitHub Pages uses workflow deployment
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X PUT "repos/${{ github.repository }}/pages" -f build_type=workflow || echo "Note: Set Repo Settings -> Pages -> Source to GitHub Actions"
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5

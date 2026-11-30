@@ -3,7 +3,20 @@ run-name: Volt Plus · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus]
+    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'research-lock.json'
+      - 'packaging/android/**'
+      - 'tools/android*.py'
+      - 'tools/universal_apk.py'
+      - 'mods/**'
+      - 'third_party/**'
+      - 'wallpapers/**'
+      - '.github/workflows/volt-plus.yml'
   workflow_dispatch:
     inputs:
       all_abis:
@@ -23,7 +36,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the permanent signing identity; never PRs.
-    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -82,6 +95,33 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Verify signing credentials before building
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, tempfile, zipfile
+          from pathlib import Path
+          keytool = ['keytool', '-list', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
+              '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD']
+          def checked(command):
+              return subprocess.run(command, capture_output=True, text=True).returncode == 0
+          if not checked(keytool):
+              print('::error::Cannot open the keystore with ANDROID_KEYSTORE_PASSWORD; verify both keystore and password.')
+              raise SystemExit(1)
+          if not checked(keytool + ['-alias', os.environ['HORIZON_ANDROID_KEY_ALIAS']]):
+              print('::error::ANDROID_KEY_ALIAS was not found in the keystore.')
+              raise SystemExit(1)
+          with tempfile.TemporaryDirectory() as directory:
+              jar = Path(directory) / 'test.jar'
+              with zipfile.ZipFile(jar, 'w') as archive:
+                  archive.writestr('test.txt', 'signing test')
+              command = ['jarsigner', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
+                  '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD',
+                  '-keypass:env', 'HORIZON_ANDROID_KEY_PASSWORD', str(jar),
+                  os.environ['HORIZON_ANDROID_KEY_ALIAS']]
+              if not checked(command):
+                  print('::error::Keystore and alias are valid but signing failed; check ANDROID_KEY_PASSWORD and the key entry.')
+                  raise SystemExit(1)
+          PY
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.14'
@@ -211,25 +251,23 @@ jobs:
               seen = set()
               stripped = [re.sub(r'\x1b\[[0-9;]*m', '', line).strip() for line in lines]
               for index, clean in enumerate(stripped):
-                  if not re.search(r'\berror\b', clean):
-                      continue
-                  if clean in seen:
+                  if not re.search(r'\berror\b|what went wrong|FAILURE:|execution failed for task', clean, re.I):
                       continue
                   # Keep the diagnostic with its file, line and help text: the annotation is
                   # all that can be read back when the raw log is not reachable.
                   detail = [clean]
                   for follow in stripped[index + 1:index + 8]:
-                      if not follow or follow in seen:
+                      if not follow:
                           break
                       detail.append(follow)
-                  seen.add(clean)
+                  seen.add((index, clean))
                   for value in sensitive:
                       for position, item in enumerate(detail):
                           detail[position] = item.replace(value, '[redacted]')
                   message = ('\n'.join(detail))[:3800]
                   message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
                   print('::error::' + message)
-                  if len(seen) >= 9:
+                  if len(seen) >= 30:
                       break
               for line in lines[-40:]:
                   line = re.sub(r'\x1b\[[0-9;]*m', '', line)
@@ -256,11 +294,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.1.2', 'channel': 'release',
+              'version': '1.1.3', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1.2 build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1.3 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -328,7 +366,7 @@ jobs:
         run: gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*-arm*' --dir apks --repo "$GITHUB_REPOSITORY"
       - name: Merge them into one APK and sign it
         run: |
-          set -x
+          set -o pipefail
           arm64=$(find apks -path '*arm64-v8a*' -name '*.apk' | head -n 1)
           armv7=$(find apks -path '*armeabi-v7a*' -name '*.apk' | head -n 1)
           echo "arm64=$arm64"; echo "armv7=$armv7"
@@ -337,7 +375,21 @@ jobs:
           mkdir -p dist
           python3 tools/universal_apk.py --arm64 "$arm64" --armv7 "$armv7" \
             --out "dist/Volt-Plus.${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}-universal.apk" \
-            --build-tools "$ANDROID_HOME/build-tools/35.0.0" --sign 2>&1 | tee "$RUNNER_TEMP/universal.log"
+            --build-tools "$ANDROID_HOME/build-tools/35.0.0" --sign --schemes v2,v3 2>&1 | tee "$RUNNER_TEMP/universal.log"
+      - name: Verify universal APK package and signature
+        run: |
+          set -euo pipefail
+          apk=$(find dist -name '*universal.apk' -print -quit)
+          test -n "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -c -p 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "package: name='vp.net.voltplus'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionName='1.1.3'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "arm64-v8a" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "armeabi-v7a" "$RUNNER_TEMP/apk-badging.txt"
+          cat "$RUNNER_TEMP/apk-badging.txt"
       - name: Say why the universal APK failed
         if: failure()
         run: |
@@ -366,7 +418,7 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.1.2', 'channel': 'release',
+              'version': '1.1.3', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
@@ -386,9 +438,32 @@ jobs:
         if: always()
         run: rm -f .local/android/ci.keystore .local/android/debug.keystore
 
-  publish-release:
+  install-check:
     needs: [build, universal]
     if: needs.build.result == 'success' && needs.universal.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download release APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*' --dir apks --repo "$GITHUB_REPOSITORY"
+      - name: Enable emulator acceleration
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+      - name: Verify clean install and signed upgrade
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: adb install "$(find apks -name '*arm64-v8a.apk' -print -quit)" && adb install -r "$(find apks -name '*universal.apk' -print -quit)" && adb shell pm path vp.net.voltplus
+
+  publish-release:
+    needs: [build, universal, install-check]
+    if: needs.build.result == 'success' && needs.universal.result == 'success' && needs.install-check.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -427,7 +502,7 @@ jobs:
           shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
 
           notes = "\n".join([
-              "## Volt Launcher Plus 1.1.2",
+              "## Volt Launcher Plus 1.1.3",
               "",
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
               "",
@@ -436,16 +511,10 @@ jobs:
               "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
               "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
               "",
-              "### New in v1.1.2",
-              "- **Exclusive `not void..` cape refreshed:** the animated cape artwork now shows the crowned character render from the Skin Online > Exclusives preview, with the wind-from-right sway and golden-crown shimmer kept intact.",
-              "- **New `not void..` unlock password:** the exclusive cape in Skin Online > Exclusives is now unlocked with its own secret password (the previous one no longer works).",
-              "",
-              "### Fixes carried into v1.1.2",
-              "- **Launcher UI Reveal & Atlas Fix:** Starts the launcher dashboard reveal cleanly from Frame 1 so the UI never stays stuck on `Skin Online` + `Hide UI`, adds `1024x1024` and compact `1024x512` `scene_avatar` atlas slot support (without slot leaks on drag), and optimizes the ultra-compact avatar fallback.",
-              "- **Smooth 3D Character Rotation & Live Wallpaper Playback on Low-End Devices:** Paces drag-time software character renders at `[160, 200]`, removes redundant `TouchPhase::Moved` redraw floods, and throttles theme color sampling from video frames so rotating the 3D character no longer stalls background video playback.",
-              "- **Lag-Free Launcher & Touch Editor:** Eliminates per-frame disk reads across Settings, Controls Studio, and Diagnostics, moves launcher config/settings and touch layout saves onto background writer threads, and optimizes redraw pacing.",
-              "- **Reliable Play Launch & Mojang Loading Screen Fixes:** Hands the launcher's live window and GPU context (`ReplacementContext`) directly into the game instead of tearing down and immediately recreating `ANativeWindow` Vulkan/EGL surfaces when tapping Play, probes Vulkan adapters before creating a native surface on PowerVR/unsupported devices, prevents dual-renderer/atlas OOM and surface races on the Mojang loading screen, enables automatic OpenGL ES fallback, and guards game event handlers with `catch_unwind` recovery.",
-              "- **Combat & Touch Controls:** Fixes close-range/inside-hitbox spear dashing (`min = 0.0` reach and `hits_along` inside inflated AABB) and restores full `Pass-Thru` and `Swipe` behavior for both built-in and custom touch buttons.",
+              "### Installation",
+              "- Signed release APKs for 64-bit ARM, 32-bit ARM, and both architectures in one universal APK.",
+              "- The release pipeline checks clean installation and a signed update on an Android emulator.",
+              "- An existing installation can only be updated when the package and signing certificate match; back up worlds before removing any installation.",
               "",
               "### SHA-256 Checksums",
               "```",
@@ -454,31 +523,35 @@ jobs:
           ])
           Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
           PY
-      - name: Publish GitHub Release v1.1.2
+      - name: Publish GitHub Release v1.1.3
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.1.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload v1.1.2 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit v1.1.2 \
+          if gh release view v1.1.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$GITHUB_REF" = 'refs/heads/arena/d8a7f449-volt-plus' ]; then
+              echo '::error::Release v1.1.3 already exists; refusing to overwrite it.'
+              exit 1
+            fi
+            gh release upload v1.1.3 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit v1.1.3 \
               --latest \
-              --title "Volt Launcher Plus 1.1.2" \
+              --title "Volt Launcher Plus 1.1.3" \
               --notes-file release-notes.md \
               --draft=false \
               --prerelease=false \
               --repo "$GITHUB_REPOSITORY"
           else
-            gh release create v1.1.2 release-assets/* \
+            gh release create v1.1.3 release-assets/* \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "Volt Launcher Plus 1.1.2" \
+              --title "Volt Launcher Plus 1.1.3" \
               --notes-file release-notes.md \
               --repo "$GITHUB_REPOSITORY"
           fi
 
   deploy-website:
     needs: [build, universal, publish-release]
-    if: needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
+    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

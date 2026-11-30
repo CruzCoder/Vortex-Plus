@@ -7983,6 +7983,7 @@ impl Launcher {
             button(ui, &mut self.targets, [bx, by, btn_w, 30.0], label, act, primary);
         }
 
+        let game_home = self.catalog.config.game_home(&self.home);
         let list_top = bar_y + if compact { 78.0 } else { 40.0 };
         let list_bottom = h - 42.0;
         let mut entries = Vec::new();
@@ -9293,6 +9294,7 @@ impl Launcher {
                 let is_mcpe = style == horizon_client::touch::ControlStyle::Mcpe;
                 let is_goy = style == horizon_client::touch::ControlStyle::GoyControl;
                 let sys_name = style.label();
+                let game_home = self.catalog.config.game_home(&self.home);
                 let sys_presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 let preset_label = format!(
                     "{} ({} presets) v",
@@ -13441,7 +13443,6 @@ impl Launcher {
                 }
                 if closed || tc.editor.is_none() {
                     let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
-                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Saved {} preset '{}' (controls/{}/{}.json).",
                         tc.settings.control_style.label(),
@@ -13450,6 +13451,7 @@ impl Launcher {
                         tc.settings.preset_id
                     );
                     self.control_editor = None;
+                    self.invalidate_settings_cache();
                 }
             }
             if let Some(prev) = prev_cwd {

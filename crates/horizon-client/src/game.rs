@@ -21645,7 +21645,7 @@ impl Loading {
             "Horizon: loading the title artwork after {} ms",
             self.started.elapsed().as_millis()
         );
-        self.menu.set_root(root, &self.settings, gui.sounds.take());
+        self.menu.set_root(root.clone(), &self.settings, gui.sounds.take());
         #[cfg(target_os = "android")]
         if let Some(renderer) = &self.renderer {
             let limit = renderer.device.limits().max_texture_dimension_2d;
@@ -21656,7 +21656,7 @@ impl Loading {
                     gui.atlas.width,
                     gui.atlas.height
                 );
-                gui.atlas = HudAtlas::build_over(&self.menu.root, &self.vanilla_root)
+                gui.atlas = HudAtlas::build_over(&root, &self.vanilla_root)
                     .unwrap_or_else(|e| {
                         log::warn!(
                             "Horizon: HUD atlas repack failed ({e}); using compact boot atlas"

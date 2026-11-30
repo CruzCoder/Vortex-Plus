@@ -370,8 +370,9 @@ impl TouchControls {
             return false;
         }
         if in_menu {
-            (self.settings.overlay_show_controls_in_menus && p.visible_in_game)
-                || p.visible_in_menu
+            // Custom gameplay buttons remain available in GUIs as well. Hidden
+            // drawer members and explicitly disabled buttons stay hidden.
+            p.visible_in_game || p.visible_in_menu
         } else {
             p.visible_in_game
         }
@@ -834,6 +835,23 @@ impl TouchControls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gameplay_custom_buttons_remain_available_in_menus_unless_hidden() {
+        let mut touch = TouchControls::default();
+        touch.viewport(1920, 1080);
+        touch.settings.overlay_show_controls_in_menus = false;
+        touch.settings.custom_buttons.push(CustomButton::new("key.keyboard.z".into(), 0));
+        assert!(touch.custom_visible_for_state(0, false));
+        assert!(touch.custom_visible_for_state(0, true));
+        touch.settings.custom_buttons[0].hidden = true;
+        assert!(!touch.custom_visible_for_state(0, true));
+        touch.settings.custom_buttons[0].hidden = false;
+        for p in &mut touch.settings.custom_buttons[0].layouts {
+            p.visible_in_game = false;
+            p.visible_in_menu = false;
+        }
+        assert!(!touch.custom_visible_for_state(0, true));
+    }
     #[test]
     fn inventory_modifier_and_mouse_hold_independently_and_cancel_cleanly() {
         let mut t = TouchControls::default();

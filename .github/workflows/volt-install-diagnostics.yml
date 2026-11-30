@@ -25,4 +25,7 @@ jobs:
               interesting = [line.split('\t')[-1] for line in lines if re.search(r'error|failed|exception|not found|cannot|No such|adb install|find apks|emulator:', line, re.I)]
               for line in interesting[-12:]:
                   print('::notice::' + line[:400].replace('%', '%25'))
+              for line in lines[-45:]:
+                  msg = line.split('\t')[-1]
+                  print('::notice::' + msg[:300].replace('%', '%25'))
           PY

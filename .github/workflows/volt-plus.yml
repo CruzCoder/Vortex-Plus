@@ -363,6 +363,20 @@ jobs:
           python3 tools/universal_apk.py --arm64 "$arm64" --armv7 "$armv7" \
             --out "dist/Volt-Plus.${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}-universal.apk" \
             --build-tools "$ANDROID_HOME/build-tools/35.0.0" --sign --schemes v2,v3 2>&1 | tee "$RUNNER_TEMP/universal.log"
+      - name: Verify universal APK package and signature
+        run: |
+          set -euo pipefail
+          apk=$(find dist -name '*universal.apk' -print -quit)
+          test -n "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -c -p 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "package: name='vp.net.voltplus'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionName='1.1.2'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "arm64-v8a" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "armeabi-v7a" "$RUNNER_TEMP/apk-badging.txt"
+          cat "$RUNNER_TEMP/apk-badging.txt"
       - name: Say why the universal APK failed
         if: failure()
         run: |
@@ -413,7 +427,7 @@ jobs:
 
   publish-release:
     needs: [build, universal]
-    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.universal.result == 'success'
+    if: needs.build.result == 'success' && needs.universal.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -484,6 +498,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view v1.1.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$GITHUB_REF" = 'refs/heads/arena/d8a7f449-volt-plus' ]; then
+              echo '::error::Release v1.1.2 already exists; refusing to overwrite it.'
+              exit 1
+            fi
             gh release upload v1.1.2 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit v1.1.2 \
               --latest \
@@ -503,7 +521,7 @@ jobs:
 
   deploy-website:
     needs: [build, universal, publish-release]
-    if: needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
+    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

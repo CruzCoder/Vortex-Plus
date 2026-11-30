@@ -1802,7 +1802,7 @@ impl Launcher {
         // Essential launcher controls must not depend on receiving enough redraws
         // to finish a startup animation. Slow devices can otherwise remain with
         // a partially visible navigation bar and no Play button.
-        let reveal = 1.0;
+        let reveal: f32 = 1.0;
         custom_background_poll(&self.home);
         self.poll_wallpaper_previews();
         self.targets.clear();

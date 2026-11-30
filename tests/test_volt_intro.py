@@ -48,7 +48,7 @@ class VoltIntroTests(unittest.TestCase):
     def test_dashboard_controls_do_not_depend_on_reveal_animation(self):
         pages = source('crates/horizon-client/src/android/launcher_pages.rs')
         draw = pages.split('fn draw_pages_with(', 1)[1].split('fn draw_compiler_page(', 1)[0]
-        self.assertIn('let reveal = 1.0;', draw)
+        self.assertIn('let reveal: f32 = 1.0;', draw)
         self.assertIn('self.anim.reveal_start = None;', draw)
         self.assertNotIn('self.anim.trigger_page_transition();', draw)
         self.assertIn('Action::Play', draw)

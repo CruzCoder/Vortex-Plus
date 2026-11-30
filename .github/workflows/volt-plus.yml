@@ -213,23 +213,21 @@ jobs:
               for index, clean in enumerate(stripped):
                   if not re.search(r'\berror\b', clean):
                       continue
-                  if clean in seen:
-                      continue
                   # Keep the diagnostic with its file, line and help text: the annotation is
                   # all that can be read back when the raw log is not reachable.
                   detail = [clean]
                   for follow in stripped[index + 1:index + 8]:
-                      if not follow or follow in seen:
+                      if not follow:
                           break
                       detail.append(follow)
-                  seen.add(clean)
+                  seen.add((index, clean))
                   for value in sensitive:
                       for position, item in enumerate(detail):
                           detail[position] = item.replace(value, '[redacted]')
                   message = ('\n'.join(detail))[:3800]
                   message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
                   print('::error::' + message)
-                  if len(seen) >= 9:
+                  if len(seen) >= 30:
                       break
               for line in lines[-40:]:
                   line = re.sub(r'\x1b\[[0-9;]*m', '', line)

@@ -186,7 +186,7 @@ fn spawn_launcher_save_worker() -> mpsc::Sender<LauncherSaveJob> {
                     }
                     s.save(&path);
                 }
-                if let Some((game_home, t)) = touch {
+                if let Some((game_home, mut t)) = touch {
                     let _ = std::fs::create_dir_all(&game_home);
                     if !t.is_default_preset() {
                         let _ = t.save_replace_preset(&game_home);

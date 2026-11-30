@@ -9294,6 +9294,7 @@ impl Launcher {
                 let is_mcpe = style == horizon_client::touch::ControlStyle::Mcpe;
                 let is_goy = style == horizon_client::touch::ControlStyle::GoyControl;
                 let sys_name = style.label();
+                let game_home = self.catalog.config.game_home(&self.home);
                 let sys_presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 let preset_label = format!(
                     "{} ({} presets) v",

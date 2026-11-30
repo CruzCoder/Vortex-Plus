@@ -459,13 +459,7 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: |
-            arm64=$(find apks -name '*arm64-v8a.apk' -print -quit)
-            universal=$(find apks -name '*universal.apk' -print -quit)
-            test -n "$arm64" && test -n "$universal"
-            adb install "$arm64"
-            adb install -r "$universal"
-            adb shell pm path vp.net.voltplus
+          script: adb install "$(find apks -name '*arm64-v8a.apk' -print -quit)" && adb install -r "$(find apks -name '*universal.apk' -print -quit)" && adb shell pm path vp.net.voltplus
 
   publish-release:
     needs: [build, universal, install-check]

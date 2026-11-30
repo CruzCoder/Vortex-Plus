@@ -97,7 +97,16 @@ jobs:
                   os.environ['HORIZON_ANDROID_KEY_ALIAS']]
               result = subprocess.run(command, capture_output=True, text=True)
               if result.returncode:
-                  print('::error::Signing credentials could not sign a test archive. Check the keystore password, alias and key password.')
+                  output = (result.stdout + result.stderr).lower()
+                  if 'keystore password was incorrect' in output or 'keystore was tampered with' in output:
+                      reason = 'The keystore password is incorrect.'
+                  elif 'cannot find' in output and 'alias' in output:
+                      reason = 'The signing alias was not found in the keystore.'
+                  elif 'cannot recover key' in output or 'password must be' in output:
+                      reason = 'The key password is incorrect or invalid.'
+                  else:
+                      reason = 'Check the keystore, alias and passwords.'
+                  print(f'::error::Signing credentials could not sign a test archive. {reason}')
                   raise SystemExit(1)
           PY
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4

@@ -170,6 +170,7 @@ pub(super) fn owner_at(position: [f64; 3], yaw: f32, entity_type: &str) -> Owner
 }
 /// `UseDuration` of a stack (`Item.getUseDuration`): 72000 for drawn items
 /// and for `blocks_attacks` items (shields), the consume time for food.
+#[cfg(test)]
 fn use_duration(components: &Components) -> i32 {
     if let Some(c) = components.get("minecraft:consumable") {
         let seconds = c["consume_seconds"].as_f64().unwrap_or(1.6);
@@ -267,11 +268,11 @@ impl Game<'_> {
         if let (Some((slot, ticks)), Some(stack)) = (self.using, stack)
             && self.stack_in(slot) == Some(stack)
         {
-            let view = item_render::stack_view(stack);
-            let mut duration = use_duration(&self.pack.item_renderer.models.components(&view));
-            self.native_use_duration(stack, &mut duration);
+            // Use the duration established when this item use started. The
+            // render-model components may omit kinetic_weapon, in which case
+            // recomputing it yields zero and the spear pose gets a negative time.
             owner.using_this_item = true;
-            owner.use_duration = duration;
+            owner.use_duration = self.use_duration;
             // getUseItemRemainingTicks: the duration the use started with,
             // as LivingEntityUseItemEvent.Start left it (`start_using_item`).
             owner.use_item_remaining_ticks = self.use_duration - ticks as i32;

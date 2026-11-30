@@ -340,16 +340,14 @@ impl Ui {
         keep_screen_on: bool,
     ) -> jni::errors::Result<()> {
         self.hide_system_pointer(env);
-        let _ = env.call_static_method(
-            "dev/horizon/android/HorizonActivity",
-            "setKeepScreenOnFlag",
-            "(Landroid/app/Activity;Z)V",
-            &[
-                JValue::Object(self.activity.as_obj()),
-                JValue::Bool(u8::from(keep_screen_on)),
-            ],
-        );
-        let _ = env.exception_clear();
+        // Resolve through the actual Activity object, not FindClass on a native
+        // thread: application classes are not always visible to that loader.
+        env.call_method(
+            &self.activity,
+            "updateKeepScreenOn",
+            "(Z)V",
+            &[JValue::Bool(u8::from(keep_screen_on))],
+        )?;
         let window = env
             .call_method(&self.activity, "getWindow", "()Landroid/view/Window;", &[])?
             .l()?;

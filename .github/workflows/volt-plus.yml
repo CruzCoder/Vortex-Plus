@@ -4,6 +4,19 @@ run-name: Volt Plus · ${{ github.sha }}
 on:
   push:
     branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'research-lock.json'
+      - 'packaging/android/**'
+      - 'tools/android*.py'
+      - 'tools/universal_apk.py'
+      - 'mods/**'
+      - 'third_party/**'
+      - 'wallpapers/**'
+      - '.github/workflows/volt-plus.yml'
   workflow_dispatch:
     inputs:
       all_abis:

@@ -644,6 +644,12 @@ pub struct ReplacementContext {
     hdr_output: Option<hdr::Output>,
 }
 
+impl ReplacementContext {
+    pub fn backend(&self) -> wgpu::Backend {
+        self.adapter.get_info().backend
+    }
+}
+
 /// A frame to save as a PNG: F2's screenshot, an agent's `game_screenshot`,
 /// or the icon the Select World list shows.
 pub struct ScreenshotRequest {
@@ -1731,6 +1737,39 @@ async fn open_backend(
         Some(window),
         allow_nonconformant,
     ));
+    #[cfg(target_os = "android")]
+    if backends == wgpu::Backends::VULKAN && !offscreen {
+        // Probe physical Vulkan adapters before touching ANativeWindow with vkCreateAndroidSurfaceKHR,
+        // so PowerVR or unsupported Vulkan drivers fall back to OpenGL ES cleanly.
+        let probe = match instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(adapter) => adapter,
+            Err(e) => return Err(NoDevice::NoAdapter(format!("{name}: {e}"))),
+        };
+        let probe_info = probe.get_info();
+        if !allow_cpu && is_software(probe_info.device_type) {
+            return Err(NoDevice::NoAdapter(format!(
+                "{name}: only a software adapter ({})",
+                probe_info.name
+            )));
+        }
+        if is_powervr(&probe_info) {
+            return Err(NoDevice::Failed(format!(
+                "{name}: PowerVR/IMG Vulkan driver ({}) is unstable on Android; falling back to OpenGL ES",
+                probe_info.name
+            )));
+        }
+        if let Err(e) = check_layers(&probe, layers) {
+            return Err(NoDevice::Failed(format!("{name}: {e}")));
+        }
+    }
     let surface = if offscreen {
         None
     } else {
@@ -2050,7 +2089,8 @@ impl Renderer {
         crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
         let size = window.inner_size();
         let max_side = device.limits().max_texture_dimension_2d;
-        let (config, present_modes, hdr_output) = if let Some(surface) = &surface {
+        let (config, present_modes, hdr_output, initial_surface_unconfigured) =
+            if let Some(surface) = &surface {
             let mut config = surface
                 .get_default_config(
                     &adapter,
@@ -2104,6 +2144,7 @@ impl Renderer {
                 presentation.width = physical.width.clamp(1, max_side);
                 presentation.height = physical.height.clamp(1, max_side);
             }
+            let mut surface_unconfigured = false;
             if let Err(err) = Self::configure(&device, surface, &presentation, None, &device_lost) {
                 log::warn!(
                     "Horizon renderer: initial surface configure failed ({err}); falling back to safe Fifo defaults"
@@ -2121,6 +2162,7 @@ impl Renderer {
                 if let Err(fallback_err) =
                     Self::configure(&device, surface, &presentation, None, &device_lost)
                 {
+                    surface_unconfigured = true;
                     log::warn!(
                         "Horizon renderer: safe surface configure also failed ({fallback_err}); will retry on frame"
                     );
@@ -2134,7 +2176,12 @@ impl Renderer {
                     hdr_output.map_or("not offered by this display", hdr::Output::name)
                 );
             }
-            (config, caps.present_modes.clone(), hdr_output)
+            (
+                config,
+                caps.present_modes.clone(),
+                hdr_output,
+                surface_unconfigured,
+            )
         } else if let Some(context) = &previous {
             // Pipelines prepared in the worker must target the actual window
             // format, not the generic offscreen format.
@@ -2142,6 +2189,7 @@ impl Renderer {
                 context.config.clone(),
                 context.present_modes.clone(),
                 context.hdr_output,
+                false,
             )
         } else {
             let format = wgpu::TextureFormat::Bgra8Unorm;
@@ -2156,7 +2204,7 @@ impl Renderer {
                 view_formats: Vec::new(),
                 color_space: wgpu::SurfaceColorSpace::default(),
             };
-            (config, Vec::new(), None)
+            (config, Vec::new(), None, false)
         };
         let offscreen = (surface.is_none() && previous.is_none())
             .then(|| Self::offscreen_target(&device, &config));
@@ -4151,7 +4199,7 @@ impl Renderer {
             info,
             suspended: !drawable_size(size.width, size.height, max_side),
             acquire_validation_failures: 0,
-            surface_unconfigured: false,
+            surface_unconfigured: initial_surface_unconfigured,
             surface_extent: std::sync::atomic::AtomicU64::new(surface_extent),
             drawn_sections: 0,
             section_draws: 0,

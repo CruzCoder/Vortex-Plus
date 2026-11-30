@@ -20888,6 +20888,24 @@ pub(crate) fn loading_renderer(
     previous: Option<&Renderer>,
     api: horizon_client::graphics::GraphicsApi,
 ) -> Result<Renderer> {
+    loading_renderer_with_context(
+        window,
+        offscreen,
+        atlas,
+        panorama,
+        previous.map(Renderer::replacement_context),
+        api,
+    )
+}
+
+fn loading_renderer_with_context(
+    window: Arc<Window>,
+    offscreen: bool,
+    atlas: Option<&horizon_client::hud::HudAtlas>,
+    panorama: Option<&horizon_client::gfx::panorama::Faces>,
+    previous: Option<horizon_client::gfx::ReplacementContext>,
+    api: horizon_client::graphics::GraphicsApi,
+) -> Result<Renderer> {
     static FORCEFIELD: [u8; 4] = [0; 4];
     static EMPTY_HUD: [u8; 4] = [0, 0, 0, 255];
     static EMPTY_GLINT: [u8; 4] = [0; 4];
@@ -20909,7 +20927,7 @@ pub(crate) fn loading_renderer(
     if let Some(atlas) = atlas {
         atlas.font.reset_cache();
     }
-    let mut renderer = pollster::block_on(Renderer::new(
+    let mut renderer = pollster::block_on(Renderer::new_with_context(
         window,
         offscreen,
         &[255, 255, 255, 255],
@@ -21248,9 +21266,17 @@ fn run_event_loop(mut game: Game<'_>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+pub(crate) struct AndroidLauncherHandoff {
+    pub window: Arc<Window>,
+    pub context: horizon_client::gfx::ReplacementContext,
+}
+
 /// The loading screen's state while the worker loads the resources.
 struct Loading {
     window: Option<Arc<Window>>,
+    #[cfg(target_os = "android")]
+    launcher_handoff: Option<AndroidLauncherHandoff>,
     renderer: Option<Renderer>,
     /// The boot screen's atlas, until the pack's GUI atlas replaces it.
     boot: horizon_client::hud::HudAtlas,
@@ -21416,6 +21442,79 @@ impl Loading {
             return;
         }
         if self.window.is_some() {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(handoff) = self.launcher_handoff.take() {
+            let fullscreen =
+                self.settings.fullscreen || self.options.as_ref().is_some_and(|o| o.fullscreen);
+            self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
+            let window = handoff.window;
+            horizon_client::telemetry::note_display(&window);
+            if let Err(err) = crate::display::prepare(&window) {
+                log::warn!("Horizon: display::prepare before loading_renderer failed: {err}");
+            }
+            let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
+            let mut api = rendering_api(&self.settings);
+            if handoff.context.backend() == wgpu::Backend::Gl {
+                horizon_client::android_runtime::configure_graphics(true);
+                api = horizon_client::graphics::GraphicsApi::OpenGl;
+            }
+            let renderer_result = match loading_renderer_with_context(
+                window.clone(),
+                offscreen,
+                Some(&self.boot),
+                None,
+                Some(handoff.context),
+                api,
+            ) {
+                Ok(r) => Ok(r),
+                Err(handoff_err) => {
+                    log::warn!(
+                        "Horizon: launcher renderer handoff failed ({handoff_err}); reopening renderer"
+                    );
+                    match loading_renderer(
+                        window.clone(),
+                        offscreen,
+                        Some(&self.boot),
+                        None,
+                        None,
+                        api,
+                    ) {
+                        Ok(r) => Ok(r),
+                        Err(first_err)
+                            if api != horizon_client::graphics::GraphicsApi::OpenGl =>
+                        {
+                            log::warn!(
+                                "Horizon: loading_renderer failed with {api:?} ({first_err}); retrying OpenGL ES"
+                            );
+                            horizon_client::android_runtime::configure_graphics(true);
+                            loading_renderer(
+                                window.clone(),
+                                offscreen,
+                                Some(&self.boot),
+                                None,
+                                None,
+                                horizon_client::graphics::GraphicsApi::OpenGl,
+                            )
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            };
+            match renderer_result {
+                Ok(mut r) => {
+                    r.set_present_mode(self.settings.vsync, self.settings.horizon.present_mode);
+                    self.renderer = Some(r);
+                    horizon_client::hud::GUI_SCALE
+                        .store(self.settings.gui_scale, Ordering::Relaxed);
+                    self.window = Some(window);
+                }
+                Err(e) => {
+                    self.error = Some(e);
+                    crate::game::exit_app(event_loop);
+                }
+            }
             return;
         }
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
@@ -22064,6 +22163,24 @@ impl ApplicationHandler for App {
         }
         #[cfg(target_os = "android")]
         {
+            match self {
+                App::Ready(game) => {
+                    if let Some(renderer) = &mut game.host.renderer {
+                        renderer.suspend_surface();
+                        let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+                    }
+                }
+                App::Loading(loading) => {
+                    if let Some(renderer) = &mut loading.renderer {
+                        renderer.suspend_surface();
+                        let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+                    }
+                    if let Some(renderer) = &mut loading.prepared_renderer {
+                        renderer.suspend_surface();
+                        let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+                    }
+                }
+            }
             let error = match self {
                 App::Ready(game) => game.host.error.as_ref(),
                 App::Loading(loading) => loading.error.as_ref(),
@@ -22112,6 +22229,8 @@ fn loading_app(
     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
     let loading = Loading {
         window: None,
+        #[cfg(target_os = "android")]
+        launcher_handoff: None,
         renderer: None,
         boot: horizon_client::hud::HudAtlas::boot(),
         gui: None,
@@ -22164,6 +22283,14 @@ fn ensure_factory_touch_layout() {
 
 #[cfg(target_os = "android")]
 pub(crate) fn android_game(arguments: Vec<String>) -> Result<Box<dyn ApplicationHandler>> {
+    android_game_with_handoff(arguments, || None)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_game_with_handoff(
+    arguments: Vec<String>,
+    take_handoff: impl FnOnce() -> Option<AndroidLauncherHandoff>,
+) -> Result<Box<dyn ApplicationHandler>> {
     horizon_client::auth::clear_current();
     ensure_factory_touch_layout();
     let mut options = Options::read_arguments(arguments)?.ok_or("missing Android options")?;
@@ -22175,13 +22302,11 @@ pub(crate) fn android_game(arguments: Vec<String>) -> Result<Box<dyn Application
     let root = options.resources.clone();
     horizon_threads::put_helpers_behind();
     Behaviours::set_cache_dir(std::env::current_dir()?.join(".horizon-cache"));
-    Ok(Box::new(loading_app(
-        options,
-        settings,
-        root,
-        None,
-        Instant::now(),
-    )?))
+    let mut app = loading_app(options, settings, root, None, Instant::now())?;
+    if let App::Loading(loading) = &mut app {
+        loading.launcher_handoff = take_handoff();
+    }
+    Ok(Box::new(app))
 }
 
 fn run_loading(

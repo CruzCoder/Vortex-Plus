@@ -136,6 +136,7 @@ pub(super) struct Launcher {
     pub(super) pending_touch_settings_save: bool,
     pub(super) last_save_flush: Instant,
     save_tx: mpsc::Sender<LauncherSaveJob>,
+    launcher_explicit_opengl: bool,
 }
 
 enum LauncherSaveJob {
@@ -871,6 +872,7 @@ impl Launcher {
             pending_touch_settings_save: false,
             last_save_flush: Instant::now(),
             save_tx: spawn_launcher_save_worker(),
+            launcher_explicit_opengl: false,
         }
     }
 
@@ -1140,17 +1142,20 @@ impl Launcher {
             self.home.join("installer")
         };
         // Discover the adapter limit before packing any shared sprites.
+        let open_api = if self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl {
+            self.launcher_explicit_opengl = true;
+            horizon_client::graphics::GraphicsApi::OpenGl
+        } else {
+            self.launcher_explicit_opengl = false;
+            horizon_client::graphics::GraphicsApi::Auto
+        };
         let mut renderer = game::loading_renderer(
             window.clone(),
             false,
             None,
             None,
             None,
-            if self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl {
-                horizon_client::graphics::GraphicsApi::OpenGl
-            } else {
-                horizon_client::graphics::GraphicsApi::Auto
-            },
+            open_api,
         )?;
         let atlas = match HudAtlas::build(&atlas_root) {
             Ok(atlas) => atlas,
@@ -1476,7 +1481,10 @@ impl Launcher {
                 server: if replay_path.is_some() || world.is_some() {
                     String::new()
                 } else {
-                    explicit_server.unwrap_or_else(|| self.catalog.config.server.clone())
+                    explicit_server
+                        .unwrap_or_else(|| self.catalog.config.server.clone())
+                        .trim()
+                        .to_owned()
                 },
                 world,
                 replay_path,
@@ -1485,8 +1493,54 @@ impl Launcher {
                 open_gl: self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl,
                 gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
             };
+            // Flush any debounced launcher/settings/touch saves before handing off to the game.
+            self.flush_pending_saves(true);
+            let can_reuse_renderer = self
+                .renderer
+                .as_ref()
+                .zip(self.window.as_ref())
+                .is_some_and(|(renderer, _)| {
+                    if renderer.suspended {
+                        return false;
+                    }
+                    let want_opengl =
+                        self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl;
+                    match renderer.info.backend {
+                        wgpu::Backend::Gl => want_opengl || !self.launcher_explicit_opengl,
+                        wgpu::Backend::Vulkan => !want_opengl,
+                        _ => false,
+                    }
+                });
             crate::document_store::set_game_active(true);
-            let game = match crate::game_launch::start(request) {
+            let game = match crate::game_launch::start_with_handoff(request, || {
+                // Stop decoding while the game owns the Android window.
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
+                self.custom_photo_dirty = true;
+                self.custom_poster_dirty = true;
+                self.bg_poster_dirty = true;
+                self.gui = None;
+                self.wardrobe.release_runtime_cache();
+                horizon_client::ui_theme::reset_atlas();
+                if can_reuse_renderer
+                    && let (Some(window), Some(mut renderer)) =
+                        (self.window.take(), self.renderer.take())
+                {
+                    // Reuse the live window & GPU surface via ReplacementContext so Android never
+                    // tears down and recreates VkSurfaceKHR/EGLSurface on the same ANativeWindow.
+                    let context = renderer.take_replacement_context();
+                    drop(renderer);
+                    Some(crate::game::AndroidLauncherHandoff { window, context })
+                } else {
+                    // Drain GPU work and detach the surface before opening a different backend.
+                    if let Some(mut renderer) = self.renderer.take() {
+                        renderer.suspend_surface();
+                        let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+                    }
+                    self.window = None;
+                    None
+                }
+            }) {
                 Ok(game) => game,
                 Err(error) => {
                     crate::document_store::set_game_active(false);
@@ -1494,20 +1548,6 @@ impl Launcher {
                     return Err(error);
                 }
             };
-            // Flush any debounced launcher/settings/touch saves before handing off to the game.
-            self.flush_pending_saves(true);
-            // Stop decoding while the game owns the Android window.
-            crate::native_ime::wallpaper_stop();
-            self.wallpaper_has_frame = false;
-            self.custom_photo_dirty = true;
-            self.custom_poster_dirty = true;
-            self.bg_poster_dirty = true;
-            // Android has one native window; release its surface before handing it over.
-            self.renderer = None;
-            self.window = None;
-            self.gui = None;
-            self.wardrobe.release_runtime_cache();
-            horizon_client::ui_theme::reset_atlas();
             self.game = Some(game);
             self.run_game_guarded(events, |g| g.resumed(events));
             self.restore_launcher(events);

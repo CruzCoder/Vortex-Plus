@@ -3,7 +3,7 @@ run-name: Volt Plus · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus]
+    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus]
   workflow_dispatch:
     inputs:
       all_abis:
@@ -23,7 +23,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the permanent signing identity; never PRs.
-    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -328,7 +328,7 @@ jobs:
         run: gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*-arm*' --dir apks --repo "$GITHUB_REPOSITORY"
       - name: Merge them into one APK and sign it
         run: |
-          set -x
+          set -o pipefail
           arm64=$(find apks -path '*arm64-v8a*' -name '*.apk' | head -n 1)
           armv7=$(find apks -path '*armeabi-v7a*' -name '*.apk' | head -n 1)
           echo "arm64=$arm64"; echo "armv7=$armv7"
@@ -388,7 +388,7 @@ jobs:
 
   publish-release:
     needs: [build, universal]
-    if: needs.build.result == 'success' && needs.universal.result == 'success'
+    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.universal.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

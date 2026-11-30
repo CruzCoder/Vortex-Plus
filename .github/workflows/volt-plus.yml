@@ -87,6 +87,16 @@ jobs:
           python3 - <<'PY'
           import os, subprocess, tempfile, zipfile
           from pathlib import Path
+          keytool = ['keytool', '-list', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
+              '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD']
+          def checked(command):
+              return subprocess.run(command, capture_output=True, text=True).returncode == 0
+          if not checked(keytool):
+              print('::error::Cannot open the keystore with ANDROID_KEYSTORE_PASSWORD; verify both keystore and password.')
+              raise SystemExit(1)
+          if not checked(keytool + ['-alias', os.environ['HORIZON_ANDROID_KEY_ALIAS']]):
+              print('::error::ANDROID_KEY_ALIAS was not found in the keystore.')
+              raise SystemExit(1)
           with tempfile.TemporaryDirectory() as directory:
               jar = Path(directory) / 'test.jar'
               with zipfile.ZipFile(jar, 'w') as archive:
@@ -95,18 +105,8 @@ jobs:
                   '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD',
                   '-keypass:env', 'HORIZON_ANDROID_KEY_PASSWORD', str(jar),
                   os.environ['HORIZON_ANDROID_KEY_ALIAS']]
-              result = subprocess.run(command, capture_output=True, text=True)
-              if result.returncode:
-                  output = (result.stdout + result.stderr).lower()
-                  if 'keystore password was incorrect' in output or 'keystore was tampered with' in output:
-                      reason = 'The keystore password is incorrect.'
-                  elif 'cannot find' in output and 'alias' in output:
-                      reason = 'The signing alias was not found in the keystore.'
-                  elif 'cannot recover key' in output or 'password must be' in output:
-                      reason = 'The key password is incorrect or invalid.'
-                  else:
-                      reason = 'Check the keystore, alias and passwords.'
-                  print(f'::error::Signing credentials could not sign a test archive. {reason}')
+              if not checked(command):
+                  print('::error::Keystore and alias are valid but signing failed; check ANDROID_KEY_PASSWORD and the key entry.')
                   raise SystemExit(1)
           PY
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4

@@ -25,6 +25,15 @@ class AndroidStabilityTests(unittest.TestCase):
         pages = text('crates/horizon-client/src/android/launcher_pages.rs')
         self.assertIn('let installed = self.installed_for_display();', pages)
 
+    def test_android_respects_fps_cap_with_vsync_off(self):
+        options = text('crates/horizon-client/src/game/options.rs')
+        fps = options.split('pub(super) fn framerate_limit(&self)', 1)[1]
+        self.assertIn('framerate_limit(self.settings.max_fps as i32, context)', fps)
+        self.assertNotIn('self.settings.max_fps.max(260)', fps)
+        limiter = fps.split('pub(super) fn limit_frame(&mut self)', 1)[1]
+        self.assertNotIn('!self.settings.vsync', limiter)
+        self.assertIn('end_frame(&mut self.limiter, limit', limiter)
+
     def test_debug_only_branch_does_not_trigger_release(self):
         debug = text('.github/workflows/volt-plus-debug.yml')
         release = text('.github/workflows/volt-plus.yml')

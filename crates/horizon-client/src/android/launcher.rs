@@ -650,7 +650,7 @@ impl Launcher {
         // A shader pack that killed the previous game start is turned off here instead
         // of being launched again: a shader pack must never be able to close the game.
         let shader_home = catalog.config.game_home(&home);
-        if let Some(pack) = horizon_client::shader_guard::take_pending(&shader_home) {
+        if let Some((pack, stage)) = horizon_client::shader_guard::take_pending(&shader_home) {
             let options = shader_home.join("options.txt");
             let mut settings = horizon_client::settings::Settings::load(&options);
             if !settings.horizon.shader_pack.trim().is_empty() {
@@ -666,8 +666,9 @@ impl Launcher {
                 log::warn!("Could not save shader compatibility: {error}");
             }
             horizon_client::android_runtime::configure_shader_compat(true);
+            let stage = horizon_client::shader_guard::stage_label(&stage);
             catalog.status = format!(
-                "Shader pack '{pack}' interrupted the last game start, so it was turned off. Mobile Shader Compatibility is on; you can pick another pack in Shaders."
+                "Shader pack '{pack}' closed the game {stage}, so it was turned off. Mobile Shader Compatibility is on; you can pick another pack in Shaders."
             );
         }
         crate::configure_input_mode(catalog.config.input_host);

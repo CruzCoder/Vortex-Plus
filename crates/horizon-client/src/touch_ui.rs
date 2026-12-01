@@ -767,7 +767,8 @@ impl TouchUi {
 
     /// Computes whether the virtual mouse pointer should be visible for the current state:
     /// - If `controls.editor.is_some()`, always returns false (never show cursor over Control Editor).
-    /// - If `settings.virtual_mouse_enabled` is false, always returns false.
+    /// - If `settings.virtual_mouse_enabled` is false, always returns false, whatever the
+    ///   input host, menu state or GoyControl toggle says.
     /// - When the Floating Menu is open, returns true.
     /// - In MCPE mode: hidden when MCPE gameplay controls are visible; automatically visible
     ///   when MCPE controls are hidden (menus, inventory, HUD hidden, or all controls hidden).
@@ -781,6 +782,11 @@ impl TouchUi {
         captured: bool,
     ) -> bool {
         self.pointer_off = !controls.settings.virtual_mouse_enabled;
+        // The player's switch is final: nothing below may show the pointer again.
+        if !controls.settings.virtual_mouse_enabled {
+            self.goy_in_game_mouse = false;
+            return false;
+        }
         if controls.editor.is_some() {
             return false;
         }
@@ -811,10 +817,6 @@ impl TouchUi {
             || self.volt_waypoint_manager
             || self.volt_block_outline_color_modal
         {
-            return false;
-        }
-        if !controls.settings.virtual_mouse_enabled {
-            self.goy_in_game_mouse = false;
             return false;
         }
         match controls.settings.control_style {
@@ -11883,6 +11885,18 @@ mod tests {
         controls.settings.virtual_mouse_enabled = false;
         assert!(!ui.compute_virtual_mouse_visibility(&controls, true, false, true, false));
         assert!(!ui.compute_virtual_mouse_visibility(&controls, false, true, true, false));
+
+        // ...including menus while a physical mouse reports `touch_active == false`, which
+        // used to force the pointer back on and ignore the player's switch.
+        ui.goy_in_game_mouse = true;
+        assert!(!ui.compute_virtual_mouse_visibility(&controls, true, false, false, false));
+        assert!(ui.pointer_off);
+        assert!(!ui.goy_in_game_mouse);
+
+        // With the switch on, a physical mouse still gets the menu pointer.
+        controls.settings.virtual_mouse_enabled = true;
+        assert!(ui.compute_virtual_mouse_visibility(&controls, true, false, false, false));
+        controls.settings.virtual_mouse_enabled = false;
     }
     #[test]
     fn menu_mouse_buttons_share_ownership_and_release_outside_their_bounds() {

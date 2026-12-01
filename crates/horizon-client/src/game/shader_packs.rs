@@ -328,10 +328,50 @@ impl Game<'_> {
         }
     }
 
+    /// Records how far the launch got, so a process death still leaves the launcher
+    /// a stage to report (and the player a hint about what happened).
+    fn note_shader_stage(&self, stage: &str) {
+        if let Some(home) = Self::options_path().parent() {
+            horizon_client::shader_guard::stage(home, stage);
+        }
+    }
+
+    /// Compatibility mode: keep the selected pack in settings but render with the
+    /// engine's own pipelines. No pack program is compiled, installed or submitted.
+    fn use_safe_shader_fallback(&mut self, name: &str, dimension: i32) {
+        let announce = self.native_shaders.fallback_name.as_deref() != Some(name);
+        let already = self.native_shaders.fallback_dim == Some(dimension)
+            && self.native_shaders.fallback_name.as_deref() == Some(name);
+        if already {
+            return;
+        }
+        self.pack_ids = None;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_shader_pack(dimension, None, &[]);
+        }
+        self.native_shaders.fallback_dim = Some(dimension);
+        self.native_shaders.fallback_name = Some(name.to_owned());
+        if announce {
+            self.system_message(Text::colored(
+                format!(
+                    "{name}: Mobile Shader Compatibility is on, so the safe renderer is used instead of the pack's GPU programs (turn it off in Launcher > Settings to load them)."
+                ),
+                0xFFAA33,
+            ));
+        }
+    }
+
     /// The picked pack has finished loading (loaded, fallen back, or was refused):
     /// a marker left by the launcher is no longer needed. If the process dies
     /// before this point, the launcher turns the pack off on the next start.
     fn finish_shader_launch(&self) {
+        // Keep the marker while the pack's first frames are rendered: a driver can
+        // also die on the first draw that submits the new pipelines, not only while
+        // they are built.
+        const GUARD_FRAMES: u32 = 120;
+        if self.native_shaders.rendered_frames < GUARD_FRAMES {
+            return;
+        }
         if let Some(home) = Self::options_path().parent() {
             horizon_client::shader_guard::clear_pending(home);
         }
@@ -367,16 +407,26 @@ impl Game<'_> {
             self.finish_shader_launch();
             return PackInputs::default();
         }
-        if picked == super::native_shaders::VOLT_SHADERS_PICKED {
+        self.native_shaders.rendered_frames = self.native_shaders.rendered_frames.saturating_add(1);
+        let name = picked.to_owned();
+        let dimension = match self.dim {
+            Dim::Overworld => 0,
+            Dim::Nether => -1,
+            Dim::End => 1,
+        };
+        if cfg!(target_os = "android") && horizon_client::android_runtime::shader_compat() {
+            // Mobile Shader Compatibility builds *no* shader pipeline at all. Even a
+            // light pack's programs can take a driver down during pipeline creation,
+            // and a crash there cannot be recovered, so the game keeps the vanilla
+            // renderer and only remembers the pack the player selected.
+            self.note_shader_stage("compat");
+            self.use_safe_shader_fallback(&name, dimension);
+            self.finish_shader_launch();
+        } else if picked == super::native_shaders::VOLT_SHADERS_PICKED {
+            self.note_shader_stage("volt");
             self.tick_volt_shaders();
             self.finish_shader_launch();
         } else {
-            let name = picked.to_owned();
-            let dimension = match self.dim {
-                Dim::Overworld => 0,
-                Dim::Nether => -1,
-                Dim::End => 1,
-            };
             let mut path = Self::shader_packs_dir().join(&name);
             if !path.exists() {
                 if let Some(bytes) = horizon_shader_api::build_builtin_hshader_bytes(&name) {
@@ -395,32 +445,8 @@ impl Game<'_> {
             }
             if horizon_shader_api::package::is_pack(&path) {
                 // One of Horizon's own packs (game/native_shaders.rs).
+                self.note_shader_stage("native");
                 self.tick_native_shader_pack(&path);
-                self.finish_shader_launch();
-            } else if cfg!(target_os = "android")
-                && horizon_client::android_runtime::shader_compat()
-            {
-                // Mobile Shader Compatibility: a Java shader pack is rendered by the
-                // built-in compatibility shader instead of compiling device pipelines
-                // that can abort the process (a shader pack must never close the game).
-                if self.native_shaders.fallback_dim != Some(dimension) {
-                    self.native_shaders.fallback_dim = Some(dimension);
-                    self.pack_ids = None;
-                    if let Some(renderer) = &mut self.renderer {
-                        renderer.set_shader_pack(dimension, None, &[]);
-                    }
-                    if !self.apply_android_shader_fallback(&name) {
-                        log::warn!(
-                            "shader pack {name}: mobile compatibility shader unavailable; keeping the vanilla look"
-                        );
-                    }
-                    self.system_message(Text::colored(
-                        format!(
-                            "{name}: mobile shader compatibility is on, so the safe built-in shader is used instead of the pack's GPU programs."
-                        ),
-                        0xFFAA33,
-                    ));
-                }
                 self.finish_shader_launch();
             } else if self.native_shaders.fallback_dim != Some(dimension)
                 && self
@@ -437,6 +463,7 @@ impl Game<'_> {
                             .as_ref()
                             .is_some_and(|j| j.name == name && j.dimension == dimension);
                         if !matches_job {
+                            self.note_shader_stage("compile");
                             let renderer = self.renderer.as_mut().unwrap();
                             let mut macros = Macros::standard();
                             renderer.define_pack_macros(&mut macros);
@@ -516,6 +543,7 @@ impl Game<'_> {
                                     started_ids.elapsed().as_millis()
                                 );
                                 if let Some(renderer) = &self.renderer {
+                                    self.note_shader_stage("pipelines");
                                     let ctx = renderer.shader_pack_build_context();
                                     let build_gpu = move || {
                                         let built = ctx.build(prepared.post, &table);
@@ -575,6 +603,7 @@ impl Game<'_> {
                         match gpu_res {
                             Ok(built_pack) => {
                                 let mut active = false;
+                                self.note_shader_stage("install");
                                 if let Some(renderer) = &mut self.renderer {
                                     if let Some((programs, notes)) = renderer
                                         .install_built_shader_pack(dimension, Some(built_pack.built))
@@ -617,6 +646,7 @@ impl Game<'_> {
                         }
                     }
                 } else {
+                    self.note_shader_stage("compile");
                     let started = std::time::Instant::now();
                     let (macros, inputs) = {
                         let renderer = self.renderer.as_mut().unwrap();

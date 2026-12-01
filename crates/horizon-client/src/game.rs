@@ -15397,8 +15397,11 @@ impl Game<'_> {
             // and strictly underneath our touch controls and floating menu overlays.
             #[cfg(target_os = "android")]
             if self.pad.touch_ui.virtual_mouse
-                || (self.volt_jei_visible() && !self.captured)
-                || (self.pad_in_menu() && !self.captured && crate::keyboard_mouse_input())
+                || (self.pad.touch.settings.virtual_mouse_enabled
+                    && ((self.volt_jei_visible() && !self.captured)
+                        || (self.pad_in_menu()
+                            && !self.captured
+                            && crate::keyboard_mouse_input())))
             {
                 horizon_client::touch_ui::draw_pointer_styled(
                     &mut hud,

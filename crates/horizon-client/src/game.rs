@@ -15397,8 +15397,11 @@ impl Game<'_> {
             // and strictly underneath our touch controls and floating menu overlays.
             #[cfg(target_os = "android")]
             if self.pad.touch_ui.virtual_mouse
-                || (self.volt_jei_visible() && !self.captured)
-                || (self.pad_in_menu() && !self.captured && crate::keyboard_mouse_input())
+                || (self.pad.touch.settings.virtual_mouse_enabled
+                    && ((self.volt_jei_visible() && !self.captured)
+                        || (self.pad_in_menu()
+                            && !self.captured
+                            && crate::keyboard_mouse_input())))
             {
                 horizon_client::touch_ui::draw_pointer_styled(
                     &mut hud,
@@ -15410,16 +15413,21 @@ impl Game<'_> {
                 );
             }
             let in_menu = self.pad_in_menu();
+            let in_game_gui = self.title.is_none() && in_menu;
+            self.pad.touch.in_menu = in_menu;
+            self.pad.touch.in_game_gui = in_game_gui;
+            self.pad.touch.in_inventory =
+                matches!(self.screen, Screen::Inventory | Screen::Creative);
             let waiting_for_key = self.screen == Screen::Options && self.options_waiting_for_key();
             let show_controls = (!in_menu
                 || self.pad.touch.settings.overlay_show_controls_in_menus
-                || self.pad.touch.has_menu_visible_custom())
+                || self.pad.touch.has_menu_visible_custom()
+                // A button the player can still see in a GUI needs the HUD layer drawn
+                // on top of that GUI instead of vanishing with it.
+                || self.pad.touch.has_menu_visible_controls())
                 && !waiting_for_key
                 && (!self.ui.hide_gui || in_menu)
                 && self.replay.is_none();
-            self.pad.touch.in_menu = in_menu;
-            self.pad.touch.in_inventory =
-                matches!(self.screen, Screen::Inventory | Screen::Creative);
             self.pad.touch.goy_rendered_by_ui = true;
             if show_controls && (self.player.is_some() || self.settings.keypad.enabled) {
                 if !in_menu {

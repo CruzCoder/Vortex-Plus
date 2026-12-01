@@ -39,6 +39,12 @@ pub(super) struct NativeShaders {
     /// Dimension for which a failing `.zip` shader pack fell back to Android compatibility
     /// (`None` when active `.zip` pack or no fallback has fired), preventing recompile loops.
     pub fallback_dim: Option<i32>,
+    /// Pack name the compatibility fallback was announced for, so switching packs in
+    /// the same dimension still tells the player what happened.
+    pub fallback_name: Option<String>,
+    /// Frames the picked pack has been driven for; the launcher's crash marker is
+    /// only cleared once the pack has survived a moment of real rendering.
+    pub rendered_frames: u32,
 }
 
 impl NativeShaders {

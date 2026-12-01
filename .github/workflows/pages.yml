@@ -2,7 +2,7 @@ name: Volt Plus Website (GitHub Pages)
 
 on:
   push:
-    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus]
+    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus]
     paths:
       - 'website/**'
       - 'tools/build_pages_site.py'

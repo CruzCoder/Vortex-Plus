@@ -1,0 +1,53 @@
+# Ten screens, the Night look
+
+A browser drawing of ten launcher screens in Horizon's Night design language
+(`docs/design-system.md`, "Night"), so they can be compared, screenshotted and argued about without
+a build. It is a reference, not the launcher: HTML and CSS where the launcher is GPUI.
+
+Open `design/night-screens/index.html` over HTTP from the repository's root — `python3 -m
+http.server 8080` then <http://localhost:8080/design/night-screens/> — because the page reads the
+theme's tokens and fonts from where they already live:
+
+| What | Where it comes from |
+|------|---------------------|
+| Colours, type steps, sizes | `crates/horizon-theme/tokens.css` (generated from `crates/horizon-theme`), linked before `gallery.css` |
+| Bricolage Grotesque, its display cut, Geist Mono | `crates/horizon-theme/fonts/*.ttf` |
+| Icons | `crates/horizon-theme/icons/pixel/*.svg`, inlined into `icons.js` |
+| The mark | `docs/media/brand/mark.svg`, in `mark.js` |
+| The partner banner, the loader logos | `launcher/assets/` |
+
+Light and dark switch the tokens themselves (`Night` and `Dawn`): nothing in `gallery.css` names a
+colour of its own.
+
+## The ten
+
+| # | Screen | In the launcher |
+|---|--------|-----------------|
+| 01 | Home: the instance over the sky, Play, the tabs, what Play needs | `launcher/src/home.rs`, `home_tabs.rs` |
+| 02 | Getting ready: Play names the step, the bar, the five steps | `launcher/src/home.rs` |
+| 03 | Worlds: Home's Worlds tab, with a backup notice and a delete in progress | `launcher/src/worlds_page.rs` |
+| 04 | Multiplayer: the instance's server list, ping and Join | `launcher/src/multiplayer_page.rs` |
+| 05 | Packs: resource and shader packs, switches and the drop zone | `launcher/src/packs_page.rs` |
+| 06 | Mods: the browser, Modrinth and Horizon's registry behind one search | `launcher/src/mods_page.rs` |
+| 07 | Instance mods: the loader's mods on one card, updates as amber pills | `launcher/src/instance_mods.rs` |
+| 08 | Console: a plate of mono lines, the command field inside it | `launcher/src/console_page.rs` |
+| 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
+| 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/new_instance.rs` |
+
+## Files
+
+- `index.html` — the gallery's ten sections.
+- `gallery.css` — the launcher window, its plates, controls and lists, on the theme's tokens.
+- `frame.js` — the sky, sidebar, top bar and account chip every screen shares.
+- `screens.js` — the ten screens' own content.
+- `sky.js` — the night sky, painted from `launcher/src/sky.rs`'s shapes: the banded sky, the three
+  cloud layers, the sliced sun, the far and near skylines, the stars.
+- `icons.js` — the 34 Pixelarticons (MIT) as `<symbol>`s.
+- `mark.js` — Horizon's mark, and a skin head drawn in whole pixels.
+- `gallery.js` — the Night/Dawn switch.
+
+## What it is not
+
+Numbers, names and worlds are made up. The screens show the layout, the type and the colours the
+design system asks for, and the copy the launcher's own pages use ("Getting ready…", "Move it to the
+trash?", "from Modrinth"), so the words and the shape can be judged together.

@@ -1,0 +1,830 @@
+// The ten screens. Each one writes only what is inside the page; the frame (sky, sidebar, top
+// bar) is HZ.frame's, and the pieces are the ones docs/design-system.md names for Night.
+(() => {
+  const { icon, instanceIcon, miniHero, frame, mark, face } = HZ;
+
+  const dot = (state = "ok") => `<span class="sq ${state}"></span>`;
+
+  const tabStrip = (tabs, actions = "") => `
+    <div class="strip">
+      <div class="tabs" role="tablist">
+        ${tabs
+          .map(
+            ([name, count, open]) => `
+          <button class="tab-pill" role="tab" aria-selected="${open ? "true" : "false"}">
+            <span>${name}</span>${count != null ? `<b>${count}</b>` : ""}
+          </button>`,
+          )
+          .join("")}
+      </div>
+      ${actions ? `<div class="actions">${actions}</div>` : ""}
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 01 · Home
+  // ---------------------------------------------------------------------------------------------
+  const home = () => `
+    <div class="hero">
+      <div class="hero-copy">
+        <div class="hero-state">
+          ${dot()}<span>Minecraft: Java Edition 26.3</span>
+          <span class="sep">·</span><span>Horizon 0.7.7</span>
+          <span class="sep">·</span><span>Ready</span>
+          <span class="sep">·</span><span class="dim">1,284 playing now</span>
+          <span class="sep">·</span><span class="dim">312 on the official SMP</span>
+        </div>
+        <div class="hero-name">
+          ${instanceIcon("grass", "lg")}
+          <h1>Horizon</h1>
+        </div>
+        <div class="hero-played">Played yesterday · 4 h 12 min</div>
+        <div class="install-line" style="margin-top:4px">
+          ${dot("accent")}<span>0.8.0 available</span>
+          <a class="link" href="#" style="font-size:12px">Install</a>
+        </div>
+        <div class="hero-actions">
+          <button class="btn btn--main">${icon("play", "i i-20")} Play</button>
+          <button class="btn btn--raised" style="height:56px;padding:0 18px">
+            <span class="mono" style="color:var(--night-muted);font-size:10px;letter-spacing:.08em">VERSION</span>
+            <span style="font-family:var(--night-font);font-size:14px;font-weight:600">0.7.7</span>
+            ${icon("chevron-down", "i i-14")}
+          </button>
+          <button class="btn btn--quiet">Mods</button>
+          <button class="btn btn--quiet">${icon("folder", "i i-14")} Folder</button>
+        </div>
+      </div>
+
+      <div class="hero-card plate">
+        <span class="micro-head">What's new</span>
+        <strong style="font-size:15px;letter-spacing:-.005em">0.8.0 · The Nether, finished</strong>
+        <p class="soft" style="margin:0;font-size:12px;line-height:1.5">
+          Bastions, piglin trading and the soul sand valley's fog. Nether portals keep their link
+          through a restart.
+        </p>
+        <div class="rule" style="margin:6px 0 4px"></div>
+        <span class="micro-head">Join a friend</span>
+        <div class="field-row">
+          <input class="field field--mono" placeholder="Paste an invite code" />
+          <button class="btn btn--raised btn--sm">Join</button>
+        </div>
+      </div>
+    </div>
+
+    ${tabStrip(
+      [
+        ["Overview", null, true],
+        ["Mods", 24, false],
+        ["Worlds", 6, false],
+        ["Multiplayer", 4, false],
+        ["Packs", 3, false],
+        ["Screenshots", 18, false],
+        ["Console", null, false],
+      ],
+      `<button class="btn btn--quiet btn--sm">${icon("folder", "i i-14")} Open folder</button>`,
+    )}
+
+    <div class="plate">
+      <div class="need-row">
+        <span class="slot slot--a">${icon("box", "i i-20")}</span>
+        <div class="grow">
+          <div class="label">The game</div>
+          <div class="detail">Minecraft 26.3, from Mojang, for your account.</div>
+        </div>
+        <div class="state">${dot()} Ready</div>
+        <button class="btn btn--quiet btn--sm">Verify</button>
+      </div>
+      <div class="need-row">
+        <span class="slot slot--d">${icon("zap", "i i-20")}</span>
+        <div class="grow">
+          <div class="label">Resources</div>
+          <div class="detail">1.4 GB prepared · sounds, models, textures, language files.</div>
+        </div>
+        <div class="state">${dot()} Ready</div>
+        <button class="btn btn--quiet btn--sm">${icon("reload", "i i-14")}</button>
+      </div>
+      <div class="need-row">
+        <span class="slot slot--b">${icon("package", "i i-20")}</span>
+        <div class="grow">
+          <div class="label">Mods</div>
+          <div class="detail">24 installed · 2 updates found in the browser.</div>
+        </div>
+        <div class="state"><span class="pill">2 updates</span></div>
+        <button class="btn btn--quiet btn--sm">Update all</button>
+      </div>
+      <div class="need-row">
+        <span class="icon-tile">${face(28)}</span>
+        <div class="grow">
+          <div class="label">steve_dev</div>
+          <div class="detail">Microsoft account · signs in once, keeps the token.</div>
+        </div>
+        <div class="state">${dot()} Signed in</div>
+        <button class="btn btn--quiet btn--sm">Manage accounts</button>
+      </div>
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 02 · Getting ready
+  // ---------------------------------------------------------------------------------------------
+  const steps = [
+    ["Game files", "done", "26.3 · 412 MB"],
+    ["Java", "done", "Java 21 · Temurin"],
+    ["Sounds", "done", "1,204 files"],
+    ["Prepare", "now", "68% · about 40 s left"],
+    ["Play", "next", ""],
+  ];
+  const gettingReady = () => `
+    <div class="hero">
+      <div class="hero-copy">
+        <div class="hero-state">
+          ${dot("warn")}<span>Minecraft: Java Edition 26.3</span>
+          <span class="sep">·</span><span>Horizon 0.7.7</span>
+          <span class="sep">·</span><span>Getting ready… 68%</span>
+        </div>
+        <div class="hero-name">
+          ${instanceIcon("grass", "lg")}
+          <h1>Horizon</h1>
+        </div>
+        <div class="hero-played">Played yesterday · 4 h 12 min</div>
+        <div class="hero-actions">
+          <button class="btn btn--main is-disabled" style="min-width:300px;justify-content:flex-start">
+            <span style="display:flex;flex-direction:column;align-items:flex-start;gap:2px">
+              <span>Getting ready… 68%</span>
+              <span style="font-size:12px;font-weight:500;opacity:.82">Downloads 26.3 and Java 21, about 600 MB</span>
+            </span>
+          </button>
+          <button class="btn btn--quiet">Cancel</button>
+        </div>
+        <div class="progress" style="max-width:440px;margin-top:18px;height:4px">
+          <i style="width:68%"></i>
+        </div>
+        <div class="row-inline" style="margin-top:8px;font-size:12px;color:var(--night-muted)">
+          <span class="mono">Prepare · 412 of 606 MB</span>
+          <span>·</span>
+          <span>about 40 s left</span>
+        </div>
+        <div class="steps" style="margin-top:22px;max-width:560px">
+          ${steps
+            .map(
+              ([name, state, detail], i) => `
+            <div class="step" data-state="${state}">
+              <span class="step-mark">${
+                state === "done"
+                  ? icon("check", "i i-14")
+                  : state === "now"
+                    ? `<span class="step-dot"></span>`
+                    : ""
+              }</span>
+              <span class="step-name">${name}</span>
+              <span class="step-detail mono">${detail}</span>
+            </div>`,
+            )
+            .join("")}
+        </div>
+      </div>
+
+      <div class="hero-card plate">
+        <span class="micro-head">What Play does</span>
+        <p class="soft" style="margin:0;font-size:12px;line-height:1.6">
+          It downloads the game from Mojang for your account, prepares its resources, then starts the
+          game with the four mods you turned on.
+        </p>
+        <div class="rule" style="margin:8px 0"></div>
+        <div class="row-inline" style="justify-content:space-between;font-size:12px">
+          <span class="dim">Started</span><span class="mono soft">14:02</span>
+        </div>
+        <div class="row-inline" style="justify-content:space-between;font-size:12px">
+          <span class="dim">Kept for next time</span><span class="mono soft">game files · Java</span>
+        </div>
+      </div>
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 03 · Worlds
+  // ---------------------------------------------------------------------------------------------
+  const worlds = [
+    {
+      name: "The Long Winter",
+      facts: "Survival · 1.21.4 · today · 412 MB",
+      slot: "slot--c",
+      play: false,
+    },
+    { name: "Skyblock", facts: "Survival · 1.21.4 · 3 days ago · 88 MB", slot: "slot--d", play: false },
+    { name: "Redstone lab", facts: "Creative · 26.3 · 8 days ago · 1.2 GB", slot: "slot--a", play: false },
+    { name: "Amplified", facts: "Survival · 26.3 · 2026-10-14 · 640 MB", slot: "slot--b", play: false },
+  ];
+  const worldsScreen = () => `
+    ${miniHero(
+      "Horizon",
+      "Minecraft 26.3 · Ready",
+      "ok",
+      `<button class="btn btn--raised btn--sm">${icon("folder", "i i-14")} Open folder</button>`,
+    )}
+    ${tabStrip([
+      ["Overview", null, false],
+      ["Mods", 24, false],
+      ["Worlds", 6, true],
+      ["Multiplayer", 4, false],
+      ["Packs", 3, false],
+      ["Screenshots", 18, false],
+      ["Console", null, false],
+    ])}
+    <div class="notice plate">
+      <span class="dot"></span>
+      <span><strong>The Long Winter</strong> backed up.</span>
+      <a class="link" href="#" style="font-size:12px;margin-left:auto">Open backups</a>
+    </div>
+    <div class="list plate">
+      ${worlds
+        .map(
+          (w) => `
+        <div class="row">
+          <span class="slot slot--world ${w.slot}"></span>
+          <div class="grow">
+            <div class="name lg">${w.name}</div>
+            <div class="sub">${w.facts}</div>
+          </div>
+          <div class="end">
+            <button class="btn btn--raised btn--sm">${icon("play", "i i-14")} Play</button>
+            <button class="btn btn--quiet btn--sm">Back up</button>
+            <button class="btn btn--quiet btn--sm">Copy</button>
+            <button class="btn btn--quiet btn--sm">Delete</button>
+            <button class="btn btn--quiet btn--sm" aria-label="Open folder">${icon("folder", "i i-14")}</button>
+          </div>
+        </div>`,
+        )
+        .join("")}
+      <div class="row">
+        <span class="slot slot--world" style="background:color-mix(in srgb,var(--night-ink) 6%,transparent)">${icon("image", "i i-18")}</span>
+        <div class="grow">
+          <div class="name lg">Pocket world</div>
+          <div class="sub">Survival · 26.3 · not played yet · 24 MB</div>
+        </div>
+        <div class="end">
+          <button class="btn btn--raised btn--sm">${icon("play", "i i-14")} Play</button>
+          <button class="btn btn--quiet btn--sm">Back up</button>
+          <button class="btn btn--quiet btn--sm">Copy</button>
+          <button class="btn btn--quiet btn--sm">Delete</button>
+        </div>
+      </div>
+      <div class="row" style="background:color-mix(in srgb,var(--night-danger) 7%,transparent)">
+        <span class="slot slot--world slot--b"></span>
+        <div class="grow">
+          <div class="name lg">Old creative</div>
+          <div class="sub bad">Move it to the trash?</div>
+        </div>
+        <div class="end">
+          <button class="btn btn--quiet btn--sm">Keep</button>
+          <button class="btn btn--raised btn--sm" style="color:var(--night-danger)">Move to trash</button>
+        </div>
+      </div>
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 04 · Multiplayer
+  // ---------------------------------------------------------------------------------------------
+  const servers = [
+    ["Hypixel", "mc.hypixel.net", "3 bars", "lvl-3", "1,204 ms", false],
+    ["play.volt.plus", "play.volt.plus", "2 bars", "lvl-2", "84 ms", false],
+    ["Survival", "192.168.1.24:25565", "3 bars", "lvl-3", "4 ms", true],
+    ["An old friend's", "mc.example.net", "no answer", "", "timed out", false],
+  ];
+  const multiplayer = () => `
+    ${miniHero(
+      "Horizon",
+      "Minecraft 26.3 · Ready",
+      "ok",
+      `<button class="btn btn--raised btn--sm">${icon("plus", "i i-14")} Add server</button>`,
+    )}
+    ${tabStrip([
+      ["Overview", null, false],
+      ["Mods", 24, false],
+      ["Worlds", 6, false],
+      ["Multiplayer", 4, true],
+      ["Packs", 3, false],
+      ["Screenshots", 18, false],
+      ["Console", null, false],
+    ])}
+    <div class="notice plate">
+      <span class="dot"></span>
+      <span>Copied the address of <strong>Survival</strong> to the clipboard.</span>
+    </div>
+    <div class="list plate">
+      ${servers
+        .map(
+          ([name, address, barsLabel, bars, ping, onLan]) => `
+        <div class="row">
+          <span class="slot ${onLan ? "slot--d" : "slot--a"}">${icon("server", "i i-20")}</span>
+          <div class="grow">
+            <div class="name">${name}${onLan ? ' <span class="pill pill--ok" style="margin-left:6px">On this network</span>' : ""}</div>
+            <div class="sub mono">${address}</div>
+          </div>
+          <div class="end">
+            <span class="mono dim" style="display:flex;align-items:center;gap:8px">
+              <span class="ping ${bars}" title="${barsLabel}"><i></i><i></i><i></i></span>${ping}
+            </span>
+            <button class="btn btn--raised btn--sm">Join</button>
+            <button class="btn btn--quiet btn--sm" aria-label="Copy the address">${icon("book-open", "i i-14")}</button>
+            <button class="btn btn--quiet btn--sm">Edit</button>
+            <button class="btn btn--quiet btn--sm">Remove</button>
+          </div>
+        </div>`,
+        )
+        .join("")}
+    </div>
+    <div class="dropzone" style="margin-top:12px">
+      Drop a server address here to add it, or type one with Add server.
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 05 · Packs
+  // ---------------------------------------------------------------------------------------------
+  const pack = (name, kind, detail, on, slot, extra = "") => `
+    <div class="row">
+      <span class="slot ${slot}"></span>
+      <div class="grow">
+        <div class="name">${name}${extra}</div>
+        <div class="sub">${detail}</div>
+      </div>
+      <div class="end">
+        <span class="mono dim">${kind}</span>
+        <button class="switch" role="switch" aria-checked="${on}" aria-label="${name}"></button>
+        <button class="btn btn--quiet btn--sm" aria-label="Open its folder">${icon("folder", "i i-14")}</button>
+      </div>
+    </div>`;
+  const packs = () => `
+    ${miniHero(
+      "Horizon",
+      "Minecraft 26.3 · Ready",
+      "ok",
+      `<button class="btn btn--raised btn--sm">${icon("plus", "i i-14")} Add pack</button>`,
+    )}
+    ${tabStrip([
+      ["Overview", null, false],
+      ["Mods", 24, false],
+      ["Worlds", 6, false],
+      ["Multiplayer", 4, false],
+      ["Packs", 3, true],
+      ["Screenshots", 18, false],
+      ["Console", null, false],
+    ])}
+    <div class="split" style="grid-template-columns:minmax(0,1fr) minmax(0,300px)">
+      <div>
+        <div class="section-head">
+          <h3>Resource packs</h3>
+          <span class="caption">Loaded top to bottom; a skin is packed last</span>
+        </div>
+        <div class="list plate">
+          ${pack("Volt Plus UI", "32×", "From this launcher · 42 MB", true, "slot--a")}
+          ${pack("Bare Bones", "16×", "From Modrinth · 18 MB", true, "slot--d")}
+          ${pack("Stay True", "16×", "Dropped in · 12 MB", false, "slot--b")}
+        </div>
+        <div class="section-head">
+          <h3>Shader packs</h3>
+          <span class="caption">Rendered by Horizon's own pipeline</span>
+        </div>
+        <div class="list plate">
+          ${pack("Nebula", "shader", "From Modrinth · 3 MB", true, "slot--c")}
+          <div class="row">
+            <span class="slot" style="background:transparent;border:1px dashed var(--night-stroke)">${icon("plus", "i i-18")}</span>
+            <div class="grow">
+              <div class="name dim" style="font-weight:500">None yet: drop a .hshader or a shader pack .zip here.</div>
+              <div class="sub">Horizon reads shader packs from this folder only.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="plate" style="padding:16px">
+          <span class="micro-head">The pack's order</span>
+          <p class="soft" style="font-size:12px;line-height:1.6;margin:8px 0 12px">
+            A pack above another wins where both change the same picture. Drag a row to move it.
+          </p>
+          <div class="row-inline">
+            <button class="btn btn--quiet btn--sm">${icon("arrow-left", "i i-14")} Up</button>
+            <button class="btn btn--quiet btn--sm">${icon("chevron-down", "i i-14")} Down</button>
+          </div>
+        </div>
+        <div class="dropzone">Drop a .zip or .hshader here</div>
+      </div>
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 06 · Mods (the browser)
+  // ---------------------------------------------------------------------------------------------
+  const modCard = (title, from, stats, shot, action) => `
+    <article class="mod-card plate">
+      <div class="shot ${shot}">the mod's own picture</div>
+      <h4>${title}</h4>
+      <span class="from">${from}</span>
+      <div class="foot">
+        <span class="stats">${stats}</span>
+        ${action}
+      </div>
+    </article>`;
+  const mods = () => `
+    <div class="page-head" style="align-items:center;margin-bottom:16px">
+      <div class="row-inline" style="gap:12px">
+        <h1 style="font-size:40px">Mods</h1>
+        <div class="segmented" role="group" aria-label="Source">
+          <button aria-pressed="true">Modrinth</button>
+          <button aria-pressed="false">Horizon's registry</button>
+          <button aria-pressed="false">Local files</button>
+        </div>
+      </div>
+      <div class="actions">
+        <label class="search" style="min-width:300px">
+          ${icon("search", "i i-18")}
+          <input placeholder="Search mods, packs and shaders" value="sodium" />
+        </label>
+      </div>
+    </div>
+    <div class="row-inline" style="margin-bottom:16px;justify-content:space-between">
+      <div class="chips">
+        <button class="chip" aria-pressed="true">26.3</button>
+        <button class="chip" aria-pressed="false">Fabric</button>
+        <button class="chip" aria-pressed="false">Performance</button>
+        <button class="chip" aria-pressed="false">Client and server</button>
+        <button class="chip" aria-pressed="false">Open source</button>
+      </div>
+      <span class="mono dim">128 results for “sodium” · sorted by downloads</span>
+    </div>
+    <div class="card-grid">
+      ${modCard(
+        "Sodium",
+        "from Modrinth · 26.3 · Fabric",
+        "18.4M downloads · ★ 4.9",
+        "",
+        `<button class="btn btn--accent btn--sm">Install</button>`,
+      )}
+      ${modCard(
+        "Iris Shaders",
+        "from Modrinth · 26.3 · Fabric",
+        "9.1M downloads · ★ 4.8",
+        "alt",
+        `<button class="btn btn--raised btn--sm">Installed</button>`,
+      )}
+      ${modCard(
+        "Lithium",
+        "from Modrinth · 26.3 · Fabric",
+        "7.7M downloads · ★ 4.8",
+        "alt2",
+        `<button class="btn btn--accent btn--sm">Install</button>`,
+      )}
+      ${modCard(
+        "Horizon native: fast leaves",
+        "from Horizon's registry · a native mod",
+        "built here · needs a rebuild",
+        "alt",
+        `<button class="btn btn--raised btn--sm">Build</button>`,
+      )}
+      ${modCard(
+        "Indium",
+        "from Modrinth · 26.3 · Fabric",
+        "2.2M downloads · ★ 4.6",
+        "",
+        `<button class="btn btn--accent btn--sm">Install</button>`,
+      )}
+      ${modCard(
+        "Create",
+        "from Modrinth · 26.3 · Fabric",
+        "12.8M downloads · ★ 4.9",
+        "alt2",
+        `<button class="btn btn--accent btn--sm">Install</button>`,
+      )}
+    </div>
+    <div class="row-inline" style="justify-content:center;margin-top:18px">
+      <button class="btn btn--quiet">Show more</button>
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 07 · Instance mods
+  // ---------------------------------------------------------------------------------------------
+  const jar = (name, version, from, slot, on, update) => `
+    <div class="row">
+      <span class="slot ${slot}">${icon("box", "i i-18")}</span>
+      <div class="grow">
+        <div class="name">${name} <span class="mono dim" style="font-weight:400">${version}</span></div>
+        <div class="sub">${from}</div>
+      </div>
+      <div class="end">
+        ${update ? `<span class="pill">${update}</span>` : ""}
+        <button class="switch" role="switch" aria-checked="${on}" aria-label="${name}"></button>
+      </div>
+    </div>`;
+  const instanceMods = () => `
+    ${miniHero(
+      "Horizon",
+      "Minecraft 26.3 · Ready",
+      "ok",
+      `<button class="btn btn--quiet btn--sm">${icon("folder", "i i-14")} Open folder</button>
+       <button class="btn btn--raised btn--sm">${icon("plus", "i i-14")} Add mods</button>`,
+    )}
+    ${tabStrip([
+      ["Overview", null, false],
+      ["Mods", 24, true],
+      ["Worlds", 6, false],
+      ["Multiplayer", 4, false],
+      ["Packs", 3, false],
+      ["Screenshots", 18, false],
+      ["Console", null, false],
+    ])}
+    <div class="plate plate-solid">
+      <div class="row" style="border-bottom:1px solid var(--night-rule);padding:14px">
+        <div class="grow" style="flex-direction:row;align-items:center;gap:12px">
+          <h3 style="margin:0;font-size:20px;letter-spacing:-.01em">Fabric mods</h3>
+          <span class="mono dim">24 · 22 on</span>
+        </div>
+        <div class="end">
+          <label class="search" style="min-width:200px;height:34px">
+            ${icon("search", "i i-14")}
+            <input placeholder="Filter installed" />
+          </label>
+          <button class="btn btn--quiet btn--sm">${icon("sliders", "i i-14")} Filters</button>
+          <button class="btn btn--raised btn--sm">Update all 2</button>
+        </div>
+      </div>
+      ${jar("Sodium", "0.6.9", "from Modrinth · needed by Iris", "slot--a", true, "0.6.13")}
+      ${jar("Iris Shaders", "1.8.4", "from Modrinth", "slot--c", true, "1.8.8")}
+      ${jar("Lithium", "0.15.2", "from Modrinth", "slot--d", true, "")}
+      ${jar("Indium", "1.0.36", "from Modrinth · needed by Sodium", "slot--b", true, "")}
+      ${jar("Fast leaves (native)", "0.4.0", "a native mod · built here", "slot--a", true, "")}
+      ${jar("My tweaks.jar", "—", "a local file · my-tweaks.jar", "slot--b", false, "")}
+      ${jar("Old backpack mod", "2.1.0", "a local file · renamed .disabled", "slot--c", false, "")}
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 08 · Console
+  // ---------------------------------------------------------------------------------------------
+  const log = [
+    ["14:02:11", "INFO", "Starting Horizon 0.7.7 for Minecraft 26.3", ""],
+    ["14:02:11", "INFO", "Java 21.0.2 · Temurin · 8 threads", ""],
+    ["14:02:12", "INFO", "Loaded 24 mods in 1.84 s", ""],
+    ["14:02:12", "WARN", "Iris Shaders: pack “Nebula” wants 26.2; loading anyway", "warn"],
+    ["14:02:13", "INFO", "Preparing resources: 1,204 files", ""],
+    ["14:02:15", "INFO", "Opening world <b>The Long Winter</b>", ""],
+    ["14:02:16", "INFO", "Chunk renderer: 12 workers, 2.4 GB of buffer", ""],
+    ["14:02:18", "INFO", "Steve joined the game", "ok"],
+    ["14:02:41", "WARN", "Can't keep up: 32 ms behind (1200 ms)", "warn"],
+    ["14:02:44", "INFO", "Saved the world in 412 ms", ""],
+    ["14:03:02", "ERROR", "Failed to load sound minecraft:custom.loop — missing file", "bad"],
+    ["14:03:02", "INFO", "Continuing without it", ""],
+    ["14:03:20", "INFO", "FPS 260 · 16 chunks · Vulkan", "ok"],
+  ];
+  const consoleBody = (lines) => `
+    <div class="console">
+      <div class="log">
+        ${lines
+          .map(
+            ([time, level, message, cls]) => `
+          <div class="line"><span class="t">${time}</span><span class="lv ${cls}">${level}</span><span class="msg">${message}</span></div>`,
+          )
+          .join("")}
+        <div class="line"><span class="t">14:03:24</span><span class="lv">INFO</span><span class="msg">Autosave: 412 ms</span></div>
+      </div>
+      <div class="cmd">
+        <span class="mono accent-hi">/</span>
+        <input class="field" placeholder="Type a command, e.g. /time set day" />
+        <button class="btn btn--raised btn--sm">Send</button>
+      </div>
+    </div>`;
+  const consoleScreen = () => `
+    ${miniHero(
+      "Horizon",
+      "Minecraft 26.3 · Running",
+      "ok",
+      `<button class="btn btn--quiet btn--sm">${icon("archive", "i i-14")} Share the log</button>`,
+    )}
+    ${tabStrip(
+      [
+        ["Overview", null, false],
+        ["Mods", 24, false],
+        ["Worlds", 6, false],
+        ["Multiplayer", 4, false],
+        ["Packs", 3, false],
+        ["Screenshots", 18, false],
+        ["Console", null, true],
+      ],
+      `<label class="search" style="min-width:220px;height:32px">${icon("search", "i i-14")}<input placeholder="Search the log" /></label>
+       <button class="btn btn--raised btn--sm">${icon("chevron-right", "i i-14")} Follow</button>`,
+    )}
+    ${consoleBody(log)}`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 09 · Servers
+  // ---------------------------------------------------------------------------------------------
+  const serverPanel = () => `
+    <div class="server-panel plate plate-solid">
+      <div class="head">
+        <span class="slot slot--d">${icon("server", "i i-20")}</span>
+        <div class="grow">
+          <h3>Survival</h3>
+          <div class="state">${dot()} Running · 2 players online · 26.3 · up 3 h 12 min</div>
+        </div>
+        <div class="end">
+          <button class="btn btn--raised btn--sm">${icon("reload", "i i-14")} Restart</button>
+          <button class="btn btn--quiet btn--sm">Export to share</button>
+          <button class="btn btn--quiet btn--sm">Stop</button>
+        </div>
+      </div>
+      <div class="columns">
+        <div class="stack">
+          <div class="kv-grid">
+            <div class="kv">
+              <span class="k">Address on this network</span>
+              <span class="v mono">192.168.1.24:25565</span>
+            </div>
+            <div class="kv">
+              <span class="k">Online now</span>
+              <span class="v">steve_dev, alex</span>
+            </div>
+            <div class="kv">
+              <span class="k">Friends over the internet · Tailscale</span>
+              <span class="v mono">100.84.12.9:25565</span>
+            </div>
+            <div class="kv">
+              <span class="k">World</span>
+              <span class="v">Survival · 1.4 GB · backed up today</span>
+            </div>
+          </div>
+          <div class="dropzone" style="min-height:76px">
+            Friends join with the address above; Tailscale shares it outside this network.
+          </div>
+        </div>
+        <div class="stack">
+          <div class="console" style="height:190px">
+            <div class="log">
+              <div class="line"><span class="t">14:02:02</span><span class="lv ok">INFO</span><span class="msg">Preparing spawn area: 100%</span></div>
+              <div class="line"><span class="t">14:02:03</span><span class="lv ok">INFO</span><span class="msg">Done (1.842s)! For help, type "help"</span></div>
+              <div class="line"><span class="t">14:02:18</span><span class="lv">INFO</span><span class="msg">steve_dev joined the game</span></div>
+              <div class="line"><span class="t">14:04:40</span><span class="lv">INFO</span><span class="msg">alex joined the game</span></div>
+              <div class="line"><span class="t">14:06:12</span><span class="lv">INFO</span><span class="msg">&lt;steve_dev&gt; anyone got spare iron?</span></div>
+            </div>
+            <div class="cmd">
+              <span class="mono accent-hi">/</span>
+              <input class="field" placeholder="Type a command" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  const serversScreen = () => `
+    <div class="page-head">
+      <div>
+        <h1>Servers</h1>
+        <p class="lede">Worlds that stay up for friends, hosted on this computer.</p>
+      </div>
+      <div class="actions">
+        <button class="btn btn--accent">${icon("plus", "i i-14")} Create a server</button>
+      </div>
+    </div>
+    ${serverPanel()}
+    <div class="page-head" style="margin:22px 0 10px;align-items:flex-end">
+      <div class="micro-head">Your servers</div>
+      <div class="mono dim">2 · one running</div>
+    </div>
+    <div class="list plate">
+      <div class="row" aria-current="true" style="background:color-mix(in srgb,var(--night-card-hi) 50%,transparent)">
+        <span class="slot slot--d">${icon("server", "i i-18")}</span>
+        <div class="grow">
+          <div class="name">Survival</div>
+          <div class="sub">${dot()}Running · 2 online · 192.168.1.24:25565</div>
+        </div>
+        <div class="end">
+          <span class="ping lvl-3"><i></i><i></i><i></i></span>
+          <span class="mono dim">4 ms</span>
+        </div>
+      </div>
+      <div class="row">
+        <span class="slot slot--a">${icon("server", "i i-18")}</span>
+        <div class="grow">
+          <div class="name">Creative</div>
+          <div class="sub">${dot("")}Stopped · last played 2026-11-28</div>
+        </div>
+        <div class="end">
+          <button class="btn btn--quiet btn--sm">Start</button>
+        </div>
+      </div>
+    </div>
+    <div class="partner">
+      <span class="label">Partner</span>
+      <a href="#" rel="sponsored">
+        <img src="../../launcher/assets/sculk-banner.webp" alt="Sculk, a server host" loading="lazy" />
+      </a>
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
+  // 10 · New instance
+  // ---------------------------------------------------------------------------------------------
+  const versions = [
+    ["26.3", "the newest release", true],
+    ["26.2", "release", false],
+    ["26.2-rc2", "release candidate", false],
+    ["26.1", "release", false],
+    ["25.4", "release", false],
+    ["25.4-pre3", "snapshot", false],
+  ];
+  const newInstance = () => {
+    const dialog = `
+      <div class="scrim">
+        <div class="dialog">
+          <div class="head">
+            <div>
+              <h2>New instance</h2>
+              <div class="sub">Its own worlds and packs; your options and player name come along.</div>
+            </div>
+            <button class="icon-btn" aria-label="Close">${icon("close", "i i-18")}</button>
+          </div>
+          <div class="segmented" role="tablist" style="align-self:flex-start">
+            <button aria-pressed="false" role="tab">Horizon</button>
+            <button aria-pressed="false" role="tab">Vanilla</button>
+            <button aria-pressed="true" role="tab">Modded</button>
+          </div>
+          <div class="split" style="grid-template-columns:minmax(0,1fr) minmax(0,250px);gap:14px">
+            <div class="stack" style="gap:8px">
+              <div class="row-inline" style="justify-content:space-between">
+                <span class="micro-head">Minecraft version</span>
+                <a class="link" href="#" style="font-size:12px">Snapshots</a>
+              </div>
+              <label class="search" style="height:36px;min-width:0">
+                ${icon("search", "i i-14")}
+                <input placeholder="Search versions" />
+              </label>
+              <div class="version-list">
+                ${versions
+                  .map(
+                    ([v, kind, on]) => `
+                  <div class="row" role="option" aria-selected="${on}">
+                    <div class="grow" style="flex-direction:row;align-items:baseline;gap:8px">
+                      <span class="name" style="font-family:var(--mono);font-size:13px">${v}</span>
+                      <span class="sub">${kind}</span>
+                    </div>
+                    ${on ? `<span class="mono accent-hi">chosen</span>` : ""}
+                  </div>`,
+                  )
+                  .join("")}
+              </div>
+            </div>
+            <div class="stack" style="gap:10px">
+              <span class="micro-head">Loader</span>
+              <div class="stack" style="gap:6px">
+                <button class="loader-card" aria-pressed="true">
+                  <img src="../../launcher/assets/logos/quilt.png" alt="" />
+                  <span><b>Quilt</b><span>0.27.1 · newest stable</span></span>
+                </button>
+                <button class="loader-card" aria-pressed="false">
+                  <span class="inst-icon tint-b" style="width:28px;height:28px;font-size:13px">F</span>
+                  <span><b>Fabric</b><span>0.16.9 · newest stable</span></span>
+                </button>
+              </div>
+              <span class="micro-head" style="margin-top:6px">Name</span>
+              <input class="field" value="Quilt 26.3" />
+              <span class="mono dim" style="font-size:10px;line-height:1.6">
+                The name follows the choice until you type one.
+              </span>
+            </div>
+          </div>
+          <div class="rule"></div>
+          <div class="row-inline" style="justify-content:space-between">
+            <span class="dim" style="font-size:12px">Creates a folder in your data folder · about 40 MB</span>
+            <span class="row-inline">
+              <button class="btn btn--quiet">Cancel</button>
+              <button class="btn btn--accent">Create</button>
+            </span>
+          </div>
+        </div>
+      </div>`;
+    return {
+      body: home(),
+      overlay: dialog,
+    };
+  };
+
+  // ---------------------------------------------------------------------------------------------
+  // Mount
+  // ---------------------------------------------------------------------------------------------
+  document.getElementById("s01").innerHTML = frame(home());
+  document.getElementById("s02").innerHTML = frame(gettingReady());
+  document.getElementById("s03").innerHTML = frame(worldsScreen());
+  document.getElementById("s04").innerHTML = frame(multiplayer());
+  document.getElementById("s05").innerHTML = frame(packs());
+  document.getElementById("s06").innerHTML = frame(mods(), { tab: "Mods" });
+  document.getElementById("s07").innerHTML = frame(instanceMods());
+  document.getElementById("s08").innerHTML = frame(consoleScreen());
+  document.getElementById("s09").innerHTML = frame(serversScreen(), { tab: "Servers" });
+  const last = newInstance();
+  document.getElementById("s10").innerHTML = frame(last.body, { overlay: last.overlay });
+
+  document.getElementById("brand").innerHTML = `${mark(
+    "var(--night-ink)",
+    "var(--night-accent-hi)",
+    22,
+  )}<span>Horizon <span style="color:var(--night-accent-hi)">Volt Plus</span></span>`;
+
+  // The step list on screen 02.
+  document.querySelectorAll(".step").forEach((step) => {
+    const state = step.dataset.state;
+    if (state === "done") step.style.color = "var(--night-ink-soft)";
+    if (state === "now") step.style.color = "var(--night-ink)";
+    if (state === "next") step.style.color = "var(--night-muted)";
+  });
+})();

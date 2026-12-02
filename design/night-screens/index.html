@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ten screens — Volt Plus launcher in the Night look</title>
+<meta name="description" content="Ten launcher screens drawn in the Horizon Night design system: the sky, the cut plates, one violet, and the repository's own fonts." />
+<link rel="stylesheet" href="../../crates/horizon-theme/tokens.css" />
+<link rel="stylesheet" href="gallery.css" />
+</head>
+<body>
+<div class="shell">
+
+  <header class="masthead">
+    <a class="brand" href="#top" id="brand"></a>
+    <span class="tagline">Ten screens, the Night look</span>
+    <span class="spacer"></span>
+    <span class="hint">docs/design-system.md · Night</span>
+    <div class="theme-toggle" role="group" aria-label="Appearance">
+      <button type="button" data-set-theme="dark">Night</button>
+      <button type="button" data-set-theme="light">Dawn</button>
+    </div>
+  </header>
+
+  <section class="intro" id="top">
+    <div>
+      <p class="kicker" style="margin:0">Volt Plus launcher · 0.7.7</p>
+      <h1>Ten screens,<br />one night sky.</h1>
+      <p>
+        Every screen below is the launcher's own design language, drawn in a browser:
+        the banded sky from <code style="font-family:var(--mono);font-size:12px">launcher/src/sky.rs</code>,
+        plates whose corners are cut in pixel steps, one violet for the main action, and
+        Bricolage Grotesque with Geist Mono. The colours are read from
+        <code style="font-family:var(--mono);font-size:12px">crates/horizon-theme/tokens.css</code>;
+        the fonts are the repository's own cuts.
+      </p>
+    </div>
+    <aside>
+      <b>What this is</b>
+      A design reference, not the launcher: HTML and CSS instead of GPUI, so the ten screens can be
+      compared, screenshotted and argued about without a build. The real pages live in
+      <code>launcher/src/</code>.
+      <br /><br />
+      <b>Try it</b>
+      Switch Night and Dawn in the corner; every screen follows, because the tokens do.
+    </aside>
+  </section>
+
+  <nav class="jump" aria-label="The ten screens">
+    <a href="#home"><b>01</b>Home</a>
+    <a href="#getting-ready"><b>02</b>Getting ready</a>
+    <a href="#worlds"><b>03</b>Worlds</a>
+    <a href="#multiplayer"><b>04</b>Multiplayer</a>
+    <a href="#packs"><b>05</b>Packs</a>
+    <a href="#mods"><b>06</b>Mods</a>
+    <a href="#instance-mods"><b>07</b>Instance mods</a>
+    <a href="#console"><b>08</b>Console</a>
+    <a href="#servers"><b>09</b>Servers</a>
+    <a href="#new-instance"><b>10</b>New instance</a>
+  </nav>
+
+  <!-- 01 · Home ---------------------------------------------------------------->
+  <section class="screen" id="home">
+    <div class="screen-head">
+      <span class="index">01</span>
+      <div class="head-copy">
+        <h2>Home</h2>
+        <p class="note">
+          The selected instance's name in the display cut over the bare sky, a caption naming what it
+          plays and whether it is ready, and when it was played. Play is the one violet action; the
+          version picker is a raised control of the same height; Mods and Folder stay quiet.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/home.rs</b>HORIZON_LAUNCHER_PAGE=home</div>
+    </div>
+    <div id="s01"></div>
+  </section>
+
+  <!-- 02 · Getting ready ------------------------------------------------------->
+  <section class="screen" id="getting-ready">
+    <div class="screen-head">
+      <span class="index">02</span>
+      <div class="head-copy">
+        <h2>Getting ready</h2>
+        <p class="note">
+          Play names what it is doing and how far along it is, beside Cancel. Below sit the bar, what
+          is happening with the time left, and the steps — game files, Java, sounds, prepare, play —
+          the current one lit and those done ticked. Steps, never the log.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/home.rs</b>HORIZON_LAUNCHER_PAGE=getting-ready</div>
+    </div>
+    <div id="s02"></div>
+  </section>
+
+  <!-- 03 · Worlds -------------------------------------------------------------->
+  <section class="screen" id="worlds">
+    <div class="screen-head">
+      <span class="index">03</span>
+      <div class="head-copy">
+        <h2>Worlds</h2>
+        <p class="note">
+          Home's tabs hold one thing at a time: Overview, Mods, Worlds, Multiplayer, Packs, then
+          Screenshots and Console once they have something. A tab names how many it holds, and its
+          own buttons sit at the strip's end where a list's header would put them.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/worlds_page.rs</b>HORIZON_LAUNCHER_PAGE=worlds</div>
+    </div>
+    <div id="s03"></div>
+  </section>
+
+  <!-- 04 · Multiplayer --------------------------------------------------------->
+  <section class="screen" id="multiplayer">
+    <div class="screen-head">
+      <span class="index">04</span>
+      <div class="head-copy">
+        <h2>Multiplayer</h2>
+        <p class="note">
+          The instance's server list, straight out of its <code>servers.dat</code>: an icon, the
+          name and the address, the ping as three bars, then Join, Edit and Remove. A notice above
+          says what the last action did, in the accent, not in a colour of its own.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/multiplayer_page.rs</b>HORIZON_LAUNCHER_PAGE=multiplayer</div>
+    </div>
+    <div id="s04"></div>
+  </section>
+
+  <!-- 05 · Packs --------------------------------------------------------------->
+  <section class="screen" id="packs">
+    <div class="screen-head">
+      <span class="index">05</span>
+      <div class="head-copy">
+        <h2>Packs</h2>
+        <p class="note">
+          Resource packs and shader packs, in the order the game loads them. A row turns its pack on
+          or off with a switch, names where it came from, and opens its folder. The drop zone is the
+          only dashed edge on the screen: it is the one place a file lands.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/packs_page.rs</b>HORIZON_LAUNCHER_PAGE=packs</div>
+    </div>
+    <div id="s05"></div>
+  </section>
+
+  <!-- 06 · Mods ---------------------------------------------------------------->
+  <section class="screen" id="mods">
+    <div class="screen-head">
+      <span class="index">06</span>
+      <div class="head-copy">
+        <h2>Mods</h2>
+        <p class="note">
+          The browser: Modrinth and Horizon's own registry behind one search. A result is the mod's
+          own icon and gallery image, downloaded when first shown, its source named in text ("from
+          Modrinth", because Modrinth's logo is all rights reserved), and Install as the main action.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/mods_page.rs</b>HORIZON_LAUNCHER_PAGE=mods</div>
+    </div>
+    <div id="s06"></div>
+  </section>
+
+  <!-- 07 · Instance mods ------------------------------------------------------->
+  <section class="screen" id="instance-mods">
+    <div class="screen-head">
+      <span class="index">07</span>
+      <div class="head-copy">
+        <h2>Instance mods</h2>
+        <p class="note">
+          The instance's mods on one nearly opaque card, its loader in the header ("Fabric mods")
+          beside a filter. A row is the mod's icon, its name and version, where it comes from, and a
+          switch — a Java jar turned off is renamed <code style="font-family:var(--mono);font-size:11px">.disabled</code>. Updates are amber pills.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/instance_mods.rs</b>HORIZON_LAUNCHER_PAGE=instance-mods</div>
+    </div>
+    <div id="s07"></div>
+  </section>
+
+  <!-- 08 · Console ------------------------------------------------------------->
+  <section class="screen" id="console">
+    <div class="screen-head">
+      <span class="index">08</span>
+      <div class="head-copy">
+        <h2>Console</h2>
+        <p class="note">
+          A plate in the page's own tint, mono at the micro size, newest line at the bottom, the
+          command field inside the plate under a rule. Search and Follow sit in the strip; the
+          console only appears in the tabs once the game has said something.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/console_page.rs</b>HORIZON_LAUNCHER_PAGE=console</div>
+    </div>
+    <div id="s08"></div>
+  </section>
+
+  <!-- 09 · Servers ------------------------------------------------------------->
+  <section class="screen" id="servers">
+    <div class="screen-head">
+      <span class="index">09</span>
+      <div class="head-copy">
+        <h2>Servers</h2>
+        <p class="note">
+          A server the launcher hosts: its state, the address on this network as mono a friend can
+          copy, the players online now, and its console beside them. Start, Stop and Export to share
+          sit where the state is, not in a menu.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/servers_page.rs</b>HORIZON_LAUNCHER_PAGE=servers</div>
+    </div>
+    <div id="s09"></div>
+  </section>
+
+  <!-- 10 · New instance -------------------------------------------------------->
+  <section class="screen" id="new-instance">
+    <div class="screen-head">
+      <span class="index">10</span>
+      <div class="head-copy">
+        <h2>New instance</h2>
+        <p class="note">
+          An opaque plate over the dimmed launcher, never instead of it: tabs for the kind (Horizon,
+          Vanilla, Modded), then a Java kind lists Mojang's versions with a search, Snapshots and Old.
+          Modded adds the loader; the name follows the choice until the player types one. Create is
+          the main action.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/new_instance.rs</b>HORIZON_LAUNCHER_PAGE=new-instance</div>
+    </div>
+    <div id="s10"></div>
+  </section>
+
+</div>
+
+<script src="icons.js"></script>
+<script src="mark.js"></script>
+<script src="frame.js"></script>
+<script src="screens.js"></script>
+<script src="sky.js"></script>
+<script src="gallery.js"></script>
+</body>
+</html>

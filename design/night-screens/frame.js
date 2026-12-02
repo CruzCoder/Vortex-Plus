@@ -22,7 +22,7 @@ window.HZ = window.HZ || {};
 
   // The instances the sidebar lists: name, what it plays, its state, and its mark.
   HZ.INSTANCES = [
-    { name: "Horizon", sub: "Minecraft 26.3 · Ready", state: "ok", mark: "grass", active: true },
+    { name: "Horizon", sub: "Minecraft 26.3 · Ready", state: "ok", mark: "vplus", active: true },
     { name: "Fabric 1.21.4", sub: "Needs preparing", state: "warn", mark: "fabric" },
     { name: "Vanilla", sub: "26.2 · Not played yet", state: "", mark: "grass" },
   ];
@@ -34,7 +34,9 @@ window.HZ = window.HZ || {};
   const stateSquare = (state) =>
     state ? `<span class="sq ${state === "ok" ? "ok" : state === "warn" ? "warn" : "bad"}"></span>` : "";
 
+  // Volt Plus's own block, drawn in `block.js`; plain Minecraft keeps the plain grass block.
   const instanceIcon = (kind, cls = "") => {
+    if (kind === "vplus") return `<span class="inst-icon grass ${cls}" aria-hidden="true">${HZ.grassBlock(28)}</span>`;
     if (kind === "grass") return `<span class="inst-icon grass ${cls}" aria-hidden="true"></span>`;
     if (kind === "fabric") return `<span class="inst-icon tint-b ${cls}" aria-hidden="true">F</span>`;
     if (kind === "quilt") return `<span class="inst-icon tint-a ${cls}" aria-hidden="true">Q</span>`;
@@ -114,7 +116,7 @@ window.HZ = window.HZ || {};
   // The mini hero the Home tabs share: the instance's icon, its name, what it plays.
   HZ.miniHero = (name, sub, state = "ok", extra = "") => `
     <div class="mini-hero">
-      ${instanceIcon("grass", "sm")}
+      ${instanceIcon("vplus", "sm")}
       <div>
         <h2>${name}</h2>
         <div class="sub">${stateSquare(state)}${sub}</div>

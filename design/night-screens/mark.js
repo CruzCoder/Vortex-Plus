@@ -1,7 +1,8 @@
 // Horizon's mark (docs/media/brand/mark.svg, docs/design-system.md): an H whose crossbar is the
 // horizon, the stems above it in full strength and their reflection below at a third.
 // `mark("#f4f2ff", "#a08cff", 18)` draws it at any size; a symbol #mark is injected too.
-window.HZ = (() => {
+window.HZ = window.HZ || {};
+(() => {
   const mark = (ink = "#f4f2ff", line = "#a08cff", size = 18) => {
     const s = size / 16;
     return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">`;
@@ -27,5 +28,6 @@ window.HZ = (() => {
       + `</svg>`;
     void s;
   };
-  return { mark, face };
+  HZ.mark = mark;
+  HZ.face = face;
 })();

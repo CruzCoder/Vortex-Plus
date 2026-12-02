@@ -586,15 +586,17 @@ input {
     linear-gradient(90deg, transparent 0 25%, rgba(255, 255, 255, 0.16) 25% 50%, transparent 50% 75%, rgba(0, 0, 0, 0.14) 75%) 0 0 / 8px 8px,
     linear-gradient(#8bc34a 0 26%, #6e9c37 26% 36%, #8d6e63 36% 100%);
 }
-.inst-icon.grass::after {
-  content: "";
-  position: absolute;
-  inset: 36% 0 0;
-  background:
-    radial-gradient(circle at 20% 30%, #6d4c41 12%, transparent 13%),
-    radial-gradient(circle at 70% 60%, #795548 12%, transparent 13%),
-    radial-gradient(circle at 40% 85%, #6d4c41 10%, transparent 11%),
-    radial-gradient(circle at 85% 20%, #a1887f 10%, transparent 11%);
+.inst-icon .grass-block {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+/* Volt Plus's own block is drawn texel by texel in block.js: the span is only its frame. */
+.inst-icon.grass:has(.grass-block) {
+  background: none;
+  border: 0;
+  overflow: visible;
 }
 .inst-icon.lg {
   width: 56px;

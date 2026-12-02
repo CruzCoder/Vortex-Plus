@@ -14,6 +14,7 @@ theme's tokens and fonts from where they already live:
 | Bricolage Grotesque, its display cut, Geist Mono | `crates/horizon-theme/fonts/*.ttf` |
 | Icons | `crates/horizon-theme/icons/pixel/*.svg`, inlined into `icons.js` |
 | The mark | `docs/media/brand/mark.svg`, in `mark.js` |
+| Volt Plus's block | `launcher/src/instance_art.rs` (`GRASS_V_PLUS`), in `block.js` |
 | The partner banner, the loader logos | `launcher/assets/` |
 
 Light and dark switch the tokens themselves (`Night` and `Dawn`): nothing in `gallery.css` names a
@@ -33,6 +34,14 @@ colour of its own.
 | 08 | Console: a plate of mono lines, the command field inside it | `launcher/src/console_page.rs` |
 | 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
 | 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/instances_page.rs` (`instance_dialog`), `launcher/src/new_instance.rs` |
+
+## Volt Plus's block
+
+Horizon instances show a grass block with a **V+** on it in the night's ink, drawn texel by texel
+rather than shipped: `launcher/src/instance_art.rs` holds the 16 × 16 tile as
+`GRASS_V_PLUS`, `art::bake` turns it into an image at the window's scale, and the gallery's
+`block.js` holds the same 16 rows so the sidebar, Home's hero, the instance tabs and the icon tiles
+all show one icon. `preview-grass-v-plus.png` is the tile at 512 px.
 
 ## Screen 10 is live
 

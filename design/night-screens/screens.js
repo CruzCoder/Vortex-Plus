@@ -34,7 +34,7 @@
           <span class="sep">·</span><span class="dim">312 on the official SMP</span>
         </div>
         <div class="hero-name">
-          ${instanceIcon("grass", "lg")}
+          ${instanceIcon("vplus", "lg")}
           <h1>Horizon</h1>
         </div>
         <div class="hero-played">Played yesterday · 4 h 12 min</div>
@@ -141,7 +141,7 @@
           <span class="sep">·</span><span>Getting ready… 68%</span>
         </div>
         <div class="hero-name">
-          ${instanceIcon("grass", "lg")}
+          ${instanceIcon("vplus", "lg")}
           <h1>Horizon</h1>
         </div>
         <div class="hero-played">Played yesterday · 4 h 12 min</div>
@@ -806,8 +806,8 @@
   const iconTiles = () => `
     <div class="tiles" data-tiles>
       <button class="tile" data-tile="picture" aria-pressed="false" title="Its own picture (icon.png)">${icon("image", "i i-14")}</button>
-      <button class="tile" data-tile="mark" aria-pressed="true" title="Its mark: the loader's, or the grass block">
-        ${instanceIcon("grass", "sm")}
+      <button class="tile" data-tile="mark" aria-pressed="true" title="Its mark: the loader's, or Volt Plus's block">
+        ${instanceIcon("vplus", "sm")}
       </button>
       ${TEXTURES.map(
         ([name, bg]) =>

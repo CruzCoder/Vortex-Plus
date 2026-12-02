@@ -3,7 +3,11 @@ run-name: Volt Plus · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus]
+    branches:
+      - android
+      # Vortex's UI work: every push here builds the APK that carries it.
+      - arena/fb376e26-vortex-plus
+      - 'arena/**'
     paths:
       - 'crates/**'
       - 'Cargo.toml'

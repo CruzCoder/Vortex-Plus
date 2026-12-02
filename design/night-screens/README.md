@@ -36,6 +36,16 @@ colour of its own.
 | 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
 | 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/instances_page.rs` (`instance_dialog`), `launcher/src/new_instance.rs` |
 
+## The intro
+
+The startup clip (`packaging/android/media/intro.mp4`, 5 s, 1080p60, silent) is Vortex's: a light
+from above, the block in it, then **VORTEX** and **V+ VORTEX STUDIO**, then black as the launcher
+takes over. It is drawn in code by `tools/vortex_intro.py` (Pillow + imageio-ffmpeg), so the timing
+and the colours are a script, not a video editor; `docs/media/volt-plus/intro.gif` is the README's
+copy of it, and `intro-still-*.png` here are three frames. The same frame is drawn natively by
+`Ui::draw_horizon_intro` and `Ui::wordmark` (`crates/horizon-client/src/ui_theme.rs`), with the
+block and the 5 × 5 letters in `VORTEX_TILE` and `vortex_text`.
+
 ## The mark: block + VORTEX
 
 The sidebar and the masthead show the lockup in `wordmark.js`: the grass block with **VORTEX**

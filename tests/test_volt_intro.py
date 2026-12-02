@@ -4,20 +4,36 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The release audit pins the same clip (tools/check_android_release.py, INTRO_SHA256); re-render
+# with `python3 tools/vortex_intro.py` and update both.
+INTRO_SHA256 = 'f6b9d9b0cae808ca20cbd8881c8de0b3c2c3e39e48719b5f29cbc9ead8b177e9'
 def source(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 class VoltIntroTests(unittest.TestCase):
-    def test_original_video_and_both_packaging_paths(self):
+    def test_the_intro_is_vortexs_own_and_ships_on_both_packaging_paths(self):
         video = ROOT / 'packaging/android/media/intro.mp4'
-        self.assertEqual(hashlib.sha256(video.read_bytes()).hexdigest(),
-                         '7917a156073ebf9b6534881764eb350e7b51f9929d61416d8d758868c722cccd')
+        self.assertTrue(video.exists())
+        self.assertEqual(hashlib.sha256(video.read_bytes()).hexdigest(), INTRO_SHA256)
+        # The intro is drawn in code (tools/vortex_intro.py) from the block and the design system,
+        # so a re-render is expected to change the bytes; the old clip's hash pinned Volt Plus's.
         gradle = source('packaging/android/build.gradle')
         standalone = source('packaging/android/build_apk.py')
         self.assertIn("'media'", gradle)
         self.assertIn("noCompress += ['mp4']", gradle)
         self.assertIn('HERE / "media" / "intro.mp4"', standalone)
         self.assertIn('"-0", "mp4"', standalone)
+
+    def test_the_intro_names_vortex_and_its_studio(self):
+        tool = source('tools/vortex_intro.py')
+        self.assertIn('"VORTEX"', tool)
+        self.assertIn('"V+  VORTEX STUDIO"', tool)
+        self.assertIn('design/night-screens/block.js', tool)
+        # The launcher draws the same frame with the same block and name.
+        theme = source('crates/horizon-client/src/ui_theme.rs')
+        self.assertIn('"VORTEX"', theme)
+        self.assertIn('"V+  VORTEX STUDIO"', theme)
+        self.assertIn('const VORTEX_TILE: [u32; 256]', theme)
 
     def test_video_uses_separate_window_before_native_launcher(self):
         java = source('packaging/android/java/dev/horizon/android/IntroActivity.java')

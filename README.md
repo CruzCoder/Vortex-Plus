@@ -39,13 +39,15 @@
 ## Watch the intro
 
 <p align="center">
-  <a href="https://github.com/decreased890-del/volt-plus/blob/Volt-plus/packaging/android/media/intro.mp4?raw=true" title="Play the intro with sound">
-    <img src="docs/media/volt-plus/intro.gif" width="720" alt="Volt Plus intro animation — click to play with sound" />
+  <a href="packaging/android/media/intro.mp4" title="Play the intro">
+    <img src="docs/media/volt-plus/intro.gif" width="720" alt="Vortex intro animation — the block in a light from above, then VORTEX and V+ Vortex Studio" />
   </a>
   <br />
-  <a href="https://github.com/decreased890-del/volt-plus/blob/Volt-plus/packaging/android/media/intro.mp4?raw=true"><b>▶ Play the intro with sound</b></a>
+  <a href="packaging/android/media/intro.mp4"><b>▶ Play the intro</b></a>
   <br />
-  <sub>The same 5-second clip the launcher plays on first start (<code>packaging/android/media/intro.mp4</code>, 1080p60, 4.2 MB).</sub>
+  <sub>Vortex's 5-second startup clip (<code>packaging/android/media/intro.mp4</code>, 1080p60, silent):
+  the block in a light from above, then <b>VORTEX</b> and <b>V+ VORTEX STUDIO</b>. Drawn in code by
+  <code>tools/vortex_intro.py</code> — run it to change the timing or the colours.</sub>
 </p>
 
 ---

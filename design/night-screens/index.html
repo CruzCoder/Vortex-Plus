@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Ten screens — Vortex launcher in the Night look</title>
-<meta name="description" content="Ten launcher screens drawn in the Horizon Night design system: the sky, the cut plates, one violet, and the repository's own fonts." />
+<title>Eleven screens — Vortex launcher in the Night look</title>
+<meta name="description" content="Eleven launcher screens drawn in the Horizon Night design system: the sky, the cut plates, one blue, and the repository's own fonts. Eleven grounds behind Home, from Night to your own picture." />
 <link rel="stylesheet" href="../../crates/horizon-theme/tokens.css" />
 <link rel="stylesheet" href="gallery.css" />
 </head>
@@ -13,9 +13,13 @@
 
   <header class="masthead">
     <a class="brand" href="#top" id="brand"></a>
-    <span class="tagline">Ten screens, the Night look</span>
+    <span class="tagline">Eleven screens, eleven grounds</span>
     <span class="spacer"></span>
     <span class="hint">docs/design-system.md · Night</span>
+    <button class="bg-button" type="button" data-open-grounds title="Change the background">
+      <svg class="i i-14" aria-hidden="true"><use href="#i-image"/></svg>
+      Background
+    </button>
     <div class="theme-toggle" role="group" aria-label="Appearance">
       <button type="button" data-set-theme="dark">Night</button>
       <button type="button" data-set-theme="light">Dawn</button>
@@ -25,7 +29,7 @@
   <section class="intro" id="top">
     <div>
       <p class="kicker" style="margin:0">Vortex launcher · 0.7.7</p>
-      <h1>Ten screens,<br />one night sky.</h1>
+      <h1>Eleven screens,<br />any ground you like.</h1>
       <p>
         Every screen below is the launcher's own design language, drawn in a browser:
         the banded sky from <code style="font-family:var(--mono);font-size:12px">launcher/src/sky.rs</code>,
@@ -37,16 +41,18 @@
     </div>
     <aside>
       <b>What this is</b>
-      A design reference, not the launcher: HTML and CSS instead of GPUI, so the ten screens can be
+      A design reference, not the launcher: HTML and CSS instead of GPUI, so the eleven screens can be
       compared, screenshotted and argued about without a build. The real pages live in
       <code>launcher/src/</code>.
       <br /><br />
       <b>Try it</b>
-      Switch Night and Dawn in the corner; every screen follows, because the tokens do.
+      Switch Night and Dawn in the corner; every screen follows, because the tokens do. Press
+      <b>Background</b> to change the ground behind Home — eight painted skies, your own picture,
+      one colour, or the game's last screenshot — and every window follows.
     </aside>
   </section>
 
-  <nav class="jump" aria-label="The ten screens">
+  <nav class="jump" aria-label="The eleven screens">
     <a href="#home"><b>01</b>Home</a>
     <a href="#getting-ready"><b>02</b>Getting ready</a>
     <a href="#worlds"><b>03</b>Worlds</a>
@@ -57,6 +63,7 @@
     <a href="#console"><b>08</b>Console</a>
     <a href="#servers"><b>09</b>Servers</a>
     <a href="#new-instance"><b>10</b>New instance</a>
+    <a href="#settings"><b>11</b>Settings · background</a>
   </nav>
 
   <!-- 01 · Home ---------------------------------------------------------------->
@@ -230,7 +237,30 @@
     <div id="s10"></div>
   </section>
 
+  <!-- 11 · Settings ------------------------------------------------------------->
+  <section class="screen" id="settings">
+    <div class="screen-head">
+      <span class="index">11</span>
+      <div class="head-copy">
+        <h2>Settings · background</h2>
+        <p class="note">
+          The ground behind Home is the player's: Vortex's sky (Night or Dawn), Midnight, Ocean,
+          Aurora, Ember, Enchant, a flat page, a picture of their own, one colour, or the last
+          screenshot the game took. Every screen in this gallery follows it — open the picker and
+          choose; the choice is kept.
+        </p>
+      </div>
+      <div class="env"><b>launcher/src/themes_page.rs</b>HORIZON_LAUNCHER_PAGE=settings</div>
+    </div>
+    <div id="s11"></div>
+  </section>
+
+
 </div>
+
+<!-- The ground picker, once, over the whole gallery: the masthead's Background button and the
+     Settings row open this same dialog. `sky.js` paints the grounds; `grounds.js` runs it. -->
+<div id="grounds" class="grounds-host"></div>
 
 <script src="icons.js"></script>
 <script src="block.js"></script>
@@ -240,6 +270,7 @@
 <script src="frame.js"></script>
 <script src="screens.js"></script>
 <script src="sky.js"></script>
+<script src="grounds.js"></script>
 <script src="gallery.js"></script>
 </body>
 </html>

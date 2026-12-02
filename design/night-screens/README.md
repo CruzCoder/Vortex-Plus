@@ -1,6 +1,6 @@
-# Ten screens, the Night look
+# Eleven screens, eleven grounds
 
-A browser drawing of ten launcher screens in Horizon's Night design language
+A browser drawing of eleven launcher screens in Horizon's Night design language
 (`docs/design-system.md`, "Night"), so they can be compared, screenshotted and argued about without
 a build. It is a reference, not the launcher: HTML and CSS where the launcher is GPUI.
 
@@ -22,7 +22,7 @@ theme's tokens and fonts from where they already live:
 Light and dark switch the tokens themselves (`Night` and `Dawn`): nothing in `gallery.css` names a
 colour of its own.
 
-## The ten
+## The eleven
 
 | # | Screen | In the launcher |
 |---|--------|-----------------|
@@ -36,6 +36,7 @@ colour of its own.
 | 08 | Console: a plate of mono lines, the command field inside it | `launcher/src/console_page.rs` |
 | 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
 | 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/instances_page.rs` (`instance_dialog`), `launcher/src/new_instance.rs` |
+| 11 | Settings: the ground behind Home, appearance, accent, the game, data collection | `launcher/src/themes_page.rs` |
 
 ## Home is a dashboard, in blue
 
@@ -49,13 +50,38 @@ The scheme is blue now: `--night-accent` is `#2f6fe0` with `#8fc0ff` for accent 
 (`#1d4fb0` at dawn), set in `gallery.css` on top of the theme's tokens — the night sky, the plates
 and the ink are the design system's own. `preview-character.png` is the character at 2×.
 
+## Eleven grounds behind Home
+
+The night sky is no longer the only ground. `sky.js` holds eight painted grounds in a `GROUNDS`
+registry — the same shapes as `sky.rs`, each with its own six sky stops, its art colours and the
+parts it keeps:
+
+| Key | What it is |
+|-----|------------|
+| `night` | Vortex's own: the banded night, the sliced sunset, hills, square trees, stars |
+| `dawn` | The same sky at first light, for the Dawn appearance |
+| `midnight` | No sun, no clouds: stars over the darkest hills |
+| `ocean` | Cold blue water under a low sun |
+| `aurora` | Green curtains of light lying across a black sky |
+| `ember` | A red horizon just after sunset |
+| `enchant` | Violet, the stars low and bright |
+| `flat` | The page's colour and stars, no skyline and no clouds |
+
+and three that CSS draws: **your picture** (`--sky-image`, cropped to fill), **one colour**
+(`--sky-colour`) and **the game's last screenshot**. The choice lives on `<html data-sky="…">` and in
+`localStorage` (`vortex-ground`, `vortex-ground-image`, `vortex-ground-colour`), so every window in
+the gallery follows it and it survives a reload. Screen 11 (Settings) has the Appearance row; the
+masthead's **Background** button opens the same picker over the gallery.
+
+`preview-grounds.png` is the eight painted grounds, rasterised from `sky.js`'s own canvas calls.
+
 ## The intro
 
 The startup clip (`packaging/android/media/intro.mp4`, 5 s, 1080p60, silent) is Vortex's: a light
 from above, the block in it, then **VORTEX** and **V+ VORTEX STUDIO**, then black as the launcher
 takes over. It is drawn in code by `tools/vortex_intro.py` (Pillow + imageio-ffmpeg), so the timing
 and the colours are a script, not a video editor; `docs/media/volt-plus/intro.gif` is the README's
-copy of it, and `intro-still-*.png` here are three frames. The same frame is drawn natively by
+copy of it, and `intro-still-*.png` here are four frames of it. The same frame is drawn natively by
 `Ui::draw_horizon_intro` and `Ui::wordmark` (`crates/horizon-client/src/ui_theme.rs`), with the
 block and the 5 × 5 letters in `VORTEX_TILE` and `vortex_text`.
 
@@ -85,12 +111,14 @@ the foot under a rule with Import a modpack…, Cancel and Create.
 
 ## Files
 
-- `index.html` — the gallery's ten sections.
+- `index.html` — the gallery's eleven sections.
 - `gallery.css` — the launcher window, its plates, controls and lists, on the theme's tokens.
 - `frame.js` — the sky, sidebar, top bar and account chip every screen shares.
-- `screens.js` — the ten screens' own content.
-- `sky.js` — the night sky, painted from `launcher/src/sky.rs`'s shapes: the banded sky, the three
-  cloud layers, the sliced sun, the far and near skylines, the stars.
+- `screens.js` — the eleven screens' own content, and the ground picker's catalogue.
+- `sky.js` — the sky, painted from `launcher/src/sky.rs`'s shapes: the banded sky, the three cloud
+  layers, the sliced sun, the far and near skylines, the stars — in eight palettes (`GROUNDS`).
+- `grounds.js` — the ground picker's behaviour: the dialog, a picture by address or file, a colour,
+  the reset, and the `data-sky` attribute every screen follows.
 - `icons.js` — the 34 Pixelarticons (MIT) as `<symbol>`s.
 - `mark.js` — Horizon's mark, and a skin head drawn in whole pixels.
 - `gallery.js` — the Night/Dawn switch.

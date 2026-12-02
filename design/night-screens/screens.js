@@ -1,4 +1,4 @@
-// The ten screens. Each one writes only what is inside the page; the frame (sky, sidebar, top
+// The eleven screens. Each one writes only what is inside the page; the frame (sky, sidebar, top
 // bar) is HZ.frame's, and the pieces are the ones docs/design-system.md names for Night.
 (() => {
   const { icon, instanceIcon, miniHero, frame, mark, face, character } = HZ;
@@ -918,6 +918,189 @@
     return { body: home(), overlay: dialog };
   };
 
+
+  // ---------------------------------------------------------------------------------------------
+  // 11 · Settings · Appearance: the ground behind Home, eleven ways plus your own picture
+  // ---------------------------------------------------------------------------------------------
+  const GROUNDS = [
+    ["night", "Night", "The launcher's own look: the sky's bands, a sliced sunset, hills and square trees.", "sky-night"],
+    ["dawn", "Dawn", "The same sky at first light; for players who keep the Light appearance.", "sky-dawn"],
+    ["midnight", "Midnight", "No sun, no clouds: only stars over the darkest hills.", "sky-midnight"],
+    ["ocean", "Ocean", "Cold blue water under a low sun, the horizon on the sea.", "sky-ocean"],
+    ["aurora", "Aurora", "Green curtains of light lying across a black sky, the hills almost gone.", "sky-aurora"],
+    ["ember", "Ember", "A red horizon, the sun just set and the air still warm.", "sky-ember"],
+    ["enchant", "Enchant", "Violet, like a book held open; the stars low and bright.", "sky-enchant"],
+    ["flat", "Flat", "No skyline and no clouds: the page's own colour with stars.", "sky-flat"],
+    ["picture", "Your picture", "A PNG, JPEG or WebP of your own, cropped to fill Home.", "sky-picture"],
+    ["color", "A colour", "One flat colour, picked from the scheme or your own.", "sky-color"],
+    ["game", "The game's screenshot", "The last screenshot the game took, behind Home.", "sky-game"],
+  ];
+
+  // The picker itself: mounted once, over every window, so the masthead's Background button and the
+  // Settings row open the same dialog.
+  const groundsDialog = () => `
+    <div class="scrim" data-grounds hidden>
+      <div class="dialog grounds-dialog" role="dialog" aria-label="Ground behind Home">
+        <div class="head">
+          <div>
+            <h2>Ground behind Home</h2>
+            <div class="sub">Eleven grounds, or a picture, a colour or the game's own screenshot.</div>
+          </div>
+          <button class="icon-btn" aria-label="Close" data-close-grounds>${icon("close", "i i-18")}</button>
+        </div>
+        <div class="ground-grid">
+          ${GROUNDS.map(
+            ([name, title, note, cls]) => `
+            <button class="ground" data-ground="${name}" aria-pressed="${name === "night"}">
+              <span class="ground-shot ${cls}"></span>
+              <span class="ground-text">
+                <b>${title}</b>
+                <span>${note}</span>
+              </span>
+            </button>`,
+          ).join("")}
+        </div>
+        <div class="ground-picture" data-ground-picture hidden>
+          <label class="field-row" style="gap:10px">
+            <input class="field" type="url" placeholder="An image's address, or Choose a picture…" data-picture-url />
+            <button class="btn btn--raised btn--sm" data-picture-file>${icon("image", "i i-14")} Choose…</button>
+            <input type="file" accept="image/png,image/jpeg,image/webp" hidden data-picture-input />
+          </label>
+          <div class="swatches" data-color-row hidden>
+            ${["#0d0b26", "#04121f", "#0a0618", "#150406", "#101522", "#2b3350", "#3a2f6b", "#0f2a2f"]
+              .map(
+                (hex) =>
+                  `<button class="swatch" data-ground-color="${hex}" title="${hex}" style="background:${hex}"></button>`,
+              )
+              .join("")}
+          </div>
+          <p class="fine-print">A picture is cropped to fill — its middle at Home's middle — and kept in
+            the launcher's data folder, never uploaded.</p>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn btn--quiet btn--sm" data-ground-reset>Use Night</button>
+          <span class="spacer"></span>
+          <button class="btn btn--main-sm" data-close-grounds>Done</button>
+        </div>
+      </div>
+    </div>`;
+
+  const settingsScreen = () => `
+    <div class="page-head">
+      <div>
+        <h1>Settings</h1>
+        <p class="lede">How the launcher looks and what it does; what Home shows behind its pages.</p>
+      </div>
+      <div class="actions">
+        <button class="btn btn--quiet btn--sm">${icon("notes", "i i-14")} Keyboard shortcuts</button>
+      </div>
+    </div>
+
+    <div class="setting-group plate plate-solid">
+      <div class="group-title">Appearance</div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Ground behind Home</div>
+          <div class="help">What sits behind Home's character and the tabs. The launcher's own sky is
+            drawn in code; a picture of yours is cropped to fill.</div>
+        </div>
+        <div class="control">
+          <button class="btn btn--raised btn--sm" data-open-grounds>
+            ${icon("image", "i i-14")} <span data-ground-name>Night</span>
+            ${icon("chevron-down", "i i-14")}
+          </button>
+        </div>
+      </div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Appearance</div>
+          <div class="help">Night follows the sky; Dawn is the pale sky for daylight rooms; System follows the phone.</div>
+        </div>
+        <div class="control">
+          <div class="segmented" role="group" aria-label="Appearance">
+            <button aria-pressed="true">Night</button>
+            <button aria-pressed="false">Dawn</button>
+            <button aria-pressed="false">System</button>
+          </div>
+        </div>
+      </div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Accent colour</div>
+          <div class="help">The one colour the main action, links and progress take.</div>
+        </div>
+        <div class="control">
+          <div class="swatches" role="group" aria-label="Accent colour">
+            ${["#2f6fe0", "#1d7fd6", "#2f9e8f", "#4f9e2f", "#7656fa", "#c9a227", "#d9732f", "#c4405a"]
+              .map(
+                (hex, i) =>
+                  `<button class="swatch" data-accent="${hex}" aria-pressed="${i === 0}" title="${hex}" style="background:${hex}"></button>`,
+              )
+              .join("")}
+          </div>
+        </div>
+      </div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Show the opening</div>
+          <div class="help">The 5-second intro before Home, with VORTEX and V+ VORTEX STUDIO.</div>
+        </div>
+        <div class="control">
+          <button class="switch" role="switch" aria-checked="true" aria-label="Show the opening"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="setting-group plate">
+      <div class="group-title">The game</div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Minecraft folder</div>
+          <div class="help">Where the game's files, worlds and screenshots live.</div>
+        </div>
+        <div class="control">
+          <span class="path">/storage/emulated/0/Android/data/…/files/minecraft</span>
+          <button class="btn btn--quiet btn--sm">Choose…</button>
+        </div>
+      </div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Install new versions automatically</div>
+          <div class="help">A newer release downloads while the launcher is open; Play uses it next time.</div>
+        </div>
+        <div class="control">
+          <button class="switch" role="switch" aria-checked="true" aria-label="Install new versions automatically"></button>
+        </div>
+      </div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Framerate cap</div>
+          <div class="help">260 FPS uncapped; a cap saves battery on long sessions.</div>
+        </div>
+        <div class="control">
+          <div class="segmented" role="group" aria-label="Framerate cap">
+            <button aria-pressed="false">60</button>
+            <button aria-pressed="false">120</button>
+            <button aria-pressed="true">Uncapped</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="setting-group plate">
+      <div class="group-title">Data collection</div>
+      <div class="setting">
+        <div class="grow">
+          <div class="label">Help make Vortex faster and steadier?</div>
+          <div class="help">The version, the device, the framerate and crashes — never a world, a chat
+            or an account token. Off until you say yes.</div>
+        </div>
+        <div class="control">
+          <button class="switch" role="switch" aria-checked="false" aria-label="Data collection"></button>
+        </div>
+      </div>
+    </div>`;
+
   // ---------------------------------------------------------------------------------------------
   // Mount
   // ---------------------------------------------------------------------------------------------
@@ -932,6 +1115,10 @@
   document.getElementById("s09").innerHTML = frame(serversScreen(), { tab: "Servers" });
   const last = newInstance();
   document.getElementById("s10").innerHTML = frame(last.body, { overlay: last.overlay });
+  const dialogHost = document.getElementById("grounds");
+  if (dialogHost) dialogHost.innerHTML = groundsDialog();
+  const s11 = document.getElementById("s11");
+  if (s11) s11.innerHTML = frame(settingsScreen(), { tab: "Settings" });
 
   document.getElementById("brand").innerHTML = `${HZ.vortexLockup(30)}<span>Horizon <span style="color:var(--night-accent-hi)">Vortex</span></span>`;
 

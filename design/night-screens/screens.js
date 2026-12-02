@@ -1104,23 +1104,40 @@
   // ---------------------------------------------------------------------------------------------
   // Mount
   // ---------------------------------------------------------------------------------------------
-  document.getElementById("s01").innerHTML = frame(home());
-  document.getElementById("s02").innerHTML = frame(gettingReady());
-  document.getElementById("s03").innerHTML = frame(worldsScreen());
-  document.getElementById("s04").innerHTML = frame(multiplayer());
-  document.getElementById("s05").innerHTML = frame(packs());
-  document.getElementById("s06").innerHTML = frame(mods(), { tab: "Mods" });
-  document.getElementById("s07").innerHTML = frame(instanceMods());
-  document.getElementById("s08").innerHTML = frame(consoleScreen());
-  document.getElementById("s09").innerHTML = frame(serversScreen(), { tab: "Servers" });
-  const last = newInstance();
-  document.getElementById("s10").innerHTML = frame(last.body, { overlay: last.overlay });
-  const dialogHost = document.getElementById("grounds");
+  // Where the windows go. The gallery has one host per screen; a page that only wants some of them
+  // (the website) can set `window.VORTEX_HOSTS` to a map of screen → element, or leave it alone.
+  const HOSTS = window.VORTEX_HOSTS || null;
+  const MOUNTS = [
+    ["s01", () => frame(home())],
+    ["s02", () => frame(gettingReady())],
+    ["s03", () => frame(worldsScreen())],
+    ["s04", () => frame(multiplayer())],
+    ["s05", () => frame(packs())],
+    ["s06", () => frame(mods(), { tab: "Mods" })],
+    ["s07", () => frame(instanceMods())],
+    ["s08", () => frame(consoleScreen())],
+    ["s09", () => frame(serversScreen(), { tab: "Servers" })],
+    ["s10", () => {
+      const last = newInstance();
+      return frame(last.body, { overlay: last.overlay });
+    }],
+  ];
+  MOUNTS.forEach(([id, body]) => {
+    const host = HOSTS ? HOSTS[id] : document.getElementById(id);
+    if (host) host.innerHTML = body();
+  });
+  // The picker is the gallery's own; a page that has one sets `VORTEX_HOSTS` and draws it itself.
+  const dialogHost = HOSTS ? null : document.getElementById("grounds");
   if (dialogHost) dialogHost.innerHTML = groundsDialog();
-  const s11 = document.getElementById("s11");
-  if (s11) s11.innerHTML = frame(settingsScreen(), { tab: "Settings" });
+  if (!HOSTS) {
+    const s11 = document.getElementById("s11");
+    if (s11) s11.innerHTML = frame(settingsScreen(), { tab: "Settings" });
+  }
 
-  document.getElementById("brand").innerHTML = `${HZ.vortexLockup(30)}<span>Horizon <span style="color:var(--night-accent-hi)">Vortex</span></span>`;
+  // The gallery's masthead: the lockup and the name. A page with its own header skips this.
+  if (document.getElementById("brand") && !HOSTS) {
+    document.getElementById("brand").innerHTML = `${HZ.vortexLockup(30)}<span>Horizon <span style="color:var(--night-accent-hi)">Vortex</span></span>`;
+  }
 
   // The step list on screen 02.
   document.querySelectorAll(".step").forEach((step) => {

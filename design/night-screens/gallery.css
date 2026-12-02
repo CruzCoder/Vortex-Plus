@@ -4,37 +4,37 @@
 
 @font-face {
   font-family: "Bricolage Grotesque";
-  src: url("../../crates/horizon-theme/fonts/BricolageGrotesque-Regular.ttf") format("truetype");
+  src: url("fonts/BricolageGrotesque-Regular.ttf") format("truetype");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: "Bricolage Grotesque";
-  src: url("../../crates/horizon-theme/fonts/BricolageGrotesque-Medium.ttf") format("truetype");
+  src: url("fonts/BricolageGrotesque-Medium.ttf") format("truetype");
   font-weight: 500;
   font-display: swap;
 }
 @font-face {
   font-family: "Bricolage Grotesque";
-  src: url("../../crates/horizon-theme/fonts/BricolageGrotesque-SemiBold.ttf") format("truetype");
+  src: url("fonts/BricolageGrotesque-SemiBold.ttf") format("truetype");
   font-weight: 600;
   font-display: swap;
 }
 @font-face {
   font-family: "Bricolage Grotesque";
-  src: url("../../crates/horizon-theme/fonts/BricolageGrotesque-Bold.ttf") format("truetype");
+  src: url("fonts/BricolageGrotesque-Bold.ttf") format("truetype");
   font-weight: 700;
   font-display: swap;
 }
 @font-face {
   font-family: "Bricolage Grotesque Display";
-  src: url("../../crates/horizon-theme/fonts/BricolageGrotesqueDisplay-Bold.ttf") format("truetype");
+  src: url("fonts/BricolageGrotesqueDisplay-Bold.ttf") format("truetype");
   font-weight: 700;
   font-display: swap;
 }
 @font-face {
   font-family: "Geist Mono";
-  src: url("../../crates/horizon-theme/fonts/GeistMono-Regular.ttf") format("truetype");
+  src: url("fonts/GeistMono-Regular.ttf") format("truetype");
   font-weight: 400;
   font-display: swap;
 }

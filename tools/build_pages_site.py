@@ -133,6 +133,11 @@ def main() -> int:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", help="Exact Volt Plus APK workflow run ID to bundle")
     parser.add_argument("--site", type=Path, default=Path("_site"))
+    parser.add_argument(
+        "--no-apk",
+        action="store_true",
+        help="assemble the site (page, gallery, fonts, media) without downloading the APKs",
+    )
     args = parser.parse_args()
 
     token = os.environ["GH_TOKEN"]
@@ -145,7 +150,31 @@ def main() -> int:
     downloads.mkdir(parents=True, exist_ok=True)
     media.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path("packaging/android/media/intro.mp4"), media / "intro.mp4")
+    # The page draws its screens with the gallery's own code (`design/night-screens/`), and its type
+    # with the theme's own cuts, so both travel with the site.
+    gallery = site / "gallery"
+    gallery.mkdir(parents=True, exist_ok=True)
+    for name in ("screens.js", "sky.js", "frame.js", "character.js", "mark.js", "icons.js", "wordmark.js", "block.js", "gallery.css"):
+        shutil.copyfile(Path("design/night-screens") / name, gallery / name)
+    shutil.copytree(Path("crates/horizon-theme/fonts"), gallery / "fonts")
+    shutil.copyfile(Path("crates/horizon-theme/tokens.css"), site / "assets" / "tokens.css")
+    # The mark, in the theme's own SVG, for the tab and the social card.
+    mark = Path("docs/media/brand/mark.svg")
+    if mark.exists():
+        shutil.copyfile(mark, site / "assets" / "vortex-mark.svg")
+    shutil.copyfile(Path("docs/media/volt-plus/intro.gif"), site / "assets" / "media" / "intro.gif")
     (site / ".nojekyll").write_text("", encoding="utf-8")
+
+    if args.no_apk:
+        # A local look: everything but the APKs. The page falls back to its own numbers and sends
+        # the download buttons to the release page.
+        (site / "assets" / "media" / "intro.gif").write_bytes(
+            Path("docs/media/volt-plus/intro.gif").read_bytes()
+        )
+        manifest = json.loads((site / "latest-release.json").read_text(encoding="utf-8"))
+        (site / "latest-release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(f"Prepared {site} without APKs", flush=True)
+        return 0
 
     manifest = {
         "status": "pending_deploy",

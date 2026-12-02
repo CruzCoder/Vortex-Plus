@@ -914,11 +914,7 @@
   const last = newInstance();
   document.getElementById("s10").innerHTML = frame(last.body, { overlay: last.overlay });
 
-  document.getElementById("brand").innerHTML = `${mark(
-    "var(--night-ink)",
-    "var(--night-accent-hi)",
-    22,
-  )}<span>Horizon <span style="color:var(--night-accent-hi)">Vortex</span></span>`;
+  document.getElementById("brand").innerHTML = `${HZ.vortexLockup(30)}<span>Horizon <span style="color:var(--night-accent-hi)">Vortex</span></span>`;
 
   // The step list on screen 02.
   document.querySelectorAll(".step").forEach((step) => {

@@ -47,7 +47,7 @@ window.HZ = window.HZ || {};
   const sidebar = () => `
     <aside class="side">
       <div class="wordmark">
-        ${mark("#f4f2ff", "#a08cff", 26)}
+        ${HZ.vortexLockup(44)}
         <span class="name">Horizon<small>Vortex</small></span>
       </div>
       <div class="group-head">Instances

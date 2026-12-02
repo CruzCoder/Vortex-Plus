@@ -15,6 +15,7 @@ theme's tokens and fonts from where they already live:
 | Icons | `crates/horizon-theme/icons/pixel/*.svg`, inlined into `icons.js` |
 | The mark | `docs/media/brand/mark.svg`, in `mark.js` |
 | Vortex's block | `launcher/src/instance_art.rs` (`GRASS_V_PLUS`), in `block.js` |
+| The Vortex lockup (block with VORTEX under it) | `wordmark.js`, drawn in a 5 × 5 pixel face |
 | The partner banner, the loader logos | `launcher/assets/` |
 
 Light and dark switch the tokens themselves (`Night` and `Dawn`): nothing in `gallery.css` names a
@@ -34,6 +35,13 @@ colour of its own.
 | 08 | Console: a plate of mono lines, the command field inside it | `launcher/src/console_page.rs` |
 | 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
 | 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/instances_page.rs` (`instance_dialog`), `launcher/src/new_instance.rs` |
+
+## The mark: block + VORTEX
+
+The sidebar and the masthead show the lockup in `wordmark.js`: the grass block with **VORTEX**
+under it, drawn as `rect`s on a 35 × 23 grid (the letters in a 5 × 5 pixel face, one unit apart),
+so it is sharp at 16 px and holds at 1024. `HZ.vortexWordmark(size)` is the letters alone,
+`HZ.vortexLockup(size)` the whole mark. `preview-vortex-mark.png` is it at 10×.
 
 ## Vortex's block
 

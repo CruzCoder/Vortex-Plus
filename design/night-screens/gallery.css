@@ -2291,3 +2291,19 @@ input {
     padding: 14px 20px;
   }
 }
+
+/* The mark: the block with VORTEX under it (wordmark.js), on whole texels. */
+.vortex-lockup,
+.vortex-wordmark {
+  display: block;
+  flex: none;
+  image-rendering: pixelated;
+}
+.wordmark .vortex-lockup {
+  width: 44px;
+  height: auto;
+}
+.brand .vortex-lockup {
+  width: 30px;
+  height: auto;
+}

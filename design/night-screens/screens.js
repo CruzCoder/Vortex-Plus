@@ -374,7 +374,7 @@
           <span class="caption">Loaded top to bottom; a skin is packed last</span>
         </div>
         <div class="list plate">
-          ${pack("Volt Plus UI", "32×", "From this launcher · 42 MB", true, "slot--a")}
+          ${pack("Vortex UI", "32×", "From this launcher · 42 MB", true, "slot--a")}
           ${pack("Bare Bones", "16×", "From Modrinth · 18 MB", true, "slot--d")}
           ${pack("Stay True", "16×", "Dropped in · 12 MB", false, "slot--b")}
         </div>
@@ -806,7 +806,7 @@
   const iconTiles = () => `
     <div class="tiles" data-tiles>
       <button class="tile" data-tile="picture" aria-pressed="false" title="Its own picture (icon.png)">${icon("image", "i i-14")}</button>
-      <button class="tile" data-tile="mark" aria-pressed="true" title="Its mark: the loader's, or Volt Plus's block">
+      <button class="tile" data-tile="mark" aria-pressed="true" title="Its mark: the loader's, or Vortex's block">
         ${instanceIcon("vplus", "sm")}
       </button>
       ${TEXTURES.map(
@@ -918,7 +918,7 @@
     "var(--night-ink)",
     "var(--night-accent-hi)",
     22,
-  )}<span>Horizon <span style="color:var(--night-accent-hi)">Volt Plus</span></span>`;
+  )}<span>Horizon <span style="color:var(--night-accent-hi)">Vortex</span></span>`;
 
   // The step list on screen 02.
   document.querySelectorAll(".step").forEach((step) => {

@@ -60,7 +60,7 @@ impl Launcher {
                 std::fs::read(grass).ok()
             });
         }
-        // Horizon's own mark: Volt Plus's grass block, its V+ drawn in `instance_art`, kept per
+        // Horizon's own mark: Vortex's grass block, its V+ drawn in `instance_art`, kept per
         // size like the pictures above.
         let key = ("mark:horizon".into(), (size * self.scale) as u32);
         if let Some(image) = self.instances.icons.get(&key) {

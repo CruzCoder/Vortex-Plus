@@ -1,4 +1,4 @@
-//! Volt Plus's own grass block, drawn here as a 16 × 16 tile rather than shipped: a grass block
+//! Vortex's own grass block, drawn here as a 16 × 16 tile rather than shipped: a grass block
 //! with a "V+" on its side in the ink the night's plates use for text. `launcher/src/art.rs` bakes
 //! it like the sky and the skins, so every texel stays a whole block of device pixels at the
 //! window's scale, and it stays sharp from the 16 px sidebar up to a 1024 px icon.

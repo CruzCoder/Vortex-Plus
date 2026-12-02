@@ -14,7 +14,7 @@ theme's tokens and fonts from where they already live:
 | Bricolage Grotesque, its display cut, Geist Mono | `crates/horizon-theme/fonts/*.ttf` |
 | Icons | `crates/horizon-theme/icons/pixel/*.svg`, inlined into `icons.js` |
 | The mark | `docs/media/brand/mark.svg`, in `mark.js` |
-| Volt Plus's block | `launcher/src/instance_art.rs` (`GRASS_V_PLUS`), in `block.js` |
+| Vortex's block | `launcher/src/instance_art.rs` (`GRASS_V_PLUS`), in `block.js` |
 | The partner banner, the loader logos | `launcher/assets/` |
 
 Light and dark switch the tokens themselves (`Night` and `Dawn`): nothing in `gallery.css` names a
@@ -35,7 +35,7 @@ colour of its own.
 | 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
 | 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/instances_page.rs` (`instance_dialog`), `launcher/src/new_instance.rs` |
 
-## Volt Plus's block
+## Vortex's block
 
 Horizon instances show a grass block with a **V+** on it in the night's ink, drawn texel by texel
 rather than shipped: `launcher/src/instance_art.rs` holds the 16 × 16 tile as

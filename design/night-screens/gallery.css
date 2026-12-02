@@ -592,7 +592,7 @@ input {
   height: 100%;
   image-rendering: pixelated;
 }
-/* Volt Plus's own block is drawn texel by texel in block.js: the span is only its frame. */
+/* Vortex's own block is drawn texel by texel in block.js: the span is only its frame. */
 .inst-icon.grass:has(.grass-block) {
   background: none;
   border: 0;

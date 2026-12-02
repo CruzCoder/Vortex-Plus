@@ -34,7 +34,7 @@ window.HZ = window.HZ || {};
   const stateSquare = (state) =>
     state ? `<span class="sq ${state === "ok" ? "ok" : state === "warn" ? "warn" : "bad"}"></span>` : "";
 
-  // Volt Plus's own block, drawn in `block.js`; plain Minecraft keeps the plain grass block.
+  // Vortex's own block, drawn in `block.js`; plain Minecraft keeps the plain grass block.
   const instanceIcon = (kind, cls = "") => {
     if (kind === "vplus") return `<span class="inst-icon grass ${cls}" aria-hidden="true">${HZ.grassBlock(28)}</span>`;
     if (kind === "grass") return `<span class="inst-icon grass ${cls}" aria-hidden="true"></span>`;
@@ -48,7 +48,7 @@ window.HZ = window.HZ || {};
     <aside class="side">
       <div class="wordmark">
         ${mark("#f4f2ff", "#a08cff", 26)}
-        <span class="name">Horizon<small>Volt Plus</small></span>
+        <span class="name">Horizon<small>Vortex</small></span>
       </div>
       <div class="group-head">Instances
         <button class="icon-btn" aria-label="New instance">${icon("plus", "i i-14")}</button>

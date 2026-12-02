@@ -1,4 +1,4 @@
-// Volt Plus's grass block, the V+ drawn on it: 16 rows of 16 texels as `rrggbb`, the same tile as
+// Vortex's grass block, the V+ drawn on it: 16 rows of 16 texels as `rrggbb`, the same tile as
 // `launcher/src/instance_art.rs` (GRASS_V_PLUS), so the launcher and this gallery show one icon.
 // Every texel becomes a whole 8 % step of its square: at any size the edges stay on whole pixels.
 window.HZ = window.HZ || {};

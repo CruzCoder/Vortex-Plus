@@ -1,7 +1,7 @@
 // The ten screens. Each one writes only what is inside the page; the frame (sky, sidebar, top
 // bar) is HZ.frame's, and the pieces are the ones docs/design-system.md names for Night.
 (() => {
-  const { icon, instanceIcon, miniHero, frame, mark, face } = HZ;
+  const { icon, instanceIcon, miniHero, frame, mark, face, character } = HZ;
 
   const dot = (state = "ok") => `<span class="sq ${state}"></span>`;
 
@@ -23,49 +23,68 @@
   // ---------------------------------------------------------------------------------------------
   // 01 · Home
   // ---------------------------------------------------------------------------------------------
+  // Home is the dashboard: the instance's character in the middle over the sky, and Launch (the
+  // one main action) off to its side, so a thumb finds it on a phone and a pointer finds it on a
+  // desktop. The version picker, Mods and Folder sit under the character.
   const home = () => `
-    <div class="hero">
-      <div class="hero-copy">
-        <div class="hero-state">
-          ${dot()}<span>Minecraft: Java Edition 26.3</span>
-          <span class="sep">·</span><span>Horizon 0.7.7</span>
-          <span class="sep">·</span><span>Ready</span>
-          <span class="sep">·</span><span class="dim">1,284 playing now</span>
-          <span class="sep">·</span><span class="dim">312 on the official SMP</span>
+    <div class="dash">
+      <div class="dash-hero">
+        <div class="dash-middle">
+          <div class="dash-state">
+            ${dot()}<span>Minecraft: Java Edition 26.3</span>
+            <span class="sep">·</span><span>Horizon 0.7.7</span>
+            <span class="sep">·</span><span>Ready</span>
+          </div>
+          <div class="character" role="img" aria-label="Your skin, steve_dev">
+            ${character(224)}
+          </div>
+          <h1 class="dash-name">Horizon</h1>
+          <div class="dash-played">Played yesterday · 4 h 12 min</div>
+          <div class="dash-now">
+            <span class="dim">1,284 playing now</span>
+            <span class="sep">·</span>
+            <span class="dim">312 on the official SMP</span>
+          </div>
         </div>
-        <div class="hero-name">
-          ${instanceIcon("vplus", "lg")}
-          <h1>Horizon</h1>
-        </div>
-        <div class="hero-played">Played yesterday · 4 h 12 min</div>
-        <div class="install-line" style="margin-top:4px">
-          ${dot("accent")}<span>0.8.0 available</span>
-          <a class="link" href="#" style="font-size:12px">Install</a>
-        </div>
-        <div class="hero-actions">
-          <button class="btn btn--main">${icon("play", "i i-20")} Play</button>
-          <button class="btn btn--raised" style="height:56px;padding:0 18px">
-            <span class="mono" style="color:var(--night-muted);font-size:10px;letter-spacing:.08em">VERSION</span>
-            <span style="font-family:var(--night-font);font-size:14px;font-weight:600">0.7.7</span>
-            ${icon("chevron-down", "i i-14")}
+
+        <aside class="dash-side">
+          <div class="dash-side-label micro-head">Launch</div>
+          <button class="btn btn--main dash-launch">
+            ${icon("play", "i i-20")} Play
           </button>
-          <button class="btn btn--quiet">Mods</button>
-          <button class="btn btn--quiet">${icon("folder", "i i-14")} Folder</button>
-        </div>
+          <div class="dash-side-rows">
+            <button class="btn btn--raised">
+              <span class="mono dim" style="font-size:10px;letter-spacing:.08em">VERSION</span>
+              <span style="font-size:14px;font-weight:600">0.7.7</span>
+              ${icon("chevron-down", "i i-14")}
+            </button>
+            <button class="btn btn--quiet">${icon("package", "i i-14")} Mods</button>
+            <button class="btn btn--quiet">${icon("folder", "i i-14")} Folder</button>
+          </div>
+          <div class="install-line">
+            ${dot("accent")}<span>0.8.0 available</span>
+            <a class="link" href="#" style="font-size:12px">Install</a>
+          </div>
+        </aside>
       </div>
 
-      <div class="hero-card plate">
-        <span class="micro-head">What's new</span>
-        <strong style="font-size:15px;letter-spacing:-.005em">0.8.0 · The Nether, finished</strong>
-        <p class="soft" style="margin:0;font-size:12px;line-height:1.5">
-          Bastions, piglin trading and the soul sand valley's fog. Nether portals keep their link
-          through a restart.
-        </p>
-        <div class="rule" style="margin:6px 0 4px"></div>
-        <span class="micro-head">Join a friend</span>
-        <div class="field-row">
-          <input class="field field--mono" placeholder="Paste an invite code" />
-          <button class="btn btn--raised btn--sm">Join</button>
+      <div class="dash-cards">
+        <div class="dash-card plate">
+          <span class="micro-head">What's new</span>
+          <strong>0.8.0 · The Nether, finished</strong>
+          <p class="soft">
+            Bastions, piglin trading and the soul sand valley's fog. Nether portals keep their link
+            through a restart.
+          </p>
+        </div>
+        <div class="dash-card plate">
+          <span class="micro-head">Join a friend</span>
+          <strong>Their invite code, or nothing at all</strong>
+          <div class="field-row">
+            <input class="field field--mono" placeholder="Paste an invite code" />
+            <button class="btn btn--raised btn--sm">Join</button>
+          </div>
+          <p class="soft">Friends over the internet go through Tailscale; on this network, the address is enough.</p>
         </div>
       </div>
     </div>

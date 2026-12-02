@@ -54,7 +54,7 @@ window.HZ = window.HZ || {};
         <button class="icon-btn" aria-label="New instance">${icon("plus", "i i-14")}</button>
       </div>
       ${HZ.INSTANCES.map(
-        (i, n) => `
+        (i) => `
         <div class="side-row" role="button" tabindex="0" ${i.active ? 'aria-current="true"' : ""}>
           <span class="plate-bg"></span>
           ${instanceIcon(i.mark)}
@@ -77,6 +77,9 @@ window.HZ = window.HZ || {};
         </div>`,
       ).join("")}
       <div class="foot">
+        <div class="side-launch">
+          <button class="btn btn--main side-play">${icon("play", "i i-16")} Play</button>
+        </div>
         <span class="ver">0.7.7 · Nightly</span>
         <a class="row-link" href="#">${icon("globe", "i i-14")} Website</a>
         <a class="row-link" href="#">${icon("message", "i i-14")} Discord</a>
@@ -94,12 +97,19 @@ window.HZ = window.HZ || {};
       <span class="spacer"></span>
       <a class="tab" href="#" aria-label="Settings">${icon("sliders", "i i-18")}</a>
       <a class="account" href="#">
-        <span class="face-wrap">${face(28)}</span>
+        <span class="face-wrap">${characterHead(28)}</span>
         <span class="who"><b>steve_dev</b><span>Microsoft account</span></span>
       </a>
     </header>`;
 
   // `overlay` draws over the dimmed window (a dialog, the sign-in sheet).
+  // The chip's head: the top eight rows of the dashboard's character.
+  HZ.characterHead = (size = 28) => {
+    const art = HZ.character(size * 2);
+    return `<span class="character-head">${art}</span>`;
+  };
+  const characterHead = HZ.characterHead;
+
   HZ.frame = (body, { tab = "Home", sidebar: withSide = true, overlay = "" } = {}) => `
     <div class="window">
       <div class="sky" aria-hidden="true"></div>

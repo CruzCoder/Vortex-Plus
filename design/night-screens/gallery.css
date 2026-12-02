@@ -2307,3 +2307,253 @@ input {
   width: 30px;
   height: auto;
 }
+
+/* ---------------------------------------------------------------------------------------------
+   The blue scheme: the same Night, with a daytime-sky blue for the one main action, the accent
+   text and the halo behind the character. Neutrals stay the design system's cool ones.
+   --------------------------------------------------------------------------------------------- */
+:root,
+:root[data-theme="dark"] {
+  --night-accent: #2f6fe0;
+  --night-accent-hi: #8fc0ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --night-accent: #2f6fe0;
+    --night-accent-hi: #8fc0ff;
+  }
+}
+:root[data-theme="light"] {
+  --night-accent: #2f6fe0;
+  --night-accent-hi: #1d4fb0;
+}
+/* The sky at night with a blue cast: the sunset keeps its shape, the cold end deepens. */
+:root[data-theme="dark"] .sky,
+:root:not([data-theme="light"]) .sky {
+  background: var(--night-page);
+}
+
+/* The dashboard: the character in the middle, Launch at its side. */
+.dash {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.dash-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  align-items: center;
+  gap: 18px;
+  min-height: 392px;
+  padding: 8px 0 0;
+}
+.dash-middle {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  min-width: 0;
+}
+.dash-middle::before {
+  /* The halo the character stands in, so the middle of the screen is where the eye lands. */
+  content: "";
+  position: absolute;
+  width: 300px;
+  height: 300px;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--night-accent) 34%, transparent), transparent 68%);
+  pointer-events: none;
+}
+.dash-state {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--night-ink-soft);
+}
+.dash-state .sep {
+  color: var(--night-muted);
+}
+.character {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  margin: 2px 0 0;
+}
+.character-art {
+  display: block;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 14px 30px rgba(6, 8, 30, 0.45));
+}
+.dash-name {
+  position: relative;
+  margin: 8px 0 0;
+  font-family: var(--night-display-font);
+  font-size: clamp(34px, 4vw, 52px);
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  color: var(--night-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.dash-played {
+  position: relative;
+  font-size: 14px;
+  color: var(--night-ink-soft);
+}
+.dash-now {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.dash-now .sep {
+  color: var(--night-muted);
+}
+.dash-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-content: start;
+}
+.dash-side-label {
+  letter-spacing: 0.14em;
+}
+.dash-launch {
+  width: 100%;
+  height: 64px;
+  justify-content: flex-start;
+  font-size: 22px;
+  gap: 12px;
+  box-shadow: 0 18px 40px color-mix(in srgb, var(--night-accent) 38%, transparent);
+}
+.dash-side-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dash-side-rows .btn {
+  width: 100%;
+  justify-content: flex-start;
+  height: 40px;
+}
+.dash-side-rows .btn--raised {
+  justify-content: space-between;
+}
+.dash-side .install-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--night-muted);
+  padding-top: 2px;
+}
+.dash-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.dash-card {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dash-card strong {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--night-ink);
+}
+.dash-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--night-muted);
+}
+
+/* The sidebar's Launch: the same action, always within reach. */
+.side-launch {
+  padding: 0 2px 6px;
+}
+.side-play {
+  width: 100%;
+  height: 46px;
+  font-size: 16px;
+  gap: 8px;
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--night-accent) 32%, transparent);
+}
+.side-play .i {
+  width: 16px;
+  height: 16px;
+}
+
+/* The chip's head, cropped from the character's art. */
+.character-head {
+  display: block;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  flex: none;
+}
+.character-head .character-art {
+  width: 56px;
+  height: auto;
+  transform: translate(-14px, -14px);
+  filter: none;
+}
+
+@media (max-width: 1080px) {
+  .dash-hero {
+    grid-template-columns: minmax(0, 1fr) 210px;
+  }
+  .dash-middle::before {
+    width: 240px;
+    height: 240px;
+  }
+}
+@media (max-width: 860px) {
+  .dash-hero {
+    grid-template-columns: 1fr;
+    min-height: 0;
+    gap: 14px;
+  }
+  .dash-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .dash-side-label {
+    width: 100%;
+  }
+  .dash-launch {
+    width: auto;
+    min-width: 180px;
+  }
+  .dash-side-rows {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .dash-side-rows .btn {
+    width: auto;
+  }
+  .dash-cards {
+    grid-template-columns: 1fr;
+  }
+}

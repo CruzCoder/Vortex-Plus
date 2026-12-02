@@ -16,6 +16,7 @@ theme's tokens and fonts from where they already live:
 | The mark | `docs/media/brand/mark.svg`, in `mark.js` |
 | Vortex's block | `launcher/src/instance_art.rs` (`GRASS_V_PLUS`), in `block.js` |
 | The Vortex lockup (block with VORTEX under it) | `wordmark.js`, drawn in a 5 × 5 pixel face |
+| The dashboard's character | `character.js`, a skin head and body on an 8 × 12 texel grid |
 | The partner banner, the loader logos | `launcher/assets/` |
 
 Light and dark switch the tokens themselves (`Night` and `Dawn`): nothing in `gallery.css` names a
@@ -35,6 +36,18 @@ colour of its own.
 | 08 | Console: a plate of mono lines, the command field inside it | `launcher/src/console_page.rs` |
 | 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
 | 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/instances_page.rs` (`instance_dialog`), `launcher/src/new_instance.rs` |
+
+## Home is a dashboard, in blue
+
+Home keeps the instance's character in the middle of the sky — an 8 × 12 texel skin head over a
+body (`character.js`), the instance's name under it — and puts **Launch** at its side: a wide Play
+in the page's right-hand column, with the version picker, Mods and Folder beneath it, plus the same
+Play in the sidebar so it is never out of reach. The tabs (Overview, Mods, Worlds…) and what Play
+needs stay underneath, beside two cards: what's new and Join a friend.
+
+The scheme is blue now: `--night-accent` is `#2f6fe0` with `#8fc0ff` for accent text at night
+(`#1d4fb0` at dawn), set in `gallery.css` on top of the theme's tokens — the night sky, the plates
+and the ink are the design system's own. `preview-character.png` is the character at 2×.
 
 ## The intro
 

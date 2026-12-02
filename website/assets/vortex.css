@@ -404,8 +404,10 @@ h1 em, h2 em { font-style: normal; color: var(--accent-hi); }
 .dl-card:hover { border-color: rgba(143, 192, 255, 0.35); transform: translateY(-3px); }
 .dl-card.featured { border-color: rgba(47, 111, 224, 0.6); background: linear-gradient(180deg, rgba(30, 62, 130, 0.35), rgba(10, 14, 40, 0.8)); }
 .dl-top { display: flex; justify-content: space-between; font: 400 9.5px/1 var(--mono); letter-spacing: 0.14em; color: var(--muted); }
-.dl-card h3 { margin: 14px 0 0; font-family: var(--display); font-size: 38px; letter-spacing: -0.04em; line-height: 1; }
+.dl-card h3 { margin: 14px 0 0; font-family: var(--display); font-size: 26px; letter-spacing: -0.03em; line-height: 1.15; }
 .dl-card h3 span { color: var(--muted); }
+/* The APK's name is long and has to fit one card without hyphenating. */
+.dl-card h3 { overflow-wrap: anywhere; }
 .dl-card p { margin: 0; min-height: 40px; color: var(--ink-soft); font-size: 13px; line-height: 1.6; }
 .dl-meta { display: flex; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--stroke-soft); font: 400 9.5px/1 var(--mono); letter-spacing: 0.1em; color: var(--muted); }
 .dl-btn { width: 100%; justify-content: space-between; margin-top: 2px; }

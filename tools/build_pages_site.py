@@ -18,9 +18,9 @@ DISALLOWED = re.compile(
     re.I,
 )
 TARGET_NAMES = {
-    "arm64": "Volt-Plus-arm64-v8a.apk",
-    "armv7": "Volt-Plus-armeabi-v7a.apk",
-    "universal": "Volt-Plus-universal.apk",
+    "arm64": "Vortex+For64Bit.apk",
+    "armv7": "Vortex+For32Bit.apk",
+    "universal": "Vortex+Universal.apk",
 }
 
 
@@ -68,9 +68,13 @@ def match_abi(name: str):
     lower = name.lower()
     if not lower.endswith(".apk") or DISALLOWED.search(lower):
         return None
+    # The names this site hands out, which need not spell an ABI ("Vortex+For64Bit.apk").
+    for abi, filename in TARGET_NAMES.items():
+        if lower == filename.lower():
+            return abi
     if "universal" in lower:
         return "universal"
-    if "arm64" in lower or "aarch64" in lower:
+    if "arm64" in lower or "aarch64" in lower or "for64bit" in lower:
         return "arm64"
     if "armeabi-v7a" in lower or "armv7" in lower or "armeabi" in lower:
         return "armv7"
@@ -182,7 +186,7 @@ def main() -> int:
         "version": "1.1.2",
         "name": "Volt Plus Release",
         "published_at": "",
-        "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
+        "notes": "Official signed Release APK builds: Vortex+For64Bit (arm64-v8a), Vortex+For32Bit (armeabi-v7a) and Vortex+Universal.",
         "assets": {},
     }
 

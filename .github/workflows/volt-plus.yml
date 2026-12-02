@@ -484,9 +484,9 @@ jobs:
           out = Path('release-assets')
           out.mkdir(parents=True, exist_ok=True)
           mapping = {
-              'arm64-v8a': 'Volt-Plus-arm64-v8a.apk',
-              'armeabi-v7a': 'Volt-Plus-armeabi-v7a.apk',
-              'universal': 'Volt-Plus-universal.apk',
+              'arm64-v8a': 'Vortex+For64Bit.apk',
+              'armeabi-v7a': 'Vortex+For32Bit.apk',
+              'universal': 'Vortex+Universal.apk',
           }
           sums = []
           for needle, target in mapping.items():
@@ -507,9 +507,9 @@ jobs:
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
               "",
               "### Downloads",
-              "- **`Volt-Plus-arm64-v8a.apk`** — Recommended for modern 64-bit Android devices",
-              "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
-              "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
+              "- **`Vortex+For64Bit.apk`** — Recommended for modern 64-bit Android devices",
+              "- **`Vortex+For32Bit.apk`** — For 32-bit ARM Android devices",
+              "- **`Vortex+Universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
               "",
               "### Installation",
               "- Signed release APKs for 64-bit ARM, 32-bit ARM, and both architectures in one universal APK.",

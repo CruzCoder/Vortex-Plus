@@ -2142,3 +2142,150 @@ input {
   display: block;
   flex: none;
 }
+
+/* 10 · New instance, as `instances_page::instance_dialog` draws it: an opaque plate at most
+   600 px wide over the dimmed window, 28 px padding, the foot under a rule. */
+.dialog {
+  width: min(600px, 100%);
+  padding: 28px;
+  gap: 20px;
+  filter: none;
+}
+.dialog .head h2 {
+  font-family: var(--night-font);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.dialog .segment,
+.dialog .segmented {
+  align-self: flex-start;
+}
+.dialog-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--night-muted);
+}
+.dialog .field {
+  max-width: 400px;
+  background: color-mix(in srgb, var(--night-page) 55%, transparent);
+  border-color: var(--night-stroke);
+  border-radius: 8px;
+}
+.dialog .field:focus {
+  outline: none;
+  border-color: var(--night-accent-hi);
+}
+.dialog .search {
+  max-width: 100%;
+  background: color-mix(in srgb, var(--night-page) 55%, transparent);
+}
+.dialog .version-list {
+  border: 1px solid var(--night-stroke);
+  border-radius: 8px;
+  height: 200px;
+  max-height: 200px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--night-page) 40%, transparent);
+}
+.dialog .version-list .row {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-bottom: 0;
+  cursor: pointer;
+}
+.dialog .version-list .row:hover::before {
+  opacity: 0.45;
+}
+.dialog .version-list .row[aria-selected="true"]::before {
+  opacity: 1;
+  box-shadow: inset 0 0 0 1px var(--night-stroke);
+}
+.dialog .version-list .row[hidden] {
+  display: none;
+}
+.dialog .version-list .row[aria-selected="true"] .name {
+  color: var(--night-ink);
+}
+.dialog .loader-card {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--night-page) 45%, transparent);
+}
+.dialog .tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dialog .tile {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--night-stroke);
+  color: var(--night-ink-soft);
+  background: color-mix(in srgb, var(--night-ink) 6%, transparent);
+  overflow: hidden;
+  transition: border-color var(--quick) var(--ease-quick);
+}
+.dialog .tile[aria-pressed="true"] {
+  border-color: var(--night-accent-hi);
+}
+.dialog .tile:hover {
+  border-color: color-mix(in srgb, var(--night-ink) 45%, transparent);
+}
+.dialog .tile .inst-icon {
+  width: 32px;
+  height: 32px;
+}
+.dialog .fine-print {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--night-muted);
+  max-width: 52ch;
+}
+.dialog .rule {
+  margin: 2px 0;
+}
+.dialog-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -28px -28px;
+  padding: 16px 28px;
+  border-top: 1px solid var(--night-rule);
+}
+.dialog-foot .spacer {
+  flex: 1;
+}
+.btn--main-sm {
+  height: 40px;
+  padding: 0 22px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--night-on-accent);
+  background: var(--night-accent);
+  clip-path: var(--cut-1);
+}
+.btn--main-sm:hover {
+  background: color-mix(in srgb, var(--night-accent) 88%, white);
+}
+.scrim {
+  background: color-mix(in srgb, var(--night-page) 80%, transparent);
+  backdrop-filter: none;
+  align-content: start;
+  overflow: auto;
+}
+@media (max-width: 760px) {
+  .dialog {
+    padding: 20px;
+  }
+  .dialog-foot {
+    margin: 0 -20px -20px;
+    padding: 14px 20px;
+  }
+}

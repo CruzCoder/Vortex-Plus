@@ -723,80 +723,180 @@
     ["25.4", "release", false],
     ["25.4-pre3", "snapshot", false],
   ];
+  // The dialog is `instances_page::instance_dialog` + `new_instance::java_choice_rows`:
+  // Opacity, Kind, Minecraft version (search, Snapshots, Old, the 60-row list), Loader for
+  // Modded, Name, Group, Icon (the 40 px tiles), then a foot with Import a modpack…, Cancel and
+  // Create. The kind, the version rows and the name follow what is picked.
+  const kindTabs = (active) => `
+    <div class="segmented" role="tablist" style="align-self:flex-start" data-kind-tabs>
+      ${[
+        ["Horizon", "Horizon: this launcher's own build and updates"],
+        ["Vanilla", "Minecraft: Java Edition, as Mojang ships it"],
+        ["Modded", "Java Edition with a loader: Fabric or Quilt"],
+      ]
+        .map(
+          ([name, title]) => `
+        <button role="tab" aria-pressed="${name === active}" data-kind="${name}" title="${title}">${name}</button>`,
+        )
+        .join("")}
+    </div>`;
+
+  // Mojang's list, newest first; `snapshot` rows only show with Snapshots, `old` with Old.
+  const VERSIONS = [
+    ["26.3", "Release", "2026-11-18", ""],
+    ["26.2", "Release", "2026-09-30", ""],
+    ["26.2-rc2", "Release", "2026-09-27", ""],
+    ["26.1", "Release", "2026-07-22", ""],
+    ["25.4", "Release", "2026-05-13", ""],
+    ["25.4-pre3", "Snapshot", "2026-05-02", "snapshot"],
+    ["25.3", "Release", "2026-03-11", ""],
+    ["25.3-rc1", "Snapshot", "2026-03-04", "snapshot"],
+    ["1.21.4", "Release", "2025-11-12", ""],
+    ["1.21.3", "Release", "2025-10-01", ""],
+    ["1.20.1", "Release", "2024-06-13", ""],
+    ["1.19.2", "Release", "2023-08-05", ""],
+    ["1.18.2", "Release", "2023-02-27", ""],
+    ["1.16.5", "Release", "2022-01-14", ""],
+    ["1.12.2", "Release", "2019-09-18", ""],
+    ["1.8.9", "Release", "2017-12-09", ""],
+    ["1.7.10", "Release", "2014-06-26", ""],
+    ["b1.7.3", "Beta", "2011-07-08", "old"],
+    ["a1.2.6", "Alpha", "2010-12-03", "old"],
+    ["c0.30", "Alpha", "2009-11-10", "old"],
+  ];
+
+  const versionList = (chosen) => `
+    <div class="version-list" data-version-list role="listbox" aria-label="Minecraft version">
+      ${VERSIONS.map(
+        ([id, kind, released, tag]) => `
+        <div class="row" role="option" data-version="${id}" data-tag="${tag}"
+             aria-selected="${id === chosen}">
+          <div class="grow" style="flex-direction:row;align-items:baseline;gap:10px">
+            <span class="name" style="font-family:var(--mono);font-size:13px;width:96px;flex:none">${id}</span>
+            <span class="sub">${kind} · ${released}</span>
+          </div>
+          <span class="mono accent-hi" data-chosen ${id === chosen ? "" : "hidden"}>chosen</span>
+        </div>`,
+      ).join("")}
+    </div>`;
+
+  // The 40 px icon tiles: the instance's own picture, its mark, block and item textures, colours.
+  const TEXTURES = [
+    ["grass_block_side", "linear-gradient(#8bc34a 0 26%, #6e9c37 26% 36%, #8d6e63 36%)"],
+    ["oak_planks", "repeating-linear-gradient(90deg, #b58a5a 0 6px, #a87b4d 6px 12px)"],
+    ["cobblestone", "radial-gradient(circle at 30% 30%, #9a9a9a 0 30%, #7d7d7d 31%)"],
+    ["bricks", "repeating-linear-gradient(0deg, #a3543f 0 6px, #d9c7bd 6px 7px), repeating-linear-gradient(90deg, #a3543f 0 12px, #d9c7bd 12px 13px)"],
+    ["bookshelf", "repeating-linear-gradient(0deg, #8a5a34 0 6px, #5c3b22 6px 12px)"],
+    ["sand", "linear-gradient(#e0d3a2, #d3c48f)"],
+    ["snow", "linear-gradient(#f4f8fb, #e4edf4)"],
+    ["ice", "linear-gradient(140deg, #a8d8f0, #cfeafb)"],
+    ["obsidian", "linear-gradient(140deg, #201a35, #120e22)"],
+    ["netherrack", "radial-gradient(circle at 60% 40%, #8c3b39 0 40%, #6f2c2b 41%)"],
+    ["end_stone", "linear-gradient(#e6e8b8, #d1d3a0)"],
+    ["glowstone", "radial-gradient(circle at 50% 50%, #ffe9a8 0 40%, #d8b96a 41%)"],
+    ["diamond_ore", "radial-gradient(circle at 40% 40%, #6fe0e0 0 22%, transparent 23%), linear-gradient(#8b8b8b, #7a7a7a)"],
+    ["emerald", "linear-gradient(140deg, #55d68a, #2f9e63)"],
+    ["apple", "radial-gradient(circle at 45% 55%, #d63b3b 0 55%, transparent 56%)"],
+    ["ender_pearl", "radial-gradient(circle at 45% 45%, #6fd6c2 0 50%, #2f7f74 51%)"],
+    ["diamond_sword", "linear-gradient(135deg, transparent 42%, #7fe3e3 43% 56%, transparent 57%)"],
+    ["bow", "linear-gradient(120deg, transparent 45%, #a87b4d 46% 52%, transparent 53%)"],
+  ];
+  const COLOURS = ["#5b3fd6", "#3f7fd6", "#2f9e8f", "#4f9e2f", "#c9a227", "#d9732f", "#c4405a", "#7d7591"];
+
+  const iconTiles = () => `
+    <div class="tiles" data-tiles>
+      <button class="tile" data-tile="picture" aria-pressed="false" title="Its own picture (icon.png)">${icon("image", "i i-14")}</button>
+      <button class="tile" data-tile="mark" aria-pressed="true" title="Its mark: the loader's, or the grass block">
+        ${instanceIcon("grass", "sm")}
+      </button>
+      ${TEXTURES.map(
+        ([name, bg]) =>
+          `<button class="tile" data-tile="texture" title="${name}" style="background:${bg}"></button>`,
+      ).join("")}
+      ${COLOURS.map(
+        (hex) => `<button class="tile" data-tile="colour" title="${hex}" style="background:${hex}"></button>`,
+      ).join("")}
+    </div>`;
+
+  const field = (label, value, placeholder, wide = false) => `
+    <div class="dialog-row">
+      <span class="field-label">${label}</span>
+      <input class="field ${wide ? "field--wide" : ""}" value="${value}" placeholder="${placeholder}" />
+    </div>`;
+
+  const loaderCards = (active) => `
+    <div class="loader-cards" data-loader-cards>
+      ${[
+        ["Fabric", "0.16.9 · newest stable", `<span class="inst-icon tint-b" style="width:28px;height:28px;font-size:13px">F</span>`],
+        ["Quilt", "0.27.1 · newest stable", `<img src="../../launcher/assets/logos/quilt.png" alt="" />`],
+      ]
+        .map(
+          ([name, version, logo]) => `
+        <button class="loader-card" data-loader="${name}" aria-pressed="${name === active}">
+          ${logo}
+          <span><b>${name}</b><span>${version}</span></span>
+        </button>`,
+        )
+        .join("")}
+    </div>`;
+
+  // The dialog's Java part: shown for Vanilla and Modded, not for Horizon.
+  const javaPart = (kind, chosen) => `
+    <div data-java-part ${kind === "Horizon" ? "hidden" : ""} class="stack" style="gap:12px">
+      <div class="row-inline" style="justify-content:space-between">
+        <span class="field-label">Minecraft version</span>
+        <span class="row-inline" style="gap:6px">
+          <button class="btn btn--quiet btn--xs" data-toggle="snapshots" aria-pressed="false">Snapshots</button>
+          <button class="btn btn--quiet btn--xs" data-toggle="old" aria-pressed="false">Old</button>
+        </span>
+      </div>
+      <label class="search" style="height:36px;min-width:0">
+        ${icon("search", "i i-14")}
+        <input placeholder="Search versions" data-version-search />
+      </label>
+      ${versionList(chosen)}
+      <span class="field-label" data-loader-heading ${kind === "Modded" ? "" : "hidden"}>Loader</span>
+      <div data-loader-part ${kind === "Modded" ? "" : "hidden"}>${loaderCards("Fabric")}</div>
+      <span class="fine-print">
+        Play downloads the game from Mojang for your account the first time, with the Java it needs.
+      </span>
+    </div>`;
+
   const newInstance = () => {
     const dialog = `
       <div class="scrim">
-        <div class="dialog">
+        <div class="dialog" data-dialog>
           <div class="head">
             <div>
               <h2>New instance</h2>
               <div class="sub">Its own worlds and packs; your options and player name come along.</div>
             </div>
-            <button class="icon-btn" aria-label="Close">${icon("close", "i i-18")}</button>
+            <button class="icon-btn" aria-label="Close" data-close>${icon("close", "i i-18")}</button>
           </div>
-          <div class="segmented" role="tablist" style="align-self:flex-start">
-            <button aria-pressed="false" role="tab">Horizon</button>
-            <button aria-pressed="false" role="tab">Vanilla</button>
-            <button aria-pressed="true" role="tab">Modded</button>
-          </div>
-          <div class="split" style="grid-template-columns:minmax(0,1fr) minmax(0,250px);gap:14px">
-            <div class="stack" style="gap:8px">
-              <div class="row-inline" style="justify-content:space-between">
-                <span class="micro-head">Minecraft version</span>
-                <a class="link" href="#" style="font-size:12px">Snapshots</a>
-              </div>
-              <label class="search" style="height:36px;min-width:0">
-                ${icon("search", "i i-14")}
-                <input placeholder="Search versions" />
-              </label>
-              <div class="version-list">
-                ${versions
-                  .map(
-                    ([v, kind, on]) => `
-                  <div class="row" role="option" aria-selected="${on}">
-                    <div class="grow" style="flex-direction:row;align-items:baseline;gap:8px">
-                      <span class="name" style="font-family:var(--mono);font-size:13px">${v}</span>
-                      <span class="sub">${kind}</span>
-                    </div>
-                    ${on ? `<span class="mono accent-hi">chosen</span>` : ""}
-                  </div>`,
-                  )
-                  .join("")}
-              </div>
+          ${kindTabs("Modded")}
+          ${javaPart("Modded", "26.3")}
+          ${field("Name", "Quilt 26.3", "My instance")}
+          ${field("Group", "", "No group")}
+          <div class="dialog-row">
+            <span class="field-label">Icon</span>
+            ${iconTiles()}
+            <div class="row-inline" style="margin-top:10px">
+              <button class="btn btn--quiet btn--sm">${icon("image", "i i-14")} Choose image…</button>
             </div>
-            <div class="stack" style="gap:10px">
-              <span class="micro-head">Loader</span>
-              <div class="stack" style="gap:6px">
-                <button class="loader-card" aria-pressed="true">
-                  <img src="../../launcher/assets/logos/quilt.png" alt="" />
-                  <span><b>Quilt</b><span>0.27.1 · newest stable</span></span>
-                </button>
-                <button class="loader-card" aria-pressed="false">
-                  <span class="inst-icon tint-b" style="width:28px;height:28px;font-size:13px">F</span>
-                  <span><b>Fabric</b><span>0.16.9 · newest stable</span></span>
-                </button>
-              </div>
-              <span class="micro-head" style="margin-top:6px">Name</span>
-              <input class="field" value="Quilt 26.3" />
-              <span class="mono dim" style="font-size:10px;line-height:1.6">
-                The name follows the choice until you type one.
-              </span>
-            </div>
+            <span class="fine-print" style="margin-top:8px">
+              Block and item icons come from your prepared game files: prepare a version to see them.
+            </span>
           </div>
           <div class="rule"></div>
-          <div class="row-inline" style="justify-content:space-between">
-            <span class="dim" style="font-size:12px">Creates a folder in your data folder · about 40 MB</span>
-            <span class="row-inline">
-              <button class="btn btn--quiet">Cancel</button>
-              <button class="btn btn--accent">Create</button>
-            </span>
+          <div class="dialog-foot">
+            <button class="btn btn--quiet btn--sm">Import a modpack…</button>
+            <span class="spacer"></span>
+            <button class="btn btn--quiet">Cancel</button>
+            <button class="btn btn--main-sm">Create</button>
           </div>
         </div>
       </div>`;
-    return {
-      body: home(),
-      overlay: dialog,
-    };
+    return { body: home(), overlay: dialog };
   };
 
   // ---------------------------------------------------------------------------------------------

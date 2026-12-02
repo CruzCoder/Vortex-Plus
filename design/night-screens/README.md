@@ -32,7 +32,16 @@ colour of its own.
 | 07 | Instance mods: the loader's mods on one card, updates as amber pills | `launcher/src/instance_mods.rs` |
 | 08 | Console: a plate of mono lines, the command field inside it | `launcher/src/console_page.rs` |
 | 09 | Servers: a hosted server's state, address, players and console | `launcher/src/servers_page.rs` |
-| 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/new_instance.rs` |
+| 10 | New instance: the kind, the version list, the loader over the dimmed window | `launcher/src/instances_page.rs` (`instance_dialog`), `launcher/src/new_instance.rs` |
+
+## Screen 10 is live
+
+The New instance dialog is the one screen that behaves: pick Horizon, Vanilla or Modded; Snapshots
+and Old add Mojang's snapshot and old rows; the search filters them; the loader cards switch; the
+name follows the kind, the loader and the version until you type one; Cancel and the close button
+close it (reload to bring it back). That is `new_instance.rs`'s `default_name` and `change`, and
+`instance_dialog`'s layout: an opaque plate at most 600 px wide over `page` at 80 %, 28 px padding,
+the foot under a rule with Import a modpack…, Cancel and Create.
 
 ## Files
 

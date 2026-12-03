@@ -321,7 +321,7 @@ jobs:
           retention-days: 14
       - name: Remove signing key
         if: always()
-        run: rm -f .local/android/ci.keystore .local/android/debug.keystore
+        run: rm -f .local/android/ci.keystore .local/android/debug.keystore dist/universal-debug.keystore
 
   # One APK for phones that do not know their own ABI: both architectures inside, signed
   # with the same identity so it updates in place over either per-architecture build.
@@ -382,6 +382,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*-arm*' --dir apks --repo "$GITHUB_REPOSITORY"
       - name: Merge them into one APK and sign it
+        env:
+          # apksigner reads these by name; a debug key uses the same value for both.
+          HORIZON_ANDROID_KEYSTORE_PASSWORD: android
+          HORIZON_ANDROID_KEY_PASSWORD: android
         run: |
           set -o pipefail
           arm64=$(find apks -path '*arm64-v8a*' -name '*.apk' | head -n 1)
@@ -453,7 +457,7 @@ jobs:
           retention-days: 14
       - name: Remove signing key
         if: always()
-        run: rm -f .local/android/ci.keystore .local/android/debug.keystore
+        run: rm -f .local/android/ci.keystore .local/android/debug.keystore dist/universal-debug.keystore
 
   install-check:
     needs: [build, universal]
@@ -480,9 +484,9 @@ jobs:
 
   publish-release:
     needs: [build, universal]
-    # The per-architecture APKs are the release; the universal merge and the emulator check
-    # are bonuses, so a failure in either must not leave the branch without installable files.
-    if: needs.build.result == 'success'
+    # The per-architecture APKs are the release; the universal merge is a bonus. `always()`
+    # keeps this job alive when that bonus fails, which otherwise skips it outright.
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -573,7 +577,7 @@ jobs:
 
   deploy-website:
     needs: [build, publish-release]
-    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.publish-release.result == 'success'
+    if: always() && github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.publish-release.result == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

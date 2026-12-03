@@ -3634,7 +3634,7 @@ impl<'a> Ui<'a> {
             );
         }
     }
-
+}
 
 // ---- the boot screen ----
 

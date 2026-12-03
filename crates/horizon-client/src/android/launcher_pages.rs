@@ -8197,7 +8197,7 @@ impl Launcher {
                 (
                     Icon::HorizonLogo,
                     "About",
-                    "Check for updates, launcher owner & GitHub",
+                    "Check for updates, and the launcher's owner",
                     Action::SettingsCat(SettingsCategory::About),
                 ),
             ];
@@ -8604,7 +8604,7 @@ impl Launcher {
                     ),
                     (
                         "Enable Discord Rich Presence",
-                        "Show detailed Volt+ status on Discord (mode, server, dimension, players, biome & health)",
+                        "Show detailed Vortex+ status on Discord (mode, server, dimension, players, biome & health)",
                         SettingControl::Toggle(
                             opts.extras.discord_presence,
                             Action::ToggleDiscordPresence,

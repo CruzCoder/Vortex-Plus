@@ -1,4 +1,4 @@
-//! Discord Rich Presence: "Playing Volt+" on the player's Discord profile, as detailed as the
+//! Discord Rich Presence: "Playing Vortex+" on the player's Discord profile, as detailed as the
 //! card allows — the game mode, singleplayer, a server or a LAN world, the dimension, how many
 //! players are in it, the time played, the logo with the version, and a button to the download
 //! page (docs/native-client.md). A thread of its own talks to the Discord app on this computer
@@ -18,24 +18,23 @@ use serde_json::{Value, json};
 
 use crate::command::args::GameMode;
 
-/// The "Volt+" application on Discord's developer portal (public: it names the game).
+/// The Discord application the card is posted under (public: it only names the game).
 pub const DISCORD_APP_ID: &str = "1574331637087469588";
 /// What the card calls the product.
-pub const PRODUCT: &str = "Volt+";
+pub const PRODUCT: &str = "Vortex+";
 /// The launcher's own version, the one Settings shows (mirrors `android_main`'s).
 #[cfg(target_os = "android")]
 const VERSION: &str = "1.1.2";
 #[cfg(not(target_os = "android"))]
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Where the button on the card leads.
-const DOWNLOAD_URL: &str = "https://github.com/decreased890-del/volt-plus";
-/// Official Volt+ Discord invite link shown in Rich Presence.
-const DISCORD_URL: &str = "https://discord.gg/pSVVJ7PbrJ";
-/// The logo the phone's card shows: a picture address Discord fetches itself.
-const LOGO_URL: &str = "https://raw.githubusercontent.com/decreased890-del/volt-plus/Volt-plus/packaging/android/res/drawable-nodpi/launcher_icon.png";
+const DOWNLOAD_URL: &str = "https://github.com/CruzCoder/Vortex-Plus/releases/latest";
+/// The logo the phone's card shows: a picture address Discord fetches itself. Vortex's own V,
+/// published with the release, rather than the upstream launcher's block.
+const LOGO_URL: &str = "https://github.com/CruzCoder/Vortex-Plus/releases/latest/download/rich-presence-icon.png";
 /// The Rich Presence assets the card draws, by the names they must be uploaded under in the
-/// developer portal: the square logo, and one 512x512 picture a dimension.
-const LOGO_ASSET: &str = "volt";
+/// developer portal: the square V, and one 512x512 picture a dimension.
+const LOGO_ASSET: &str = "vortex";
 const DIMENSION_ASSETS: [(&str, &str); 3] = [
     ("overworld", "overworld"),
     ("nether", "nether"),
@@ -255,7 +254,7 @@ pub fn start(enabled: bool, automated: bool) {
         Ok(handle) => {
             let _ = THREAD.set(handle.thread().clone());
         }
-        Err(e) => log::warn!("Volt+: no Discord presence: {e}"),
+        Err(e) => log::warn!("Vortex+: no Discord presence: {e}"),
     }
 }
 
@@ -384,7 +383,7 @@ fn run() {
         )) {
             Ok(()) => sent = Some((wanted, details, now)),
             Err(e) => {
-                log::info!("Volt+: Discord presence disconnected ({e})");
+                log::info!("Vortex+: Discord presence disconnected ({e})");
                 client = None;
                 sent = None;
             }
@@ -421,10 +420,7 @@ fn activity_with_details(
         "details": short(&details),
         "state": short(&state),
         "assets": assets,
-        "buttons": [
-            {"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL},
-            {"label": "Join Discord", "url": DISCORD_URL},
-        ],
+        "buttons": [{"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL}],
     });
     if start > 0 {
         a["timestamps"] = json!({"start": start});
@@ -454,23 +450,17 @@ fn platform_activity_with_details(
     let (details, state, _place, start, party) =
         card_lines_with_details(status, since, session, extra)?;
     let mut a = json!({
-        // "Playing Volt+": the card is the app's, so its name is the product's.
+        // "Playing Vortex+": the card is the app's, so its name is the product's.
         "name": PRODUCT,
         "type": 0,
         "status_display_type": 0,
         "details": short(&details),
         "state": short(&state),
-        "details_url": DOWNLOAD_URL,
-        "state_url": DOWNLOAD_URL,
         "assets": {
             "large_image": LOGO_URL,
             "large_text": format!("{PRODUCT} {VERSION}"),
-            "large_url": DOWNLOAD_URL,
         },
-        "buttons": [
-            {"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL},
-            {"label": "Join Discord", "url": DISCORD_URL},
-        ],
+        "buttons": [{"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL}],
     });
     if start > 0 {
         a["timestamps"] = json!({"start": start});
@@ -534,12 +524,12 @@ fn card_lines_with_details(
                 LauncherSection::Play => format!("In the {PRODUCT} Launcher"),
                 LauncherSection::Worlds => "Browsing Worlds & Servers".to_owned(),
                 LauncherSection::Mods => "Browsing Modrinth Mods".to_owned(),
-                LauncherSection::Shaders => "Configuring Volt+ Shaders".to_owned(),
+                LauncherSection::Shaders => "Configuring Vortex+ Shaders".to_owned(),
                 LauncherSection::Resources => "Browsing Resource Packs".to_owned(),
                 LauncherSection::Replays => "Browsing Replay Archive".to_owned(),
                 LauncherSection::Account => "Managing Accounts".to_owned(),
                 LauncherSection::Performance => "Checking Performance Telemetry".to_owned(),
-                LauncherSection::Settings => "Configuring Volt+ Settings".to_owned(),
+                LauncherSection::Settings => "Configuring Vortex+ Settings".to_owned(),
                 LauncherSection::Music => "Browsing & Playing Music".to_owned(),
             };
             let state = if let Some(track) = clean_opt(&extra.music_now_playing) {
@@ -577,7 +567,7 @@ fn card_lines_with_details(
             if let Some(shader) = clean_opt(&extra.shader_name) {
                 state.push_str(&format!(" • Shaders: {shader}"));
             } else if extra.shaders_active {
-                state.push_str(" • Volt+ Shaders");
+                state.push_str(" • Vortex+ Shaders");
             }
             if let Some(track) = clean_opt(&extra.music_now_playing) {
                 state.push_str(&format!(" • ♪ {track}"));
@@ -639,7 +629,7 @@ fn card_lines_with_details(
             if let Some(shader) = clean_opt(&extra.shader_name) {
                 state.push_str(&format!(" • Shaders: {shader}"));
             } else if extra.shaders_active {
-                state.push_str(" • Volt+ Shaders");
+                state.push_str(" • Vortex+ Shaders");
             }
             if let Some(track) = clean_opt(&extra.music_now_playing) {
                 state.push_str(&format!(" • ♪ {track}"));
@@ -760,11 +750,11 @@ impl Client {
             };
             match client.handshake() {
                 Ok(()) => {
-                    log::info!("Volt+: connected to Discord for Rich Presence");
+                    log::info!("Vortex+: connected to Discord for Rich Presence");
                     Some(client)
                 }
                 Err(e) => {
-                    log::debug!("Volt+: Discord at {} refused: {e}", path.display());
+                    log::debug!("Vortex+: Discord at {} refused: {e}", path.display());
                     None
                 }
             }
@@ -792,7 +782,7 @@ impl Client {
             match read_frame(&mut self.pipe)? {
                 (FRAME, frame) if ours(&frame) => {
                     if frame["evt"] == "ERROR" {
-                        log::info!("Volt+: Discord presence: {}", frame["data"]["message"]);
+                        log::info!("Vortex+: Discord presence: {}", frame["data"]["message"]);
                     }
                     return Ok(());
                 }
@@ -940,13 +930,13 @@ mod tests {
 
         // The menus card: the launcher, its version, the system, and the download button.
         let menus = activity(Status::Menus, None, 900).unwrap();
-        assert_eq!(menus["details"], "In the Volt+ launcher");
+        assert_eq!(menus["details"], "In the Vortex+ launcher");
         let state = menus["state"].as_str().unwrap();
-        assert!(state.starts_with("Volt+ "), "{state}");
+        assert!(state.starts_with("Vortex+ "), "{state}");
         assert!(state.ends_with(std::env::consts::OS), "{state}");
         assert_eq!(menus["timestamps"]["start"], 900, "time played counts in menus");
-        assert_eq!(menus["assets"]["large_image"], "volt");
-        assert_eq!(menus["assets"]["large_text"], format!("Volt+ {VERSION}"));
+        assert_eq!(menus["assets"]["large_image"], "vortex");
+        assert_eq!(menus["assets"]["large_text"], format!("Vortex+ {VERSION}"));
         assert_eq!(menus["buttons"][0]["url"], DOWNLOAD_URL);
         assert!(menus.get("party").is_none());
 
@@ -987,19 +977,21 @@ mod tests {
             900,
         )
         .unwrap();
-        assert_eq!(card["name"], "Volt+");
+        assert_eq!(card["name"], "Vortex+");
         assert_eq!(card["details"], "Survival • LAN world");
         assert_eq!(card["state"], "In the Nether • 2 of 8 players");
         assert_eq!(card["timestamps"]["start"], 40);
         assert_eq!(card["party"]["size"], json!([2, 8]));
         let logo = card["assets"]["large_image"].as_str().unwrap();
         assert!(logo.starts_with("https://"), "{logo}");
-        assert_eq!(card["assets"]["large_text"], format!("Volt+ {VERSION}"));
-        assert_eq!(card["assets"]["large_url"], DOWNLOAD_URL);
-        assert_eq!(card["details_url"], DOWNLOAD_URL);
-        assert_eq!(card["state_url"], DOWNLOAD_URL);
+        assert_eq!(card["assets"]["large_text"], format!("Vortex+ {VERSION}"));
+        // One button, and no clickable lines: the card is the game, not a shop window.
+        assert_eq!(card["buttons"].as_array().unwrap().len(), 1);
+        assert_eq!(card["buttons"][0]["label"], "Get Vortex+");
         assert_eq!(card["buttons"][0]["url"], DOWNLOAD_URL);
-        assert_eq!(card["buttons"][1]["url"], DISCORD_URL);
+        assert!(card.get("details_url").is_none());
+        assert!(card.get("state_url").is_none());
+        assert!(card["assets"].get("large_url").is_none());
         assert_eq!(platform_activity(Status::Off, None, 900), None);
         // Both transports agree on the words.
         let desktop = activity(
@@ -1029,7 +1021,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(replay["details"], "Watching Replay • Boss Fight");
-        assert_eq!(replay["state"], "Free-Cam • Volt+ Shaders");
+        assert_eq!(replay["state"], "Free-Cam • Vortex+ Shaders");
 
         let rich_world = activity_with_details(
             world(Play::Singleplayer, Dimension::Overworld),
@@ -1046,7 +1038,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rich_world["details"], "Survival • Survival Island • REC");
-        assert_eq!(rich_world["state"], "In the Overworld • Day 12 • 10♥ • Volt+ Shaders");
+        assert_eq!(rich_world["state"], "In the Overworld • Day 12 • 10♥ • Vortex+ Shaders");
 
         let server_world = activity_with_details(
             world(Play::Multiplayer { players: 84 }, Dimension::Overworld),

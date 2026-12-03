@@ -506,6 +506,9 @@ jobs:
 
           out = Path('release-assets')
           out.mkdir(parents=True, exist_ok=True)
+          # The Rich Presence card on the phone fetches this by its release address.
+          shutil.copyfile('packaging/android/res/drawable-nodpi/rich_presence_icon.png',
+                          out / 'rich-presence-icon.png')
           mapping = {
               'arm64-v8a': 'Vortex+For64Bit.apk',
               'armeabi-v7a': 'Vortex+For32Bit.apk',
@@ -536,6 +539,11 @@ jobs:
               "- **`Vortex+For64Bit.apk`** — Recommended for modern 64-bit Android devices",
               "- **`Vortex+For32Bit.apk`** — For 32-bit ARM Android devices",
               "- **`Vortex+Universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
+              "",
+              "### Rich Presence",
+              "- The Discord card reads **Vortex+**, with the V as its logo, and one button to this release.",
+              "- `rich-presence-icon.png` is that logo: upload it to the Discord application's Rich Presence",
+              "  assets under the name `vortex` for the desktop card to draw it.",
               "",
               "### Installation",
               "- Signed release APKs for 64-bit ARM, 32-bit ARM, and both architectures in one universal APK.",

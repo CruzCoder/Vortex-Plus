@@ -1102,6 +1102,67 @@
     </div>`;
 
   // ---------------------------------------------------------------------------------------------
+  // 12 · Skin Online
+  // ---------------------------------------------------------------------------------------------
+  // The catalogue is browsed, not equipped: the left plate turns whichever skin is chosen on the
+  // grid, so the character is seen from every side without changing what the player wears.
+  const CATALOGUE = [
+    ["Creation 924c", "SkinMC · Classic", 0],
+    ["SkinMC · Blue Knight", "SkinMC · Slim", 40],
+    ["SkinMC · Sunset", "SkinMC · Classic", 80],
+    ["SkinMC · Deep", "SkinMC · Classic", 120],
+    ["SkinMC · Explorer", "SkinMC · Slim", 160],
+    ["SkinMC · Gold", "SkinMC · Classic", 200],
+    ["SkinMC · Rose", "SkinMC · Slim", 240],
+    ["SkinMC · Neon", "SkinMC · Classic", 280],
+  ];
+  const skinOnline = (chosen = 1) => `
+    <div class="skins">
+      <div class="card stage">
+        <div class="who" data-turn-name>${CATALOGUE[chosen][0]}</div>
+        <div class="pixels" data-turn>${character(200, null, 20)}</div>
+        <button class="btn btn--raised btn--sm">Model: Classic (4px)</button>
+        <div class="turn-line">
+          <button class="btn btn--quiet btn--sm">&lt; Turn</button>
+          <button class="btn btn--quiet btn--sm">Turn &gt;</button>
+        </div>
+        <div class="model">drag the model, or the buttons, to turn it</div>
+      </div>
+      <div class="results">
+        <div class="find">
+          <label class="search">${icon("search", "i i-14")}<input placeholder="e.g. Dream, Knight, Cyberpunk…" /></label>
+          <button class="btn btn--raised btn--sm">Search</button>
+          <button class="btn btn--quiet btn--sm">Refresh</button>
+        </div>
+        <div class="chips">
+          <button class="chip" aria-pressed="true">Trending</button>
+          <button class="chip">Popular</button>
+          <button class="chip">Latest</button>
+          <span class="grow"></span>
+          <button class="btn btn--quiet btn--sm">Wavey: ON</button>
+        </div>
+        <div class="skin-grid">
+          ${CATALOGUE.map(
+            ([name, meta, turn], i) => `
+            <button class="card skin-card" data-skin="${i}" aria-current="${i === chosen}">
+              <span class="thumb">${character(72, null, turn)}</span>
+              <span class="meta">
+                <b>${name}</b>
+                <span>${meta}</span>
+                <span class="by">SkinMC Community</span>
+                <span class="btn btn--raised btn--sm equip">${i === 3 ? "Equipped" : "Equip"}</span>
+              </span>
+            </button>`,
+          ).join("")}
+        </div>
+        <div class="row"><span class="grow"></span><span class="sub">Page 1 of 6</span>
+          <button class="btn btn--quiet btn--sm">Prev Page</button>
+          <button class="btn btn--raised btn--sm">Next Page</button>
+        </div>
+      </div>
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
   // Mount
   // ---------------------------------------------------------------------------------------------
   // Where the windows go. The gallery has one host per screen; a page that only wants some of them
@@ -1121,11 +1182,46 @@
       const last = newInstance();
       return frame(last.body, { overlay: last.overlay });
     }],
+    ["s12", () => frame(skinOnline(), { tab: "Skin Online" })],
   ];
   MOUNTS.forEach(([id, body]) => {
     const host = HOSTS ? HOSTS[id] : document.getElementById(id);
     if (host) host.innerHTML = body();
   });
+
+  // Skin Online's plate turns, and clicking a card moves the turn to that skin. This is a
+  // drawing of the launcher, so it turns where the launcher rasterises.
+  const turnHost = document.querySelector("[data-turn]");
+  const nameHost = document.querySelector("[data-turn-name]");
+  if (turnHost) {
+    const grid = [...document.querySelectorAll("[data-skin]")];
+    const turns = grid.map((card) => Number(card.dataset.skin) * 40);
+    let chosen = grid.findIndex((card) => card.getAttribute("aria-current") === "true");
+    if (chosen < 0) chosen = 0;
+    let angle = turns[chosen] || 0;
+    const paint = () => {
+      turnHost.innerHTML = character(200, null, angle);
+      if (nameHost) nameHost.textContent = grid[chosen]?.querySelector("b")?.textContent || "";
+    };
+    grid.forEach((card, i) =>
+      card.addEventListener("click", (event) => {
+        // Equip stays a button of its own; the card only chooses what turns.
+        if (event.target.closest(".equip")) return;
+        chosen = i;
+        grid.forEach((other, j) => other.setAttribute("aria-current", String(i === j)));
+        paint();
+      }),
+    );
+    if (!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      const started = performance.now();
+      const spin = (now) => {
+        angle = (turns[chosen] || 0) + (now - started) * 0.045;
+        paint();
+        requestAnimationFrame(spin);
+      };
+      requestAnimationFrame(spin);
+    }
+  }
   // The picker is the gallery's own; a page that has one sets `VORTEX_HOSTS` and draws it itself.
   const dialogHost = HOSTS ? null : document.getElementById("grounds");
   if (dialogHost) dialogHost.innerHTML = groundsDialog();

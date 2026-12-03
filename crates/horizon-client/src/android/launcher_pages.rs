@@ -652,6 +652,7 @@ pub(super) enum Action {
     SkinOnlineSearch,
     SkinOnlineRefresh,
     SkinOnlinePage(isize),
+    SkinOnlineShowcase(usize),
     SkinOnlineEquip(usize),
     SkinOnlineToggleWavey,
     SkinOnlineCycleFps,
@@ -12854,6 +12855,10 @@ impl Launcher {
             }
             Some(Action::SkinOnlinePage(delta)) => {
                 self.skin_online.next_page(delta, &self.catalog.skin_online_query);
+            }
+            Some(Action::SkinOnlineShowcase(index)) => {
+                // Look, do not wear: the model turns this skin until another is chosen.
+                self.skin_online.showcase = index;
             }
             Some(Action::SkinOnlineEquip(index)) => {
                 let client_id = self.catalog.config.microsoft_client_id.clone();

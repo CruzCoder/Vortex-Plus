@@ -2800,3 +2800,119 @@ html[data-sky="color"] body {
 .grounds-host .scrim[hidden] {
   display: none;
 }
+
+/* ---- 12 · Skin Online ---------------------------------------------------------------------- */
+/* The left plate is the turntable: the character turns there while the grid is browsed, so no
+   skin has to be equipped to be seen. The grid's own border marks which one is turning. */
+.skins {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.skins .stage {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-height: 420px;
+}
+.skins .stage .who {
+  font: 500 12px/1.2 var(--night-font);
+  color: var(--night-ink);
+  text-align: center;
+}
+.skins .stage .turn-line {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+.skins .stage .turn-line > * {
+  flex: 1;
+}
+.skins .stage .pixels {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  width: 100%;
+}
+.skins .stage .model {
+  width: 100%;
+  text-align: center;
+  font: 500 11px/1.4 var(--mono);
+  color: var(--night-muted);
+}
+.skins .results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.skins .find {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.skins .find .search {
+  flex: 1;
+}
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.skin-card {
+  padding: 10px;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  cursor: pointer;
+}
+.skin-card .thumb {
+  width: 56px;
+  height: 92px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--night-card);
+}
+.skin-card .meta {
+  min-width: 0;
+}
+.skin-card .meta b {
+  display: block;
+  font: 600 12px/1.3 var(--night-font);
+  color: var(--night-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skin-card .meta span {
+  display: block;
+  font: 400 10px/1.5 var(--night-font);
+  color: var(--night-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skin-card .meta .by {
+  color: var(--night-accent-hi);
+}
+.skin-card .equip {
+  margin-top: 6px;
+  width: 100%;
+}
+.skin-card[aria-current="true"] {
+  background:
+    linear-gradient(var(--night-card-hi), var(--night-card-hi)) padding-box,
+    var(--night-stroke) border-box;
+  outline: 1.5px solid var(--night-accent);
+  outline-offset: -1.5px;
+}
+@media (max-width: 1080px) {
+  .skins { grid-template-columns: 200px minmax(0, 1fr); }
+  .skin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

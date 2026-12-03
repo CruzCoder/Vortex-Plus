@@ -132,6 +132,8 @@ pub(super) struct Wardrobe {
     preview_skin: Option<Arc<image::RgbaImage>>,
     preview_cape_frames: Vec<Arc<image::RgbaImage>>,
     preview_model: Model,
+    /// A skin shown from the catalogue without equipping it (`show_preview_skin`).
+    preview_override: Option<(Arc<image::RgbaImage>, Model)>,
     appearance_generation: u64,
     render_worker: PersistentRenderWorker,
     render_pending: bool,
@@ -178,6 +180,7 @@ impl Wardrobe {
             preview_skin: None,
             preview_cape_frames: Vec::new(),
             preview_model: Model::Classic,
+            preview_override: None,
             appearance_generation: 0,
             render_worker: PersistentRenderWorker::spawn(),
             render_pending: false,
@@ -311,6 +314,29 @@ impl Wardrobe {
             .get(&self.key)
             .is_some_and(|s| s.hide_cape)
     }
+    /// Shows `png_bytes` on the model without equipping it: browsing Skin Online must not
+    /// change what the player wears, but it must not need a pixel-by-pixel guess either.
+    pub fn show_preview_skin(&mut self, png_bytes: &[u8], slim: bool) {
+        let Ok(image) = skins::read_skin(png_bytes) else {
+            return;
+        };
+        self.preview_override = Some((Arc::new(image), if slim { Model::Slim } else { Model::Classic }));
+        self.selection_changed_at = Some(std::time::Instant::now());
+        self.preview();
+    }
+
+    /// Drops the catalogue preview: the model shows the equipped appearance again.
+    pub fn clear_preview_skin(&mut self) {
+        if self.preview_override.take().is_some() {
+            self.preview();
+        }
+    }
+
+    /// Whether the model is currently showing a catalogue preview rather than the wardrobe.
+    pub fn previewing(&self) -> bool {
+        self.preview_override.is_some()
+    }
+
     pub fn equip_online_skin(
         &mut self,
         title: &str,
@@ -659,19 +685,28 @@ impl Wardrobe {
     }
 
     pub fn preview(&mut self) {
-        let selection = self
+        let mut selection = self
             .library
             .selections
             .get(&self.key)
             .cloned()
             .unwrap_or_default();
+        if let Some((_, model)) = &self.preview_override {
+            selection.model = *model;
+        }
         let root = self.root.clone();
         let path =
             |id: &Option<String>| id.as_deref().and_then(|id| Library::image(&root, id).ok());
-        let chosen = path(&selection.skin)
-            .or_else(|| self.cache.skin.clone())
-            .and_then(|p| skins::read_file(&p).ok())
-            .and_then(|b| skins::read_skin(&b).ok());
+        let chosen = self
+            .preview_override
+            .as_ref()
+            .map(|(image, _)| (**image).clone())
+            .or_else(|| {
+                path(&selection.skin)
+                    .or_else(|| self.cache.skin.clone())
+                    .and_then(|p| skins::read_file(&p).ok())
+                    .and_then(|b| skins::read_skin(&b).ok())
+            });
         let skin = chosen
             .clone()
             .or_else(|| {

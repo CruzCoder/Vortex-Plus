@@ -4,7 +4,7 @@ use super::{
     pages::{Action, button},
     wardrobe::Wardrobe,
 };
-use crate::skins::{self, Model};
+use crate::skins::{self, Model, preview};
 use horizon_client::{
     hud::rgba,
     ui_theme::{Face, Icon, Ui, active_theme},
@@ -130,6 +130,8 @@ pub(super) struct SkinItem {
     pub slim: bool,
     pub png_bytes: Vec<u8>,
     pub runs: Vec<([f32; 4], u32)>,
+    /// The same skin at six angles: the character's slow turn while it is being looked at.
+    pub turn: Vec<Vec<([f32; 4], u32)>>,
 }
 
 #[derive(Clone)]
@@ -266,6 +268,28 @@ pub(super) struct SkinOnlineState {
     anim_origin: Instant,
     syncing_equip: bool,
     pub last_equip_title: Option<String>,
+    /// The skin whose turn is showing on the big model: hovering one, or the first on the page.
+    pub showcase: usize,
+    /// What the model showed last frame, so the turn only redraws when it changes.
+    showcase_turn: Option<(usize, usize)>,
+}
+
+/// One skin, turned to `angle` degrees: `frames` frames of a 360° spin, rasterised once when the
+/// page arrives, so browsing the catalogue never needs "equip, look, undo".
+fn skin_turntable(png_bytes: &[u8], model: Model, frames: usize, size: [u32; 2]) -> Vec<Vec<([f32; 4], u32)>> {
+    let Ok(skin) = skins::read_skin(png_bytes) else {
+        return Vec::new();
+    };
+    (0..frames.max(1))
+        .map(|i| {
+            let yaw = i as f32 * 360.0 / frames as f32;
+            let mut camera = preview::Camera::default();
+            camera.yaw = yaw;
+            let image = preview::render_prepared(&skin, None, model, camera, size, false, 0.0);
+            let (w, h) = (image.width().max(1), image.height().max(1));
+            pack_runs(image.as_raw(), w as usize, h as usize)
+        })
+        .collect()
 }
 
 impl SkinOnlineState {
@@ -322,6 +346,8 @@ impl SkinOnlineState {
             prefetch_worker: None,
             anim_origin: Instant::now(),
             syncing_equip: false,
+            showcase: 0,
+            showcase_turn: None,
             last_equip_title: None,
         }
     }
@@ -440,6 +466,7 @@ impl SkinOnlineState {
     }
 
     pub fn set_tab(&mut self, tab: Tab, query: &str) {
+        self.reset_showcase();
         if self.tab != tab {
             self.tab = tab;
             self.page = 1;
@@ -479,12 +506,14 @@ impl SkinOnlineState {
     }
 
     pub fn search(&mut self, query: String) {
+        self.reset_showcase();
         self.page = 1;
         self.scroll = 0.0;
         self.fetch_current(query);
     }
 
     pub fn next_page(&mut self, delta: isize, query: &str) {
+        self.reset_showcase();
         let next = if delta < 0 {
             self.page.saturating_sub(1).max(1)
         } else {
@@ -498,6 +527,7 @@ impl SkinOnlineState {
     }
 
     pub fn fetch_current(&mut self, query: String) {
+        self.reset_showcase();
         if self.tab == Tab::Exclusives {
             return;
         }
@@ -741,6 +771,14 @@ impl SkinOnlineState {
         self.loading
             || self.tab == Tab::Exclusives
             || (self.tab == Tab::Capes && self.visible_capes().iter().any(|(_, c)| c.is_animated))
+            // The model turns the skin being looked at, so the page keeps drawing frames.
+            || (self.tab == Tab::Skins && self.skins.iter().any(|s| s.turn.len() > 1))
+    }
+
+    /// A new page of skins starts on its first one.
+    fn reset_showcase(&mut self) {
+        self.showcase = 0;
+        self.showcase_turn = None;
     }
 
     pub fn visible_capes(&self) -> Vec<(usize, &CapeItem)> {
@@ -1060,7 +1098,54 @@ impl SkinOnlineState {
         let controls_h = 72.0;
         let scene_h = (body_h - controls_h - 16.0).max(90.0);
         let scene_rect = [left_x + 8.0, body_top + 6.0, left_w - 16.0, scene_h];
-        wardrobe.draw_scene(ui, scene_rect);
+
+        // The model shows the skin being looked at — the one hovered in the grid, else the first
+        // on the page — so the grid can be browsed with the eyes only. Nothing is equipped.
+        let showcase = if self.tab == Tab::Skins {
+            self.skins.get(self.showcase.min(self.skins.len().saturating_sub(1)))
+        } else {
+            None
+        };
+        // Skins rasterise each turn once and then draw it; capes go the wardrobe's own way.
+        match showcase {
+            Some(item) => {
+                let frames = item.turn.len();
+                if frames > 0 {
+                    // One full turn every four seconds, whatever the frame count.
+                    let step = (self.anim_origin.elapsed().as_secs_f32() / 4.0 * frames as f32)
+                        as usize
+                        % frames;
+                    // While the panel is not on screen its frames stop; the next draw catches up.
+                    let changed = scene_rect[2] > 2.0 && scene_rect[3] > 2.0;
+                    if changed && self.showcase_turn != Some((self.showcase, step)) {
+                        self.showcase_turn = Some((self.showcase, step));
+                        if let Some(frame) = item.turn.get(step) {
+                            // The frame is the wardrobe's own 384 x 480 render, so the figure
+                            // lands in the model slot at exactly the scale and proportions the
+                            // equipped preview has; only the pixels are drawn as runs.
+                            let [sx, sy, sw, sh] = scene_rect;
+                            let scale = (sw / 160.0).min(sh / 200.0);
+                            let ox = sx + (sw - 160.0 * scale) * 0.5;
+                            let oy = sy + (sh - 200.0 * scale) * 0.5;
+                            ui.rounded(sx + sw * 0.23, sy + sh * 0.91, sw * 0.54, 6.0, 3.0,
+                                rgba(8, 10, 20, 100));
+                            for ([nx, ny, nw, nh], colour) in frame {
+                                ui.rounded(ox + nx * 160.0 * scale, oy + ny * 200.0 * scale,
+                                    (nw * 160.0 * scale).max(1.0), (nh * 200.0 * scale).max(1.0),
+                                    0.0, *colour);
+                            }
+                        }
+                    }
+                } else {
+                    wardrobe.show_preview_skin(&item.png_bytes, item.slim);
+                    wardrobe.draw_scene(ui, scene_rect);
+                }
+            }
+            None => {
+                wardrobe.clear_preview_skin();
+                wardrobe.draw_scene(ui, scene_rect);
+            }
+        }
 
         let ctrl_y = body_top + body_h - controls_h;
         let half_btn = (left_w - 22.0) * 0.5;
@@ -1357,13 +1442,14 @@ impl SkinOnlineState {
                             continue;
                         }
                         let is_equipped = last_equip.is_some_and(|t| t == item.title);
+                        let is_shown = self.showcase == i;
                         ui.rounded(
                             cx,
                             cy,
                             card_w,
                             card_h,
                             12.0,
-                            if is_equipped {
+                            if is_equipped || is_shown {
                                 theme.surface_selected
                             } else {
                                 theme.surface_dim
@@ -1375,8 +1461,8 @@ impl SkinOnlineState {
                             card_w,
                             card_h,
                             12.0,
-                            if is_equipped { 1.6 } else { 1.0 },
-                            if is_equipped {
+                            if is_equipped { 1.6 } else if is_shown { 1.3 } else { 1.0 },
+                            if is_equipped || is_shown {
                                 theme.accent
                             } else {
                                 theme.border
@@ -1420,6 +1506,23 @@ impl SkinOnlineState {
                         let note_fit = ui.fit_text(Face::Regular, 9.0, &item.subtitle, tw);
                         ui.text(Face::Regular, 9.0, tx, cy + 48.0, theme.accent, &note_fit);
 
+                        // The card itself shows this skin on the model; only Equip wears it.
+                        if self.showcase == i {
+                            targets.push((
+                                [cx, cy, card_w, card_h],
+                                Action::SkinOnlineShowcase(i),
+                            ));
+                        } else {
+                            ui.stroke_rounded(
+                                cx,
+                                cy,
+                                card_w,
+                                card_h,
+                                12.0,
+                                1.0,
+                                theme.border,
+                            );
+                        }
                         let btn_rect = [tx, cy + card_h - 38.0, tw, 28.0];
                         push_clipped_button(
                             ui,
@@ -1855,6 +1958,9 @@ fn make_skin_item(
     let model = if slim { Model::Slim } else { Model::Classic };
     let front = skins::front(&img, model);
     let runs = pack_runs(&front, 16, 32);
+    // Three angles of the same skin, rendered once here instead of by equipping it: the card
+    // shows the front, and the big model can turn without a fetch, an upload or a wardrobe write.
+    let turn = skin_turntable(&png_bytes, model, 6, [384, 480]);
     Some(SkinItem {
         title,
         subtitle,
@@ -1862,6 +1968,7 @@ fn make_skin_item(
         slim,
         png_bytes,
         runs,
+        turn,
     })
 }
 

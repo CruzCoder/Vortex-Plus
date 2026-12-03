@@ -13,7 +13,6 @@ Needs Pillow and imageio-ffmpeg (`pip install pillow imageio-ffmpeg`). Silent: t
 the launcher opens, before any audio is running.
 """
 import argparse
-import json
 import math
 import shutil
 import subprocess
@@ -29,11 +28,11 @@ TILE = ROOT / "design/night-screens/block.js"
 W, H, FPS, SECONDS = 1920, 1080, 60, 5.0
 
 # The night's palette (crates/horizon-theme/src/night.rs, NIGHT).
-SKY = [(0x07, 0x06, 0x1A), (0x14, 0x0F, 0x38), (0x2A, 0x16, 0x56),
-       (0x5B, 0x2A, 0x78), (0xB0, 0x47, 0x7D), (0xF0, 0x8A, 0x5D)]
+SKY = [(0x05, 0x05, 0x0F), (0x07, 0x0D, 0x24), (0x0C, 0x1B, 0x3E),
+       (0x13, 0x2C, 0x60), (0x1D, 0x45, 0x8A), (0x2F, 0x6F, 0xE0)]
 INK = (0xF4, 0xF2, 0xFF)
 MUTED = (0xA5, 0x9F, 0xC6)
-ACCENT = (0xA0, 0x8C, 0xFF)
+ACCENT = (0x8F, 0xC0, 0xFF)
 PAGE = (0x0E, 0x0B, 0x26)
 
 
@@ -55,16 +54,46 @@ def mix(a, b, t: float):
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
-def load_tile() -> Image.Image:
-    """Vortex's block, the V+ on it: the same 16 rows `launcher/src/instance_art.rs` holds."""
-    text = TILE.read_text(encoding="utf-8")
-    rows = json.loads(text.split("HZ.GRASS_V_PLUS = ", 1)[1].split(";", 1)[0])
-    tile = Image.new("RGBA", (16, 16))
-    for y, row in enumerate(rows):
-        for x in range(16):
-            h = row[x * 6:x * 6 + 6]
-            tile.putpixel((x, y), (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255))
-    return tile
+def vortex_v(side: int, scale: float = 1.0) -> Image.Image:
+    """Vortex's V, alone: the mark crates/horizon-client/src/ui_theme.rs draws as `vortex_v`.
+
+    Two heavy bars meeting at a flat foot, extruded down and to the right, lit from the top
+    left. No outline: the depth comes from the faces, not from a stroke.
+    """
+    base, lit, mid = (0x2F, 0x6F, 0xE0), (0x78, 0xAA, 0xFA), (0x46, 0x87, 0xEC)
+    shade, deep, tip = (0x16, 0x40, 0x96), (0x0E, 0x28, 0x64), (0xBC, 0xDA, 0xFF)
+    pad = max(2, int(side * 0.05))
+    canvas = side + pad * 2
+    image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    inner = side * 0.94
+
+    def at(u, v):
+        return (pad + u * inner, pad + v * inner)
+
+    def face(points, colour):
+        draw.polygon([at(*p) for p in points], fill=colour + (255,))
+
+    def offset(points, dx, dy):
+        return [(u + dx, v + dy) for u, v in points]
+
+    left = [(0.045, 0.055), (0.315, 0.055), (0.615, 0.900), (0.345, 0.900)]
+    right = [(0.685, 0.055), (0.955, 0.055), (0.655, 0.900), (0.385, 0.900)]
+    face(offset(left, 0.026, 0.036), deep)
+    face(offset(right, 0.026, 0.036), deep)
+    face(offset(left, 0.013, 0.018), shade)
+    face(offset(right, 0.013, 0.018), shade)
+    face(left, base)
+    face(right, base)
+    face([(0.045, 0.055), (0.315, 0.055), (0.300, 0.115), (0.075, 0.115)], lit)
+    face([(0.045, 0.055), (0.075, 0.115), (0.375, 0.900), (0.345, 0.900)], mid)
+    face([(0.955, 0.055), (0.685, 0.055), (0.700, 0.115), (0.925, 0.115)], lit)
+    face([(0.955, 0.055), (0.925, 0.115), (0.625, 0.900), (0.655, 0.900)], mid)
+    face([(0.345, 0.900), (0.615, 0.900), (0.600, 0.860), (0.360, 0.860)], tip)
+    if scale != 1.0:
+        size = max(1, int(canvas * scale))
+        image = image.resize((size, size), Image.LANCZOS)
+    return image
 
 
 def sky(size):
@@ -145,8 +174,7 @@ def main():
     parser.add_argument("--preview", action="store_true", help="also write three stills")
     args = parser.parse_args()
 
-    tile16 = load_tile()
-    block = tile16.resize((420, 420), Image.NEAREST)
+    mark_art = vortex_v(420)
 
     title = ImageFont.truetype(str(FONTS / "PixelifySans-Bold.ttf"), 118)
     studio = ImageFont.truetype(str(FONTS / "PixelifySans-Medium.ttf"), 44)
@@ -155,8 +183,8 @@ def main():
     ground = sky((W, H))
 
     def mark_layer(scale: float, alpha: float, tilt: float = 0.0) -> Image.Image:
-        size = max(1, int(420 * scale))
-        art = block.resize((size, size), Image.NEAREST)
+        size = max(1, int(mark_art.width * scale))
+        art = mark_art.resize((size, size), Image.LANCZOS)
         if abs(tilt) > 0.01:
             art = art.rotate(tilt, resample=Image.NEAREST, expand=True)
         if alpha < 1.0:
@@ -179,7 +207,7 @@ def main():
 
             # The light arrives first and stays.
             light_t = ease_out_cubic(window(t, 0.0, 0.9))
-            beam = light((W, H), W * 0.5, H * 0.20, 300 * (1.7 - light_t * 0.6), (0xE4, 0xD2, 0xFF), light_t)
+            beam = light((W, H), W * 0.5, H * 0.20, 300 * (1.7 - light_t * 0.6), (0xC9, 0xDE, 0xFF), light_t)
             frame = add(frame, beam)
 
             # The block: it rises into the light and settles, then the title and studio arrive.
@@ -192,7 +220,7 @@ def main():
             mx = int(W * 0.5 - mark.width / 2)
             my = int(H * 0.40 - mark.height / 2 + lift + sway)
 
-            shadow = glow_under(mark, (0x2A, 0x12, 0x50), 18, 0.55 * appear)
+            shadow = glow_under(mark, (0x0A, 0x1E, 0x4A), 18, 0.55 * appear)
             frame.paste(shadow, (mx - 54, my + 40), shadow)
             frame.paste(mark, (mx, my), mark)
 

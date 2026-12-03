@@ -17,3 +17,30 @@ HZ.grassBlock = (size = 32, cls = "") => {
   return `<svg class="grass-block ${cls}" width="${size}" height="${size}" viewBox="0 0 16 16"
     shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
 };
+
+// Vortex's V, alone: the same two bars and three faces as `vortex_v` in
+// crates/horizon-client/src/ui_theme.rs. Drawn in a 100 × 100 box, no outline — the depth is
+// the dark extrusion down-right, the lit top edges and the pale foot.
+HZ.vortexV = (size = 64, cls = "") => {
+  const face = (pts, colour) =>
+    `<polygon points="${pts.map(([u, v]) => `${(u * 100).toFixed(2)},${(v * 100).toFixed(2)}`).join(" ")}" fill="${colour}"/>`;
+  const shift = (pts, dx, dy) => pts.map(([u, v]) => [u + dx, v + dy]);
+  const left = [[0.045, 0.055], [0.315, 0.055], [0.615, 0.900], [0.345, 0.900]];
+  const right = [[0.685, 0.055], [0.955, 0.055], [0.655, 0.900], [0.385, 0.900]];
+  return `<svg class="vortex-v ${cls}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">`
+    + face(shift(left, 0.026, 0.036), "#0e2864")
+    + face(shift(right, 0.026, 0.036), "#0e2864")
+    + face(shift(left, 0.013, 0.018), "#164096")
+    + face(shift(right, 0.013, 0.018), "#164096")
+    + face(left, "#2f6fe0")
+    + face(right, "#2f6fe0")
+    + face([[0.045, 0.055], [0.315, 0.055], [0.300, 0.115], [0.075, 0.115]], "#78aafa")
+    + face([[0.045, 0.055], [0.075, 0.115], [0.375, 0.900], [0.345, 0.900]], "#4687ec")
+    + face([[0.955, 0.055], [0.685, 0.055], [0.700, 0.115], [0.925, 0.115]], "#78aafa")
+    + face([[0.955, 0.055], [0.925, 0.115], [0.625, 0.900], [0.655, 0.900]], "#4687ec")
+    + face([[0.345, 0.900], [0.615, 0.900], [0.600, 0.860], [0.360, 0.860]], "#bcdaff")
+    + `</svg>`;
+};
+
+// The header's mark: the V, sitting on the same baseline the H mark did.
+HZ.mark = HZ.vortexV;

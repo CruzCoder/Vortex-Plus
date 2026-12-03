@@ -87,7 +87,7 @@ block and the 5 × 5 letters in `VORTEX_TILE` and `vortex_text`.
 
 ## The mark: block + VORTEX
 
-The sidebar and the masthead show the lockup in `wordmark.js`: the grass block with **VORTEX**
+The sidebar and the masthead show the lockup in `wordmark.js`: the 3D **V** with **VORTEX**
 under it, drawn as `rect`s on a 35 × 23 grid (the letters in a 5 × 5 pixel face, one unit apart),
 so it is sharp at 16 px and holds at 1024. `HZ.vortexWordmark(size)` is the letters alone,
 `HZ.vortexLockup(size)` the whole mark. `preview-vortex-mark.png` is it at 10×.

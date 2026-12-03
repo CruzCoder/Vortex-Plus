@@ -45,13 +45,14 @@ window.HZ = window.HZ || {};
       shape-rendering="crispEdges" aria-hidden="true">${rects("VORTEX", 0, 0, colour)}</svg>`;
   };
 
-  // The mark: the block above, VORTEX below, on one 35 × 23 grid.
+  // The mark: the V above, VORTEX below, on one 35 × 23 grid. The V is the 3D one from
+  // block.js (`HZ.vortexV`), so the launcher, the gallery and the site carry one mark.
   HZ.vortexLockup = (size = 96, colour = INK) => {
     const w = HZ.vortexWidth();
-    const inner = HZ.grassBlock ? HZ.grassBlock(16).replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "") : "";
+    const inner = HZ.vortexV ? HZ.vortexV(16).replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "") : "";
     return `<svg class="vortex-lockup" width="${size}" height="${(size * 23) / w}" viewBox="0 0 ${w} 23"
       shape-rendering="crispEdges" aria-hidden="true">
-      <g transform="translate(${Math.floor((w - 16) / 2)} 0)">${inner}</g>
+      <g transform="translate(${Math.floor((w - 17) / 2)} 0)">${inner}</g>
       ${rects("VORTEX", 0, 18, colour)}
     </svg>`;
   };

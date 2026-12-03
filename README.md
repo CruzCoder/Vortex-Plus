@@ -40,13 +40,13 @@
 
 <p align="center">
   <a href="packaging/android/media/intro.mp4" title="Play the intro">
-    <img src="docs/media/volt-plus/intro.gif" width="720" alt="Vortex intro animation — the block in a light from above, then VORTEX and V+ Vortex Studio" />
+    <img src="docs/media/volt-plus/intro.gif" width="720" alt="Vortex intro animation — the blue 3D V in a light from above, then VORTEX and V+ Vortex Studio" />
   </a>
   <br />
   <a href="packaging/android/media/intro.mp4"><b>▶ Play the intro</b></a>
   <br />
   <sub>Vortex's 5-second startup clip (<code>packaging/android/media/intro.mp4</code>, 1080p60, silent):
-  the block in a light from above, then <b>VORTEX</b> and <b>V+ VORTEX STUDIO</b>. Drawn in code by
+  the blue **V** in a light from above, then <b>VORTEX</b> and <b>V+ VORTEX STUDIO</b>. Drawn in code by
   <code>tools/vortex_intro.py</code> — run it to change the timing or the colours.</sub>
 </p>
 

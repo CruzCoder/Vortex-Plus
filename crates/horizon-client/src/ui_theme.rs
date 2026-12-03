@@ -3535,7 +3535,7 @@ impl<'a> Ui<'a> {
 
         let pop = motion::ease_out_quint((elapsed / 0.50).clamp(0.0, 1.0));
         let side = size * (0.88 + 0.12 * pop);
-        vortex_block(self, cx - side * 0.5, cy - side * 0.5, side, a);
+        vortex_v(self, cx, cy, side, a);
     }
 
     /// Renders the Vortex intro: the block in its halo, VORTEX and V+ VORTEX STUDIO under it, and
@@ -3572,7 +3572,7 @@ impl<'a> Ui<'a> {
         }
         let pop = motion::ease_out_quint((elapsed / 0.70).clamp(0.0, 1.0));
         let side = mark * (0.90 + 0.10 * pop);
-        vortex_block(self, cx - side * 0.5, cy - side * 0.5, side, dissolve * pop.max(0.05));
+        vortex_v(self, cx, cy, side, dissolve * pop.max(0.05));
 
         let title_t =
             motion::ease_out_cubic(((elapsed - 0.45).max(0.0) / 0.45).clamp(0.0, 1.0)) * dissolve;
@@ -3749,6 +3749,62 @@ fn vortex_block(ui: &mut Ui, x: f32, y: f32, size: f32, alpha: f32) {
     }
 }
 
+/// Vortex's V, `size` tall and centred on `(cx, cy)`: two heavy bars meeting at a flat foot,
+/// extruded down and to the right so it stands off the page, lit from the top left. No
+/// outline — the depth comes from the three faces, as the intro and the boot screen draw it.
+fn vortex_v(ui: &mut Ui, cx: f32, cy: f32, size: f32, alpha: f32) {
+    const BASE: u32 = 0x2f6fe0;
+    const LIT: u32 = 0x78aafa;
+    const MID: u32 = 0x4687ec;
+    const SHADE: u32 = 0x164096;
+    const DEEP: u32 = 0x0e2864;
+    const TIP: u32 = 0xbcdaff;
+
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.01 || size <= 3.0 {
+        return;
+    }
+    let left = cx - size * 0.5;
+    let top = cy - size * 0.5;
+    let at = |u: f32, v: f32| [left + u * size, top + v * size];
+    let poly = |ui: &mut Ui, pts: &[&[f32; 2]], colour: u32| {
+        let points: Vec<[f32; 2]> = pts.iter().map(|p| **p).collect();
+        let mut centre = [0.0, 0.0];
+        for p in &points {
+            centre[0] += p[0] / points.len() as f32;
+            centre[1] += p[1] / points.len() as f32;
+        }
+        ui.draw_convex_polygon_dp(&points, centre, color::with_alpha(colour, a), 0.0, 0.0, 0);
+    };
+
+    // The two bars: the left one and the right one, overlapping at the foot.
+    let l0 = at(0.045, 0.055);
+    let l1 = at(0.315, 0.055);
+    let l2 = at(0.615, 0.900);
+    let l3 = at(0.345, 0.900);
+    let r0 = at(0.685, 0.055);
+    let r1 = at(0.955, 0.055);
+    let r2 = at(0.655, 0.900);
+    let r3 = at(0.385, 0.900);
+    // ...and the same two, pushed down and to the right: the sides that give it thickness.
+    let step = |u: f32, v: f32| [left + u * size + size * 0.026, top + v * size + size * 0.036];
+    poly(ui, &[&step(0.045, 0.055), &step(0.315, 0.055), &step(0.615, 0.900), &step(0.345, 0.900)], DEEP);
+    poly(ui, &[&step(0.685, 0.055), &step(0.955, 0.055), &step(0.655, 0.900), &step(0.385, 0.900)], DEEP);
+    let near = |u: f32, v: f32| [left + u * size + size * 0.013, top + v * size + size * 0.018];
+    poly(ui, &[&near(0.045, 0.055), &near(0.315, 0.055), &near(0.615, 0.900), &near(0.345, 0.900)], SHADE);
+    poly(ui, &[&near(0.685, 0.055), &near(0.955, 0.055), &near(0.655, 0.900), &near(0.385, 0.900)], SHADE);
+
+    // The faces that catch the light.
+    poly(ui, &[&l0, &l1, &l2, &l3], BASE);
+    poly(ui, &[&r0, &r1, &r2, &r3], BASE);
+    poly(ui, &[&at(0.045, 0.055), &at(0.315, 0.055), &at(0.300, 0.115), &at(0.075, 0.115)], LIT);
+    poly(ui, &[&at(0.045, 0.055), &at(0.075, 0.115), &at(0.375, 0.900), &at(0.345, 0.900)], MID);
+    poly(ui, &[&at(0.955, 0.055), &at(0.685, 0.055), &at(0.700, 0.115), &at(0.925, 0.115)], LIT);
+    poly(ui, &[&at(0.955, 0.055), &at(0.925, 0.115), &at(0.625, 0.900), &at(0.655, 0.900)], MID);
+    // The foot, where the two bars meet: the one bright plane on the mark.
+    poly(ui, &[&at(0.345, 0.900), &at(0.615, 0.900), &at(0.600, 0.860), &at(0.360, 0.860)], TIP);
+}
+
 /// "VORTEX" in a 5 × 5 pixel face, as `design/night-screens/wordmark.js` and the intro draw it:
 /// five units a letter, one between, the whole name 35 wide, centred on `cx`.
 fn vortex_text(ui: &mut Ui, cx: f32, y: f32, height: f32, alpha: f32) {
@@ -3812,7 +3868,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
             color::with_alpha(accent, 0.012 * (13 - k) as f32),
         );
     }
-    vortex_block(&mut ui, cx - mark * 0.5, top, mark, 1.0);
+    vortex_v(&mut ui, cx, top + mark * 0.5, mark, 1.0);
 
     let name_y = top + mark + small * 0.35;
     vortex_text(&mut ui, cx, name_y, size * 0.92, 1.0);

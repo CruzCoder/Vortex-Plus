@@ -6,7 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 # The release audit pins the same clip (tools/check_android_release.py, INTRO_SHA256); re-render
 # with `python3 tools/vortex_intro.py` and update both.
-INTRO_SHA256 = 'f6b9d9b0cae808ca20cbd8881c8de0b3c2c3e39e48719b5f29cbc9ead8b177e9'
+INTRO_SHA256 = 'fe93cdd0f567b1f9dc53d47496a8711cb12471b75539f63cc219e68f94df7bac'
 def source(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
@@ -28,7 +28,9 @@ class VoltIntroTests(unittest.TestCase):
         tool = source('tools/vortex_intro.py')
         self.assertIn('"VORTEX"', tool)
         self.assertIn('"V+  VORTEX STUDIO"', tool)
-        self.assertIn('design/night-screens/block.js', tool)
+        # The mark is Vortex's V, drawn in the tool and by the launcher's `vortex_v`.
+        self.assertIn('def vortex_v(', tool)
+        self.assertIn('HZ.vortexV', (ROOT / 'design/night-screens/block.js').read_text(encoding='utf-8'))
         # The launcher draws the same frame with the same block and name.
         theme = source('crates/horizon-client/src/ui_theme.rs')
         self.assertIn('"VORTEX"', theme)

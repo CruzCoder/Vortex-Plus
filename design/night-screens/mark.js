@@ -28,6 +28,7 @@ window.HZ = window.HZ || {};
       + `</svg>`;
     void s;
   };
-  HZ.mark = mark;
+  // The brand mark is Vortex's V (block.js), not the old H: one mark everywhere.
+  HZ.mark = HZ.vortexV || mark;
   HZ.face = face;
 })();

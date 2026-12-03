@@ -128,3 +128,6 @@ the foot under a rule with Import a modpack…, Cancel and Create.
 Numbers, names and worlds are made up. The screens show the layout, the type and the colours the
 design system asks for, and the copy the launcher's own pages use ("Getting ready…", "Move it to the
 trash?", "from Modrinth"), so the words and the shape can be judged together.
+
+The mark is the brand sheet's varsity V (the black letter inside a light stroke), drawn
+by `block.js` as `HZ.vortexV` from the same 1000-unit geometry the launcher uses.

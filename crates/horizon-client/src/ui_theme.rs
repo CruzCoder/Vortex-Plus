@@ -1483,9 +1483,22 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// Draw Vortex's block at `(x, y)` in `size x size` dp.
+    /// Draws Vortex's V (the brand sheet's varsity letter) centred at `(cx, cy)`, `size` across.
+    pub fn vortex_logo(&mut self, cx: f32, cy: f32, size: f32, alpha: f32) {
+        vortex_v(self, cx, cy, size, alpha);
+    }
+
+    /// Vortex's brand mark: the varsity V, `size` square at `(x, y)`. Every place the launcher
+    /// shows the brand goes through here or `draw_vortex_mark`, so the old grass block cannot
+    /// come back on a menu.
     pub fn horizon_logo(&mut self, x: f32, y: f32, size: f32) {
-        self.draw_vortex_mark(x, y, size, 1.0);
+        vortex_v(self, x + size * 0.5, y + size * 0.5, size, 1.0);
+    }
+
+    /// Draw Vortex's grass block at `(x, y)` in `size x size` dp: the instance icon's art, the
+    /// one place the old tile is still the mark.
+    pub fn grass_block(&mut self, x: f32, y: f32, size: f32) {
+        vortex_block(self, x, y, size, 1.0);
     }
 
     /// Draws the pixel-art Horizon sunset logo. `reveal` (0..1) uncovers it from the
@@ -1493,7 +1506,9 @@ impl<'a> Ui<'a> {
     /// Vortex's block, `size` square at `x`, `y`: the launcher's icons and the intro's mark, drawn
     /// from the same 16 × 16 tile (`GRASS_V_PLUS`) in whole texels.
     pub fn draw_vortex_mark(&mut self, x: f32, y: f32, size: f32, alpha: f32) {
-        vortex_block(self, x, y, size, alpha);
+        // The brand mark is the V; the 16 × 16 grass tile remains only as `grass_block`, for the
+        // instance icon that sits on the user's own grass texture.
+        vortex_v(self, x + size * 0.5, y + size * 0.5, size, alpha);
     }
 
     pub fn avatar_head_2d(&mut self, x: f32, y: f32, size: f32, player_name: &str) {
@@ -3749,60 +3764,82 @@ fn vortex_block(ui: &mut Ui, x: f32, y: f32, size: f32, alpha: f32) {
     }
 }
 
-/// Vortex's V, `size` tall and centred on `(cx, cy)`: two heavy bars meeting at a flat foot,
-/// extruded down and to the right so it stands off the page, lit from the top left. No
-/// outline — the depth comes from the three faces, as the intro and the boot screen draw it.
+/// Vortex's V: the varsity letter of the brand sheet — the black letter with a light inset and a
+/// stroke around the whole silhouette. `size` across, centred on `(cx, cy)`.
+///
+/// The letter is drawn as row spans (three layers of the same silhouette, grown by the inset and
+/// the stroke) rather than as polygons: at 24 dp in the brand pill the spans stay crisp where an
+/// antialiased polygon turns to mush. The stroke takes the page's ink on a light theme, so the
+/// mark reads exactly as the sheet does, and the page's own light on the night, where a black
+/// stroke would vanish; the black letter and its white inset are the sheet's in both.
 fn vortex_v(ui: &mut Ui, cx: f32, cy: f32, size: f32, alpha: f32) {
-    const BASE: u32 = 0x2f6fe0;
-    const LIT: u32 = 0x78aafa;
-    const MID: u32 = 0x4687ec;
-    const SHADE: u32 = 0x164096;
-    const DEEP: u32 = 0x0e2864;
-    const TIP: u32 = 0xbcdaff;
-
     let a = alpha.clamp(0.0, 1.0);
     if a <= 0.01 || size <= 3.0 {
         return;
     }
-    let left = cx - size * 0.5;
-    let top = cy - size * 0.5;
-    let at = |u: f32, v: f32| [left + u * size, top + v * size];
-    let poly = |ui: &mut Ui, pts: &[&[f32; 2]], colour: u32| {
-        let points: Vec<[f32; 2]> = pts.iter().map(|p| **p).collect();
-        let mut centre = [0.0, 0.0];
-        for p in &points {
-            centre[0] += p[0] / points.len() as f32;
-            centre[1] += p[1] / points.len() as f32;
+    let theme = active_theme();
+    let letter = if theme.is_light { 0x0b0a_12 } else { 0x0706_0b };
+    let inset = 0xf6f6_fa;
+    let stroke = if theme.is_light { letter } else { theme.text_primary };
+
+    // Weights of the sheet, as a share of the letter: a 2.2% stroke and a 2.6% white inset.
+    let line = size * 0.022;
+    let band = size * 0.026;
+    let row_h = (size / 96.0).max(0.9);
+
+    // The silhouette's rows, grown by `grow` on every side.
+    let mut layer = |grow: f32, colour: u32| {
+        let mut y = 0.0;
+        while y < size {
+            const INK_TOP: f32 = 0.037;
+            const INK_SPAN: f32 = 0.925;
+            let v0 = ((y / size) * INK_SPAN + INK_TOP).clamp(0.0, 1.0);
+            let v1 = (((y + row_h) / size) * INK_SPAN + INK_TOP).clamp(0.0, 1.0);
+            let (l0, l1) = (varsity_left(v0), varsity_left(v1));
+            let (r0, r1) = (varsity_right(v0), varsity_right(v1));
+            let px = cx - size * 0.5;
+            let py = cy - size * 0.5;
+            for (a0, a1) in [(l0, l1), (r0, r1)] {
+                let left = a0.0.min(a1.0) * size;
+                let right = a0.1.max(a1.1) * size;
+                ui.fill(
+                    px + left - grow,
+                    py + y - grow,
+                    (right - left) + grow * 2.0,
+                    row_h + grow * 2.0,
+                    color::with_alpha(colour, a),
+                );
+            }
+            y += row_h;
         }
-        ui.draw_convex_polygon_dp(&points, centre, color::with_alpha(colour, a), 0.0, 0.0, 0);
     };
+    layer(line + band, stroke);
+    layer(band, inset);
+    layer(0.0, letter);
+}
 
-    // The two bars: the left one and the right one, overlapping at the foot.
-    let l0 = at(0.045, 0.055);
-    let l1 = at(0.315, 0.055);
-    let l2 = at(0.615, 0.900);
-    let l3 = at(0.345, 0.900);
-    let r0 = at(0.685, 0.055);
-    let r1 = at(0.955, 0.055);
-    let r2 = at(0.655, 0.900);
-    let r3 = at(0.385, 0.900);
-    // ...and the same two, pushed down and to the right: the sides that give it thickness.
-    let step = |u: f32, v: f32| [left + u * size + size * 0.026, top + v * size + size * 0.036];
-    poly(ui, &[&step(0.045, 0.055), &step(0.315, 0.055), &step(0.615, 0.900), &step(0.345, 0.900)], DEEP);
-    poly(ui, &[&step(0.685, 0.055), &step(0.955, 0.055), &step(0.655, 0.900), &step(0.385, 0.900)], DEEP);
-    let near = |u: f32, v: f32| [left + u * size + size * 0.013, top + v * size + size * 0.018];
-    poly(ui, &[&near(0.045, 0.055), &near(0.315, 0.055), &near(0.615, 0.900), &near(0.345, 0.900)], SHADE);
-    poly(ui, &[&near(0.685, 0.055), &near(0.955, 0.055), &near(0.655, 0.900), &near(0.385, 0.900)], SHADE);
+/// The varsity V's left bar at `v` (0..1 down the letter): where it starts and ends across.
+fn varsity_left(v: f32) -> (f32, f32) {
+    const SHOULDER: f32 = 0.258;
+    const FOOT: f32 = 0.960;
+    if v <= SHOULDER {
+        (0.015, 0.429)
+    } else {
+        let t = ((v - SHOULDER) / (FOOT - SHOULDER)).clamp(0.0, 1.0);
+        (0.015 + 0.355 * t, 0.429 + 0.139 * t)
+    }
+}
 
-    // The faces that catch the light.
-    poly(ui, &[&l0, &l1, &l2, &l3], BASE);
-    poly(ui, &[&r0, &r1, &r2, &r3], BASE);
-    poly(ui, &[&at(0.045, 0.055), &at(0.315, 0.055), &at(0.300, 0.115), &at(0.075, 0.115)], LIT);
-    poly(ui, &[&at(0.045, 0.055), &at(0.075, 0.115), &at(0.375, 0.900), &at(0.345, 0.900)], MID);
-    poly(ui, &[&at(0.955, 0.055), &at(0.685, 0.055), &at(0.700, 0.115), &at(0.925, 0.115)], LIT);
-    poly(ui, &[&at(0.955, 0.055), &at(0.925, 0.115), &at(0.625, 0.900), &at(0.655, 0.900)], MID);
-    // The foot, where the two bars meet: the one bright plane on the mark.
-    poly(ui, &[&at(0.345, 0.900), &at(0.615, 0.900), &at(0.600, 0.860), &at(0.360, 0.860)], TIP);
+/// The same for the right bar.
+fn varsity_right(v: f32) -> (f32, f32) {
+    const SHOULDER: f32 = 0.258;
+    const FOOT: f32 = 0.960;
+    if v <= SHOULDER {
+        (0.587, 0.985)
+    } else {
+        let t = ((v - SHOULDER) / (FOOT - SHOULDER)).clamp(0.0, 1.0);
+        (0.507 - 0.503 * t, 0.985 - 0.096 * t)
+    }
 }
 
 /// "VORTEX" in a 5 × 5 pixel face, as `design/night-screens/wordmark.js` and the intro draw it:

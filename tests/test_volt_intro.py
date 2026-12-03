@@ -6,7 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 # The release audit pins the same clip (tools/check_android_release.py, INTRO_SHA256); re-render
 # with `python3 tools/vortex_intro.py` and update both.
-INTRO_SHA256 = 'fe93cdd0f567b1f9dc53d47496a8711cb12471b75539f63cc219e68f94df7bac'
+INTRO_SHA256 = 'b8be35c183041a9560451e15be89c22eb3a15d5c3aeb001f3f6fb2c0f3bfef91'
 def source(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
@@ -70,7 +70,7 @@ class VoltIntroTests(unittest.TestCase):
         self.assertIn('self.anim.reveal_start = None;', draw)
         self.assertNotIn('self.anim.trigger_page_transition();', draw)
         self.assertIn('Action::Play', draw)
-        self.assertIn('let from = [12.0, 98.0', draw)
+        self.assertIn('let from = [scene_mid - scene_from_w * 0.5', draw)
 
     def test_touch_coalesces_cpu_work_and_invalidates_old_appearance(self):
         wardrobe = source('crates/horizon-client/src/android/wardrobe.rs')

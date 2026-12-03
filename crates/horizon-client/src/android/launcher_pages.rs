@@ -1910,7 +1910,8 @@ impl Launcher {
         // the launcher's name; the account pill below it keeps the avatar and the player name.
         ui.rounded(12.0, 8.0, BRAND_W, 40.0, 20.0, my3_surface());
         ui.border(12.0, 8.0, BRAND_W, 40.0, 20.0, my3_border());
-        ui.draw_vortex_mark(22.0, 15.0, 26.0, 1.0);
+        // The brand pill carries the varsity V itself (the intro's mark), not the grass block.
+        ui.vortex_logo(34.0, 28.0, 24.0, 1.0);
         ui.text(Face::SemiBold, 15.0, 56.0, 9.0, my3_text(), "Vortex+");
         ui.text(Face::Regular, 9.0, 56.0, 26.0, my3_muted(), &format!("Android {}", crate::backend::VERSION));
         let account_rect = [12.0, 54.0, 128.0, 36.0];

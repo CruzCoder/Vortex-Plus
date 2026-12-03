@@ -21,26 +21,26 @@ HZ.grassBlock = (size = 32, cls = "") => {
 // Vortex's V, alone: the same two bars and three faces as `vortex_v` in
 // crates/horizon-client/src/ui_theme.rs. Drawn in a 100 × 100 box, no outline — the depth is
 // the dark extrusion down-right, the lit top edges and the pale foot.
-HZ.vortexV = (size = 64, cls = "") => {
-  const face = (pts, colour) =>
-    `<polygon points="${pts.map(([u, v]) => `${(u * 100).toFixed(2)},${(v * 100).toFixed(2)}`).join(" ")}" fill="${colour}"/>`;
-  const shift = (pts, dx, dy) => pts.map(([u, v]) => [u + dx, v + dy]);
-  const left = [[0.045, 0.055], [0.315, 0.055], [0.615, 0.900], [0.345, 0.900]];
-  const right = [[0.685, 0.055], [0.955, 0.055], [0.655, 0.900], [0.385, 0.900]];
-  return `<svg class="vortex-v ${cls}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">`
-    + face(shift(left, 0.026, 0.036), "#0e2864")
-    + face(shift(right, 0.026, 0.036), "#0e2864")
-    + face(shift(left, 0.013, 0.018), "#164096")
-    + face(shift(right, 0.013, 0.018), "#164096")
-    + face(left, "#2f6fe0")
-    + face(right, "#2f6fe0")
-    + face([[0.045, 0.055], [0.315, 0.055], [0.300, 0.115], [0.075, 0.115]], "#78aafa")
-    + face([[0.045, 0.055], [0.075, 0.115], [0.375, 0.900], [0.345, 0.900]], "#4687ec")
-    + face([[0.955, 0.055], [0.685, 0.055], [0.700, 0.115], [0.925, 0.115]], "#78aafa")
-    + face([[0.955, 0.055], [0.925, 0.115], [0.625, 0.900], [0.655, 0.900]], "#4687ec")
-    + face([[0.345, 0.900], [0.615, 0.900], [0.600, 0.860], [0.360, 0.860]], "#bcdaff")
-    + `</svg>`;
+// Vortex's V: the varsity letter of the brand sheet — a heavy black V with a light keyline.
+// Drawn from the same `varsity()` geometry as the launcher (crates/horizon-client/src/ui_theme.rs)
+// and the intro (tools/vortex_intro.py), so the mark is one shape everywhere.
+HZ.vortexV = (size = 64, cls = "", ink = "#07060b", keyline = "#8fc0ff") => {
+  // Two bars, each a quadrilateral with the step at its shoulder (the brand sheet's own
+  // numbers, 1000 units square). The stroke is the silhouette grown, so the bars share one
+  // edge; the white inset is the same shape again, a little smaller.
+  const left = "15,37 429,37 429,258 371,258 568,960 372,960 15,258";
+  const right = "985,37 587,37 587,258 645,258 448,960 644,960 985,258";
+  return `<svg class="vortex-v ${cls}" width="${size}" height="${size}" viewBox="0 0 1000 1000" aria-hidden="true">
+    <g fill="${keyline}" stroke="${keyline}" stroke-width="48" stroke-linejoin="miter">
+      <polygon points="${left}"/><polygon points="${right}"/>
+    </g>
+    <g fill="#f6f6fa" stroke="#f6f6fa" stroke-width="26" stroke-linejoin="miter">
+      <polygon points="${left}"/><polygon points="${right}"/>
+    </g>
+    <g fill="${ink}">
+      <polygon points="${left}"/><polygon points="${right}"/>
+    </g>
+  </svg>`;
 };
 
-// The header's mark: the V, sitting on the same baseline the H mark did.
 HZ.mark = HZ.vortexV;

@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 FONTS = ROOT / "crates/horizon-theme/fonts"
@@ -54,42 +54,52 @@ def mix(a, b, t: float):
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
+# The user's varsity V (the brand sheet), as geometry: two bars, each with a small step where
+# its shoulder meets the outer edge, and a light keyline around the whole letter. The same
+# numbers draw it in crates/horizon-client/src/ui_theme.rs (`varsity_left`/`varsity_right`) and
+# in design/night-screens/block.js.
+V_LEFT = [(15, 37), (429, 37), (429, 258), (371, 258), (568, 960), (372, 960), (15, 258)]
+V_RIGHT = [(985, 37), (587, 37), (587, 258), (645, 258), (448, 960), (644, 960), (985, 258)]
+V_BOX = 1000
+
+
+def grow(mask: Image.Image, weight: float, grain: int = 1) -> Image.Image:
+    """Dilate a mask by `weight` px; the square kernel is applied in whole steps of `grain`."""
+    for _ in range(max(1, round(weight / grain))):
+        mask = mask.filter(ImageFilter.MaxFilter(grain * 2 + 1))
+    return mask
+
+
 def vortex_v(side: int, scale: float = 1.0) -> Image.Image:
-    """Vortex's V, alone: the mark crates/horizon-client/src/ui_theme.rs draws as `vortex_v`.
+    """Vortex's V: the varsity letter, black inside a white inset inside a light stroke.
 
-    Two heavy bars meeting at a flat foot, extruded down and to the right, lit from the top
-    left. No outline: the depth comes from the faces, not from a stroke.
+    The same three layers `crates/horizon-client/src/ui_theme.rs` draws, in the night's light.
     """
-    base, lit, mid = (0x2F, 0x6F, 0xE0), (0x78, 0xAA, 0xFA), (0x46, 0x87, 0xEC)
-    shade, deep, tip = (0x16, 0x40, 0x96), (0x0E, 0x28, 0x64), (0xBC, 0xDA, 0xFF)
-    pad = max(2, int(side * 0.05))
+    pad = int(side * 0.06)
     canvas = side + pad * 2
+    # The sheet's three layers: the stroke around the whole silhouette, the white inset inside
+    # it, then the black letter. Each is the same silhouette grown or not, so the two bars share
+    # one edge instead of showing a seam where they meet.
+    weight = 0.022 / 0.925 * side
+    band = 0.026 / 0.925 * side
+    mask = Image.new("L", (canvas, canvas), 0)
+    md = ImageDraw.Draw(mask)
+
+    def place(points):
+        return [(pad + x / V_BOX * side, pad + y / V_BOX * side) for x, y in points]
+
+    for points in (V_LEFT, V_RIGHT):
+        md.polygon(place(points), fill=255)
     image = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    inner = side * 0.94
-
-    def at(u, v):
-        return (pad + u * inner, pad + v * inner)
-
-    def face(points, colour):
-        draw.polygon([at(*p) for p in points], fill=colour + (255,))
-
-    def offset(points, dx, dy):
-        return [(u + dx, v + dy) for u, v in points]
-
-    left = [(0.045, 0.055), (0.315, 0.055), (0.615, 0.900), (0.345, 0.900)]
-    right = [(0.685, 0.055), (0.955, 0.055), (0.655, 0.900), (0.385, 0.900)]
-    face(offset(left, 0.026, 0.036), deep)
-    face(offset(right, 0.026, 0.036), deep)
-    face(offset(left, 0.013, 0.018), shade)
-    face(offset(right, 0.013, 0.018), shade)
-    face(left, base)
-    face(right, base)
-    face([(0.045, 0.055), (0.315, 0.055), (0.300, 0.115), (0.075, 0.115)], lit)
-    face([(0.045, 0.055), (0.075, 0.115), (0.375, 0.900), (0.345, 0.900)], mid)
-    face([(0.955, 0.055), (0.685, 0.055), (0.700, 0.115), (0.925, 0.115)], lit)
-    face([(0.955, 0.055), (0.925, 0.115), (0.625, 0.900), (0.655, 0.900)], mid)
-    face([(0.345, 0.900), (0.615, 0.900), (0.600, 0.860), (0.360, 0.860)], tip)
+    stroke = (0x8F, 0xC0, 0xFF, 255)
+    inset = (0xF6, 0xF6, 0xFA, 255)
+    ink = (0x07, 0x06, 0x0B, 255)
+    grain = max(1, side // 240)
+    outer = grow(mask, weight, grain)
+    inner = grow(mask, band, grain)
+    image.paste(Image.new("RGBA", (canvas, canvas), stroke), (0, 0), outer)
+    image.paste(Image.new("RGBA", (canvas, canvas), inset), (0, 0), inner)
+    image.paste(Image.new("RGBA", (canvas, canvas), ink), (0, 0), mask)
     if scale != 1.0:
         size = max(1, int(canvas * scale))
         image = image.resize((size, size), Image.LANCZOS)

@@ -20,7 +20,7 @@ LICENSE_ASSETS = {'assets/LICENSE.txt', 'assets/THIRD_PARTY_NOTICES.md'}
 # The one media file a release APK may carry: Vortex's intro, drawn by tools/vortex_intro.py.
 # Re-rendering it changes the hash; update this and tests/test_volt_intro.py together.
 INTRO_ASSET = 'assets/intro.mp4'
-INTRO_SHA256 = 'fe93cdd0f567b1f9dc53d47496a8711cb12471b75539f63cc219e68f94df7bac'
+INTRO_SHA256 = 'b8be35c183041a9560451e15be89c22eb3a15d5c3aeb001f3f6fb2c0f3bfef91'
 PRIVATE_PARTS = {'accounts', 'accounts.json', 'session.json', 'session-file.json',
                  'control.json', 'servers.dat', 'level.dat', 'options.txt',
                  'android-launch.json', 'android-launcher.json', 'saves', 'profiles',

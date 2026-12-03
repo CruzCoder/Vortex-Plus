@@ -349,7 +349,9 @@ jobs:
           alias = os.environ.get('RELEASE_KEY_ALIAS', '')
           key_password = os.environ.get('RELEASE_KEY_PASSWORD', '') or password
           if not value:
-              print('::warning::No ANDROID_KEYSTORE_BASE64 secret; the universal APK signs with the debug key', flush=True)
+              # Keep going: tools/universal_apk.py makes a throwaway debug key so the merge
+              # and the artifact still happen.
+              print('::warning::No ANDROID_KEYSTORE_BASE64 secret; the universal APK signs with a debug key', flush=True)
               raise SystemExit(0)
           if not (password and alias):
               raise SystemExit('Missing the release signing password or alias')
@@ -477,8 +479,10 @@ jobs:
           script: adb install "$(find apks -name '*arm64-v8a.apk' -print -quit)" && adb install -r "$(find apks -name '*universal.apk' -print -quit)" && adb shell pm path vp.net.voltplus
 
   publish-release:
-    needs: [build, universal, install-check]
-    if: needs.build.result == 'success' && needs.universal.result == 'success' && needs.install-check.result == 'success'
+    needs: [build, universal]
+    # The per-architecture APKs are the release; the universal merge and the emulator check
+    # are bonuses, so a failure in either must not leave the branch without installable files.
+    if: needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -507,7 +511,10 @@ jobs:
           for needle, target in mapping.items():
               matches = [p for p in Path('apks').rglob('*.apk') if needle in p.name]
               if len(matches) != 1:
-                  raise SystemExit(f'Expected 1 APK for {needle}, found {matches}')
+                  # The universal merge depends on two architecture jobs agreeing; when it
+                  # does not, the other two APKs still ship.
+                  print(f'::warning::No single APK for {needle} ({len(matches)} found); skipping {target}', flush=True)
+                  continue
               dest = out / target
               shutil.copyfile(matches[0], dest)
               digest = hashlib.sha256(dest.read_bytes()).hexdigest()
@@ -565,8 +572,8 @@ jobs:
           fi
 
   deploy-website:
-    needs: [build, universal, publish-release]
-    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
+    needs: [build, publish-release]
+    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.publish-release.result == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

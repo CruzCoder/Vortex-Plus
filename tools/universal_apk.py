@@ -169,13 +169,33 @@ def main() -> int:
 
         if not options.build_tools:
             parser.error("--sign needs --build-tools")
+        keystore = os.environ.get("HORIZON_ANDROID_KEYSTORE", "")
+        password = os.environ.get("HORIZON_ANDROID_KEYSTORE_PASSWORD", "")
+        alias = os.environ.get("HORIZON_ANDROID_KEY_ALIAS", "")
+        if not (keystore and password and alias and Path(keystore).is_file()):
+            # No release identity here: make a throwaway debug key, so the universal APK
+            # still exists (and installs beside, not over, a release build).
+            keystore = str(options.out.parent / "universal-debug.keystore")
+            password, alias = "android", "androiddebugkey"
+            if not Path(keystore).is_file():
+                subprocess.run(
+                    [
+                        os.environ.get("JAVA_HOME", "/usr/lib/jvm/default-java") + "/bin/keytool",
+                        "-genkeypair", "-keystore", keystore, "-storepass", "android",
+                        "-keypass", "android", "-alias", "androiddebugkey", "-keyalg", "RSA",
+                        "-validity", "3650", "-dname", "CN=Vortex Universal",
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+            print(f"::warning::Signing {options.out.name} with a debug key", flush=True)
         align_and_sign(
             options.out,
             options.build_tools,
-            os.environ["HORIZON_ANDROID_KEYSTORE"],
-            os.environ["HORIZON_ANDROID_KEYSTORE_PASSWORD"],
-            os.environ["HORIZON_ANDROID_KEY_ALIAS"],
-            os.environ.get("HORIZON_ANDROID_KEY_PASSWORD", ""),
+            keystore,
+            password,
+            alias,
+            os.environ.get("HORIZON_ANDROID_KEY_PASSWORD", "") or password,
             required_schemes=required_schemes,
         )
     return 0

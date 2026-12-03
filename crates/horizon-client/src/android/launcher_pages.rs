@@ -83,7 +83,7 @@ fn my3_muted() -> u32 {
 /// Width of the brand pill in the top left: the V mark, the name and the build line.
 const BRAND_W: f32 = 178.0;
 /// Width of a section pill in the right-hand dock.
-const DOCK_W: f32 = 132.0;
+const DOCK_W: f32 = 150.0;
 
 pub(crate) struct AnimState {
     pub last_tick: std::time::Instant,
@@ -1928,8 +1928,19 @@ impl Launcher {
             let max_disc = (header_right - 234.0).clamp(84.0, 136.0);
             [118.0, 55.0, max_disc, 34.0]
         };
-        button(&mut ui, &mut self.targets, discord_rect,
-            if top_compact { "Discord" } else { "Join our Discord" }, Action::Discord, false);
+        // Header pills share one height and one shape; the width is whatever the line leaves,
+        // so on a narrow screen they read as short pills rather than stubs.
+        let pill_h = 34.0;
+        ui.rounded(discord_rect[0], discord_rect[1], discord_rect[2], pill_h, pill_h * 0.5,
+            my3_surface());
+        ui.border(discord_rect[0], discord_rect[1], discord_rect[2], pill_h, pill_h * 0.5,
+            my3_border());
+        if discord_rect[2] > 0.0 {
+            self.targets.push((discord_rect, Action::Discord));
+        }
+        let discord_face = if discord_rect[2] < 118.0 { 10.5 } else { 12.0 };
+        ui.centered_fit(Face::Medium, discord_face, discord_rect, my3_text(),
+            if top_compact { "Discord" } else { "Join our Discord" });
         if top_compact {
             let bg_w = 72.0;
             let inv_w = 72.0;
@@ -1996,9 +2007,13 @@ impl Launcher {
         // The character stands in the middle of Home, between the brand pill and the dock; a
         // page slides it into the left column and keeps the middle for its content. Only the
         // centre moves, the height stays, and the scene reads its aspect from the rect.
-        let scene_y = 96.0;
-        let scene_h = (h - scene_y - 196.0).max(96.0);
-        let scene_from_w = (w * 0.34).clamp(150.0, (w - DOCK_W - 40.0).max(150.0)).min(460.0);
+        // One scale for the whole scene: the character is drawn 160 x 200 units, so a column
+        // that leaves room for it under the header and above the band sets the size. Bigger UI
+        // scales (a wider dock, a taller band) shrink the column and the skin with it, which is
+        // what keeps the home readable on a phone instead of the model swallowing the screen.
+        let scene_y = 84.0;
+        let scene_h = (h - scene_y - 158.0).max(120.0);
+        let scene_from_w = (w * 0.36).clamp(150.0, (w - DOCK_W - 40.0).max(150.0)).min(520.0);
         let scene_to_w = (w * 0.2).clamp(120.0, 250.0);
         let scene_mid = w * 0.5;
         let scene_left = (content_x - 12.0) * 0.5;
@@ -2024,13 +2039,17 @@ impl Launcher {
         // Every section runs down the right edge as one column of pills, in a line: the scene
         // keeps the middle of the screen and the pages open in the column beside the scene.
         // The pill's own height is the step, so the column is a single unbroken line.
+        // Start right under the Hide UI pill so the two never meet; the dock then only grows
+        // to its top, never over the header.
         let nav_x = w - DOCK_W - 8.0;
-        let nav_y = 56.0;
+        let nav_y = 52.0;
         let nav_w = DOCK_W;
         let dock_avail = (h - nav_y - 6.0).max(140.0);
-        let nav_step = (dock_avail / nav_pages.len() as f32).clamp(20.0, 31.0);
+        let nav_step = (dock_avail / nav_pages.len() as f32).clamp(19.0, 40.0);
         let nav_h = nav_step;
-        let nav_scale = (nav_step / 31.0).clamp(0.72, 1.0);
+        // The label and the icon grow with the pill; older builds shrank them until the dock
+        // read as one long strip of tiny text.
+        let nav_scale = (nav_step / 40.0).clamp(0.62, 1.0);
         let nav_label = |page: Page| -> &'static str {
             match page {
                 Page::Packs => "Packs",
@@ -2048,13 +2067,17 @@ impl Launcher {
         ui.set_stagger_transition(((reveal - 0.16) * 4.0).clamp(0.0, 1.0), 0.0, 0.0);
         // One rounded plate behind the whole column, so the pills read as a single line.
         let dock_pad = 4.0;
-        ui.rounded(nav_x - dock_pad, nav_y + 3.0, nav_w + dock_pad * 2.0,
-            nav_step * nav_pages.len() as f32, 22.0, my3_surface());
-        ui.stroke_rounded(nav_x - dock_pad, nav_y + 3.0, nav_w + dock_pad * 2.0,
-            nav_step * nav_pages.len() as f32, 22.0, 1.0, my3_border());
-        ui.rounded(nav_x, self.anim.nav_pill_y + 3.0, nav_w, nav_h - 2.0, (nav_h - 2.0) * 0.5,
+        let plate_h = nav_step * nav_pages.len() as f32;
+        ui.rounded(nav_x - dock_pad, nav_y, nav_w + dock_pad * 2.0, plate_h, 22.0, my3_surface());
+        ui.stroke_rounded(nav_x - dock_pad, nav_y, nav_w + dock_pad * 2.0, plate_h, 22.0,
+            1.0, my3_border());
+        ui.rounded(nav_x, self.anim.nav_pill_y, nav_w, nav_h - 2.0, (nav_h - 2.0) * 0.5,
             my3_nav_active());
-        let nav_face_size = (12.0 * nav_scale).clamp(8.6, 12.0);
+        let nav_face_size = (13.5 * nav_scale).clamp(9.4, 13.5);
+        // Every section's icon sits on its own soft chip, which is what makes the dock read as
+        // an upgrade over a column of plain text lines.
+        let nav_chip = (nav_h * 0.66).clamp(17.0, 26.0);
+        let nav_icon = (nav_chip * 0.72).clamp(12.0, 18.0);
         for (i, item) in nav_pages.iter().enumerate() {
             let y = nav_y + i as f32 * nav_step;
             let item_progress = ((reveal - 0.24 - i as f32 * 0.045) * 5.0).clamp(0.0, 1.0);
@@ -2062,9 +2085,15 @@ impl Launcher {
             ui.set_stagger_transition(item_progress, 0.0, y);
             let selected = *item == page;
             let face = if selected { Face::SemiBold } else { Face::Medium };
-            ui.icon(page_icon(*item), nav_x + 9.0, y + (nav_h - 13.0) * 0.5, 13.0, my3_text());
-            let text = ui.fit_text(face, nav_face_size, nav_label(*item), nav_w - 34.0);
-            ui.text(face, nav_face_size, nav_x + 26.0,
+            let chip_x = nav_x + 6.0;
+            let chip_y = y + (nav_h - nav_chip) * 0.5;
+            ui.rounded(chip_x, chip_y, nav_chip, nav_chip, nav_chip * 0.32,
+                if selected { my3_accent_soft() } else { my3_surface_high() });
+            ui.icon(page_icon(*item), chip_x + (nav_chip - nav_icon) * 0.5,
+                chip_y + (nav_chip - nav_icon) * 0.5, nav_icon,
+                if selected { my3_accent() } else { my3_text() });
+            let text = ui.fit_text(face, nav_face_size, nav_label(*item), nav_w - nav_chip - 24.0);
+            ui.text(face, nav_face_size, chip_x + nav_chip + 8.0,
                 y + (nav_h - nav_face_size) * 0.5, my3_text(), &text);
             self.targets.push(([nav_x, y, nav_w, nav_h], Action::Page(*item)));
         }
@@ -2209,13 +2238,13 @@ impl Launcher {
                 let band_w = (w - DOCK_W - 36.0).max(300.0);
                 let band_x = 12.0;
                 let step_w = (band_w - 12.0) / 3.0;
-                let row1_y = h - 158.0;
-                let row3_y = h - 74.0;
+                let row1_y = h - 152.0;
+                let row3_y = h - 70.0;
                 let play_w = (w * 0.34).clamp(210.0, 310.0);
                 // Home centres Play under the character, in the clear middle of the screen.
                 let play_rect = if page == Page::Play {
                     let pw = play_w.min((w - DOCK_W - 40.0).max(180.0)).max(step_w);
-                    [(w - DOCK_W) * 0.5 - pw * 0.5, h - 114.0, pw, 36.0]
+                    [(w - DOCK_W) * 0.5 - pw * 0.5, h - 110.0, pw, 36.0]
                 } else {
                     [(w - play_w).max(content_x + 16.0), h - 46.0, play_w.min(w - content_x - 22.0).max(120.0), 40.0]
                 };

@@ -861,3 +861,17 @@ without an error. Its view was inspected. The
 [startup check](../benchmarks/rust-native-attribute-updates-2026-10-07/startup-smoke.json),
 seven client tests and all-target client Clippy passed. Full gameplay parity and
 playable Linux release acceptance on the target machine remain pending.
+
+The phone's home is the launcher's shape (the Home screenshot in every release):
+the brand pill in the top left carries the V and **Vortex+** in place of the old
+"V+" glyph pair, the player's account pill sits under it, and every section —
+Play, Worlds, Mods, Packs, Studio, Shaders, Installs, Replays, Skins, Settings —
+runs down the right edge as one column of pills (a dock, not a bottom bar), so the
+character stands in the middle of the screen and a page opens in the column beside
+it. Under the character, one band across the bottom of the screen: Touch layout,
+Profile and the gyroscope on the first row, Play right beneath them, and Renderer,
+Keep screen on and Discord Rich Presence on the last row, in three equal columns.
+The header above the scene carries Join our Discord, Skin Online, Musics,
+Inventory, Background images and Hide UI, all of them stopping where the dock
+begins; on a narrower screen they shorten (Music, Items, Theme) and Discord drops
+under the brand pill with Skin Online beside it.

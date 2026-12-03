@@ -80,6 +80,11 @@ fn my3_muted() -> u32 {
 
 /// Smooth 60fps UI animation state across navigation, pages, accordions, theme previews, progress bars, and modals.
 /// Automatically respects `motion::reduced_motion()` on low-end Android hardware.
+/// Width of the brand pill in the top left: the V mark, the name and the build line.
+const BRAND_W: f32 = 178.0;
+/// Width of a section pill in the right-hand dock.
+const DOCK_W: f32 = 132.0;
+
 pub(crate) struct AnimState {
     pub last_tick: std::time::Instant,
     pub last_page: Page,
@@ -1867,8 +1872,11 @@ impl Launcher {
         let h = (full_h - 54.0).max(210.0);
         ui.h = h;
         self.draw_scene_background(&mut ui, w, full_h);
-        let top_compact = w < 596.0;
-        let hide_ui_rect = [w - 68.0, 52.0, 56.0, 24.0];
+        let header_right = w - DOCK_W - 16.0;
+        // The top row's four pills need this much line before the dock starts; narrower than
+        // that they shorten (Music / Items / Theme) and Discord drops under the brand pill.
+        let top_compact = header_right < 620.0;
+        let hide_ui_rect = [w - DOCK_W - 8.0, 10.0, 72.0, 30.0];
 
         if self.hide_ui {
             button(
@@ -1898,23 +1906,26 @@ impl Launcher {
         let account_name = self.login.profile.clone().unwrap_or_else(|| self.catalog.config.name.clone());
         // Brand and account enter first, followed by the avatar and navigation.
         ui.set_stagger_transition((reveal * 3.0).min(1.0), 0.0, 0.0);
-        ui.rounded(12.0, 8.0, 198.0, 40.0, 20.0, my3_surface());
-        ui.border(12.0, 8.0, 198.0, 40.0, 20.0, my3_border());
-        ui.text(Face::SemiBold, 19.0, 24.0, 14.0, my3_text(), "V+");
-        ui.text(Face::SemiBold, 12.5, 55.0, 11.0, my3_text(), "Volt launcher plus");
-        ui.text(Face::Regular, 9.0, 55.0, 28.0, my3_muted(), &format!("Android {}", crate::backend::VERSION));
-        let account_rect = [12.0, 54.0, 100.0, 36.0];
+        // The brand pill carries the V itself (the intro's mark, not a "V+" glyph pair) beside
+        // the launcher's name; the account pill below it keeps the avatar and the player name.
+        ui.rounded(12.0, 8.0, BRAND_W, 40.0, 20.0, my3_surface());
+        ui.border(12.0, 8.0, BRAND_W, 40.0, 20.0, my3_border());
+        ui.draw_vortex_mark(22.0, 15.0, 26.0, 1.0);
+        ui.text(Face::SemiBold, 15.0, 56.0, 9.0, my3_text(), "Vortex+");
+        ui.text(Face::Regular, 9.0, 56.0, 26.0, my3_muted(), &format!("Android {}", crate::backend::VERSION));
+        let account_rect = [12.0, 54.0, 128.0, 36.0];
         ui.rounded(account_rect[0], account_rect[1], account_rect[2], account_rect[3], 18.0, my3_surface());
         ui.border(account_rect[0], account_rect[1], account_rect[2], account_rect[3], 18.0, my3_border());
         self.wardrobe.draw_head(&mut ui, 18.0, 57.0, 30.0);
-        let label = ui.fit_text(Face::Medium, 11.0, &account_name, 45.0);
+        let label = ui.fit_text(Face::Medium, 11.0, &account_name, 72.0);
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
         self.targets.push((account_rect, Action::Account));
-        let discord_space = w - 378.0 - 8.0 - 218.0;
+        // The header's right cluster stops where the dock begins.
+        let discord_space = header_right - 378.0 - 8.0;
         let discord_rect = if discord_space >= 104.0 {
             [218.0, 11.0, discord_space.min(148.0), 34.0]
         } else {
-            let max_disc = (w - 234.0).clamp(84.0, 136.0);
+            let max_disc = (header_right - 234.0).clamp(84.0, 136.0);
             [118.0, 55.0, max_disc, 34.0]
         };
         button(&mut ui, &mut self.targets, discord_rect,
@@ -1923,7 +1934,7 @@ impl Launcher {
             let bg_w = 72.0;
             let inv_w = 72.0;
             let mus_w = 62.0;
-            let rx0 = (w - 12.0 - bg_w).max(216.0);
+            let rx0 = (header_right - bg_w).max(216.0);
             let rx1 = (rx0 - 6.0 - inv_w).max(140.0);
             let rx2 = (rx1 - 6.0 - mus_w).max(74.0);
             button(&mut ui, &mut self.targets, [rx2, 12.0, mus_w, 34.0],
@@ -1933,11 +1944,11 @@ impl Launcher {
             button(&mut ui, &mut self.targets, [rx0, 12.0, bg_w, 34.0],
                 "Theme", Action::OpenWallpapers, false);
         } else {
-            button(&mut ui, &mut self.targets, [w - 378.0, 12.0, 88.0, 34.0],
+            button(&mut ui, &mut self.targets, [header_right - 366.0, 12.0, 88.0, 34.0],
                 "Musics", Action::OpenMusic, false);
-            button(&mut ui, &mut self.targets, [w - 282.0, 12.0, 100.0, 34.0],
+            button(&mut ui, &mut self.targets, [header_right - 270.0, 12.0, 100.0, 34.0],
                 "Inventory", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
-            button(&mut ui, &mut self.targets, [w - 174.0, 12.0, 162.0, 34.0],
+            button(&mut ui, &mut self.targets, [header_right - 162.0, 12.0, 162.0, 34.0],
                 "Background images", Action::OpenWallpapers, false);
         }
 
@@ -1952,17 +1963,14 @@ impl Launcher {
                 Action::ToggleHideUi,
                 false,
             );
-            let so_rect = if discord_space >= 104.0 {
-                [118.0, 55.0, 106.0, 34.0]
-            } else {
+            // Skin Online follows Discord: beside it when Discord is on the first line, and
+            // under the brand pill (here) when the header had to wrap Discord down.
+            let so_rect = if discord_rect[1] > 40.0 || discord_space < 104.0 {
                 let x0 = discord_rect[0] + discord_rect[2] + 6.0;
-                let max_right = if top_compact {
-                    hide_ui_rect[0] - 6.0
-                } else {
-                    w - 12.0
-                };
-                let avail = (max_right - x0).max(74.0);
-                [x0.min(max_right - avail), 55.0, avail.min(106.0), 34.0]
+                let avail = (header_right - x0).max(74.0);
+                [x0.min(header_right - avail), 55.0, avail.min(106.0), 34.0]
+            } else {
+                [BRAND_W + 20.0, 54.0, 106.0, 34.0]
             };
             button(
                 &mut ui,
@@ -1980,10 +1988,22 @@ impl Launcher {
             let dt = self.anim.last_tick.elapsed().as_secs_f32().clamp(0.001, 0.05);
             self.anim.scene_shift += (target_shift - self.anim.scene_shift) * (dt * 10.0).min(1.0);
         }
+        // Home keeps the middle clear for the character; the dock owns the right edge, and a
+        // page's content opens in the column left of it.
+        let content_x = (w * 0.34).max(260.0);
+        let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
         let t = self.anim.scene_shift;
-        // The marked left corner, below the account badge and above controls.
-        let from = [12.0, 98.0, (w * 0.19).clamp(100.0, 200.0), (h - 180.0).max(90.0)];
-        let to = [12.0, 98.0, (w * 0.23 - 18.0).clamp(100.0, 210.0), (h - 114.0).max(90.0)];
+        // The character stands in the middle of Home, between the brand pill and the dock; a
+        // page slides it into the left column and keeps the middle for its content. Only the
+        // centre moves, the height stays, and the scene reads its aspect from the rect.
+        let scene_y = 96.0;
+        let scene_h = (h - scene_y - 196.0).max(96.0);
+        let scene_from_w = (w * 0.34).clamp(150.0, (w - DOCK_W - 40.0).max(150.0)).min(460.0);
+        let scene_to_w = (w * 0.2).clamp(120.0, 250.0);
+        let scene_mid = w * 0.5;
+        let scene_left = (content_x - 12.0) * 0.5;
+        let from = [scene_mid - scene_from_w * 0.5, scene_y, scene_from_w, scene_h];
+        let to = [scene_left - scene_to_w * 0.5, scene_y, scene_to_w, scene_h];
         let scene_rect = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
         if reveal >= 0.14 {
             self.wardrobe.draw_scene(&mut ui, scene_rect);
@@ -2001,45 +2021,55 @@ impl Launcher {
             Page::Skins,
             Page::Settings,
         ];
-        let nav_w = (w - 24.0).min(760.0);
-        let nav_x = (w - nav_w) * 0.5;
-        let nav_y = full_h - 49.0;
-        let nav_h = 42.0;
-        let nav_step = nav_w / nav_pages.len() as f32;
+        // Every section runs down the right edge as one column of pills, in a line: the scene
+        // keeps the middle of the screen and the pages open in the column beside the scene.
+        // The pill's own height is the step, so the column is a single unbroken line.
+        let nav_x = w - DOCK_W - 8.0;
+        let nav_y = 56.0;
+        let nav_w = DOCK_W;
+        let dock_avail = (h - nav_y - 6.0).max(140.0);
+        let nav_step = (dock_avail / nav_pages.len() as f32).clamp(20.0, 31.0);
+        let nav_h = nav_step;
+        let nav_scale = (nav_step / 31.0).clamp(0.72, 1.0);
+        let nav_label = |page: Page| -> &'static str {
+            match page {
+                Page::Packs => "Packs",
+                Page::ControlsStudio => "Studio",
+                Page::Installed => "Installs",
+                Page::Settings => "Settings",
+                other => other.name(),
+            }
+        };
         let selected_idx = nav_pages.iter().position(|p| *p == page).unwrap_or(0);
         let has_any_modal = self.catalog.project_modal.is_some() || self.catalog.fm_modal.is_some()
             || self.chooser.is_some() || self.login.visible || self.exit_confirmation;
         self.anim.step(page, self.catalog.settings_category,
-            nav_x + selected_idx as f32 * nav_step, has_any_modal, self.catalog.sections);
+            nav_y + selected_idx as f32 * nav_step, has_any_modal, self.catalog.sections);
         ui.set_stagger_transition(((reveal - 0.16) * 4.0).clamp(0.0, 1.0), 0.0, 0.0);
-        ui.rounded(nav_x, nav_y, nav_w, nav_h, 21.0, my3_surface());
-        ui.stroke_rounded(nav_x, nav_y, nav_w, nav_h, 21.0, 1.0, my3_border());
-        ui.rounded(self.anim.nav_pill_y + 3.0, nav_y + 3.0, nav_step - 6.0, nav_h - 6.0,
-            18.0, my3_nav_active());
+        // One rounded plate behind the whole column, so the pills read as a single line.
+        let dock_pad = 4.0;
+        ui.rounded(nav_x - dock_pad, nav_y + 3.0, nav_w + dock_pad * 2.0,
+            nav_step * nav_pages.len() as f32, 22.0, my3_surface());
+        ui.stroke_rounded(nav_x - dock_pad, nav_y + 3.0, nav_w + dock_pad * 2.0,
+            nav_step * nav_pages.len() as f32, 22.0, 1.0, my3_border());
+        ui.rounded(nav_x, self.anim.nav_pill_y + 3.0, nav_w, nav_h - 2.0, (nav_h - 2.0) * 0.5,
+            my3_nav_active());
+        let nav_face_size = (12.0 * nav_scale).clamp(8.6, 12.0);
         for (i, item) in nav_pages.iter().enumerate() {
-            let x = nav_x + i as f32 * nav_step;
+            let y = nav_y + i as f32 * nav_step;
             let item_progress = ((reveal - 0.24 - i as f32 * 0.045) * 5.0).clamp(0.0, 1.0);
             if item_progress <= 0.0 { continue; }
-            ui.set_stagger_transition(item_progress, x, nav_y);
+            ui.set_stagger_transition(item_progress, 0.0, y);
             let selected = *item == page;
-            let label = match item {
-                Page::Packs => "Packs",
-                Page::ControlsStudio => "Studio",
-                _ => item.name(),
-            };
-            let icon_x = x + if nav_step < 62.0 { (nav_step - 15.0) * 0.5 } else { 10.0 };
-            ui.icon(page_icon(*item), icon_x, nav_y + 13.0, 15.0, my3_text());
-            if nav_step >= 62.0 {
-                let text = ui.fit_text(if selected { Face::SemiBold } else { Face::Medium }, 11.5, label, nav_step - 31.0);
-                ui.text(if selected { Face::SemiBold } else { Face::Medium }, 11.5,
-                    x + 29.0, nav_y + 12.0, my3_text(), &text);
-            }
-            self.targets.push(([x, nav_y, nav_step, nav_h], Action::Page(*item)));
+            let face = if selected { Face::SemiBold } else { Face::Medium };
+            ui.icon(page_icon(*item), nav_x + 9.0, y + (nav_h - 13.0) * 0.5, 13.0, my3_text());
+            let text = ui.fit_text(face, nav_face_size, nav_label(*item), nav_w - 34.0);
+            ui.text(face, nav_face_size, nav_x + 26.0,
+                y + (nav_h - nav_face_size) * 0.5, my3_text(), &text);
+            self.targets.push(([nav_x, y, nav_w, nav_h], Action::Page(*item)));
         }
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
-        let content_x = (w * 0.25).max(176.0);
-        let content_w = (w - content_x - 22.0).max(160.0);
         let compact = content_w < 430.0;
         let slide_y = self.anim.page_slide * 0.35;
         if page != Page::Play {
@@ -2175,69 +2205,67 @@ impl Launcher {
                 let label = if is_launching { "Launching..." } else if installed {
                     "Play Minecraft 26.3"
                 } else if self.error.is_some() { "Retry installation" } else { "Download Minecraft 26.3" };
+                // Home's band: one row of small controls, then Play, then the bottom line.
+                let band_w = (w - DOCK_W - 36.0).max(300.0);
+                let band_x = 12.0;
+                let step_w = (band_w - 12.0) / 3.0;
+                let row1_y = h - 158.0;
+                let row3_y = h - 74.0;
                 let play_w = (w * 0.34).clamp(210.0, 310.0);
-                let play_rect = [(w - play_w) * 0.5, h - 46.0, play_w, 40.0];
+                // Home centres Play under the character, in the clear middle of the screen.
+                let play_rect = if page == Page::Play {
+                    let pw = play_w.min((w - DOCK_W - 40.0).max(180.0)).max(step_w);
+                    [(w - DOCK_W) * 0.5 - pw * 0.5, h - 114.0, pw, 36.0]
+                } else {
+                    [(w - play_w).max(content_x + 16.0), h - 46.0, play_w.min(w - content_x - 22.0).max(120.0), 40.0]
+                };
                 ui.rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, my3_surface_high());
                 ui.stroke_rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, 1.2, my3_border());
                 ui.icon(Icon::Play, play_rect[0] + 16.0, play_rect[1] + 12.0, 16.0, my3_text());
                 ui.centered_fit(Face::SemiBold, 14.0, [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
-                button(&mut ui, &mut self.targets, [12.0, h - 82.0, 118.0, 32.0], "Touch layout", Action::OpenControlEditor, false);
-                button(&mut ui, &mut self.targets, [136.0, h - 82.0, 108.0, 32.0],
+                // Everything under the character is one tidy band across the bottom of the
+                // screen: a row of three small controls (Touch layout, Profile, gyroscope),
+                // then the Play card right under it, then Renderer, Keep screen on and Discord
+                // as the bottom line, divided into three equal columns.
+                let percent = if self.catalog.config.scene_gyro_sensitivity == 0 {
+                    "Gyro off".to_owned()
+                } else {
+                    format!("Gyro {}%", self.catalog.config.scene_gyro_sensitivity)
+                };
+                button(&mut ui, &mut self.targets, [band_x, row1_y, step_w, 30.0],
+                    "Touch layout", Action::OpenControlEditor, false);
+                button(&mut ui, &mut self.targets, [band_x + step_w + 6.0, row1_y, step_w, 30.0],
                     &format!("Profile {}", self.catalog.config.profile + 1), Action::Profile, false);
-                button(&mut ui, &mut self.targets, [12.0, h - 44.0, 232.0, 32.0],
-                    &format!("Renderer: {}", self.catalog.config.renderer.label()), Action::Renderer, false);
-                // A compact control within the open lower-right portion of the home scene.
-                let gyro_w = 218.0_f32.min((w * 0.26).max(150.0));
-                let gx = w - gyro_w - 12.0;
-                let gy = h - 44.0;
-                ui.rounded(gx, gy, gyro_w, 32.0, 10.0, my3_surface());
-                ui.border(gx, gy, gyro_w, 32.0, 10.0, my3_border());
-                button(&mut ui, &mut self.targets, [gx + 4.0, gy + 3.0, 30.0, 26.0], "−", Action::SceneGyro(-1), false);
-                button(&mut ui, &mut self.targets, [gx + gyro_w - 34.0, gy + 3.0, 30.0, 26.0], "+", Action::SceneGyro(1), false);
-                let value = if self.catalog.config.scene_gyro_sensitivity == 0 { "Off".to_owned() }
-                    else { format!("{}%", self.catalog.config.scene_gyro_sensitivity) };
-                ui.centered_fit(Face::Medium, 11.0, [gx + 35.0, gy, gyro_w - 70.0, 32.0], my3_text(), &format!("Gyroscope {value}"));
-                let nav_right = (w + nav_w) * 0.5;
-                let right_space = w - nav_right - 20.0;
+                ui.rounded(band_x + (step_w + 6.0) * 2.0, row1_y, step_w, 30.0, 10.0, my3_surface());
+                ui.border(band_x + (step_w + 6.0) * 2.0, row1_y, step_w, 30.0, 10.0, my3_border());
+                let gyro_x = band_x + (step_w + 6.0) * 2.0;
+                button(&mut ui, &mut self.targets, [gyro_x + 3.0, row1_y + 2.0, 28.0, 26.0],
+                    "−", Action::SceneGyro(-1), false);
+                button(&mut ui, &mut self.targets, [gyro_x + step_w - 31.0, row1_y + 2.0, 28.0, 26.0],
+                    "+", Action::SceneGyro(1), false);
+                ui.centered_fit(Face::Medium, 10.5,
+                    [gyro_x + 32.0, row1_y, step_w - 64.0, 30.0], my3_text(), &percent);
+
+                button(&mut ui, &mut self.targets, [band_x + step_w + 6.0, row3_y, step_w, 30.0],
+                    &format!("Renderer: {}", self.catalog.config.renderer.label()),
+                    Action::Renderer, false);
                 let keep_on = self.catalog.config.screen.keep_screen_on;
                 let keep_label = if keep_on {
                     "Keep screen on: ON"
                 } else {
                     "Keep screen on"
                 };
-                let keep_rect = if right_space >= 92.0 {
-                    [nav_right + 8.0, full_h - 45.0, right_space.min(180.0), 34.0]
-                } else {
-                    [gx, h - 82.0, gyro_w, 32.0]
-                };
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    keep_rect,
-                    keep_label,
-                    Action::KeepScreenOn,
-                    keep_on,
-                );
+                button(&mut ui, &mut self.targets, [band_x, row3_y, step_w, 30.0],
+                    keep_label, Action::KeepScreenOn, keep_on);
                 let dp_on = self.discord_presence_enabled;
                 let dp_label = if dp_on {
                     "Discord Rich Presence: ON"
                 } else {
                     "Enable Discord Rich Presence"
                 };
-                let dp_rect = if right_space >= 92.0 {
-                    [gx, h - 82.0, gyro_w, 32.0]
-                } else {
-                    [gx, h - 120.0, gyro_w, 32.0]
-                };
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    dp_rect,
-                    dp_label,
-                    Action::ToggleDiscordPresence,
-                    dp_on,
-                );
+                button(&mut ui, &mut self.targets, [band_x + (step_w + 6.0) * 2.0, row3_y, step_w, 30.0],
+                    dp_label, Action::ToggleDiscordPresence, dp_on);
             }
         } else if page == Page::Skins {
             self.wardrobe.draw(

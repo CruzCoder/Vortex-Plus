@@ -1134,13 +1134,6 @@
           <button class="btn btn--raised btn--sm">Search</button>
           <button class="btn btn--quiet btn--sm">Refresh</button>
         </div>
-        <div class="chips">
-          <button class="chip" aria-pressed="true">Trending</button>
-          <button class="chip">Popular</button>
-          <button class="chip">Latest</button>
-          <span class="grow"></span>
-          <button class="btn btn--quiet btn--sm">Wavey: ON</button>
-        </div>
         <div class="skin-grid">
           ${CATALOGUE.map(
             ([name, meta, turn], i) => `
@@ -1155,10 +1148,18 @@
             </button>`,
           ).join("")}
         </div>
-        <div class="row"><span class="grow"></span><span class="sub">Page 1 of 6</span>
-          <button class="btn btn--quiet btn--sm">Prev Page</button>
-          <button class="btn btn--raised btn--sm">Next Page</button>
-        </div>
+      </div>
+      <div class="rail" aria-label="Catalogue filters">
+        <span class="rail-label">Order</span>
+        <button class="chip" aria-pressed="true">Trending</button>
+        <button class="chip">Popular</button>
+        <button class="chip">Latest</button>
+        <span class="rail-label">Display</span>
+        <button class="btn btn--quiet btn--sm">Wavey: ON</button>
+        <span class="grow"></span>
+        <span class="sub">Page 1 of 6</span>
+        <button class="btn btn--quiet btn--sm">Prev page</button>
+        <button class="btn btn--raised btn--sm">Next page</button>
       </div>
     </div>`;
 

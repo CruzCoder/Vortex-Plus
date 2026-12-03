@@ -2806,9 +2806,33 @@ html[data-sky="color"] body {
    skin has to be equipped to be seen. The grid's own border marks which one is turning. */
 .skins {
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr) 148px;
   gap: 12px;
   align-items: start;
+}
+/* The rail: the catalogue's filters and the page arrows, stacked beside the grid instead of
+   spread over a chips row and a footer. */
+.skins .rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--night-card);
+  border: 1px solid var(--night-stroke);
+  min-height: 420px;
+}
+.skins .rail .rail-label {
+  font: 600 9.5px/1 var(--mono);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--night-muted);
+  margin: 6px 2px 0;
+}
+.skins .rail .chip,
+.skins .rail .btn {
+  justify-content: center;
+  width: 100%;
 }
 .skins .stage {
   padding: 12px;

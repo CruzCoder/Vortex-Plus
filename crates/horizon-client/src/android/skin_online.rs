@@ -286,8 +286,9 @@ fn skin_turntable(png_bytes: &[u8], model: Model, frames: usize, size: [u32; 2])
             let mut camera = preview::Camera::default();
             camera.yaw = yaw;
             let image = preview::render_prepared(&skin, None, model, camera, size, false, 0.0);
-            let (w, h) = (image.width().max(1), image.height().max(1));
-            pack_runs(image.as_raw(), w as usize, h as usize)
+            // `pack_runs` walks whole RGBA pixels, so the raw bytes arrive as such.
+            let pixels: &[[u8; 4]] = bytemuck::cast_slice(image.as_raw());
+            pack_runs(pixels, image.width() as usize, image.height() as usize)
         })
         .collect()
 }

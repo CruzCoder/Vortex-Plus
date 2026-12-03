@@ -4,7 +4,7 @@
 Each game gets its own fake Discord IPC server (a Unix socket in a scratch folder, pointed to by
 HORIZON_DISCORD_IPC_DIR) that answers the handshake with READY and records every SET_ACTIVITY.
 The game goes title -> world -> Nether -> quit through horizon-ctl, and the activities must say
-"In the Volt+ launcher", "Creative • Singleplayer" in the Overworld, then the Nether, and be
+"In the Vortex+ launcher", "Creative • Singleplayer" in the Overworld, then the Nether, and be
 cleared on quit:
 
     single     single player on its server thread (the default)
@@ -177,7 +177,7 @@ def single(bins, args=()):
     game = Game(bins, 'single', args=args)
     d = game.discord
     try:
-        d.wait('title screen', shows('In the Volt+ launcher'))
+        d.wait('title screen', shows('In the Vortex+ launcher'))
         assert d.handshakes[0]['v'] == 1 and d.handshakes[0]['client_id'], d.handshakes
         game.ctl_run('open', 'Presence', '5', 'creative')
         game.ctl_run('wait-for', 'loaded', '--timeout', '300')
@@ -205,7 +205,7 @@ def lan(bins, host_args=()):
         host.ctl_run('lan', 'open', str(port))
         host.discord.wait('host, alone', lambda a: playing('Creative', 'LAN world')(a) and a['party']['size'] == [1, 8])
         guest = Game(bins, 'guest')
-        guest.discord.wait('guest title screen', shows('In the Volt+ launcher'))
+        guest.discord.wait('guest title screen', shows('In the Vortex+ launcher'))
         guest.ctl_run('connect', f'127.0.0.1:{port}', 'Guest')
         guest.ctl_run('wait-for', 'loaded', '--timeout', '300')
         guest.discord.wait(
@@ -237,7 +237,7 @@ def setting(bins):
         switch = next(w for w in game.ctl_run('ui')['widgets'] if w.get('label', '').startswith('Discord Rich'))
         assert switch['label'] == 'Discord Rich Presence: Off', switch
         game.ctl_run('click', switch['id'])
-        d.wait('turned on', shows('In the Volt+ launcher'))
+        d.wait('turned on', shows('In the Vortex+ launcher'))
         game.ctl_run('click', switch['id'])
         d.wait('turned off', lambda a: a is None)
         assert 'discordPresence:false' in (game.home / 'horizon-extras.txt').read_text()
@@ -255,7 +255,7 @@ def late(bins):
         time.sleep(2)
         game.discord.start()
         started = time.time()
-        game.discord.wait('found Discord', shows('In the Volt+ launcher'), timeout=30)
+        game.discord.wait('found Discord', shows('In the Vortex+ launcher'), timeout=30)
         print(f'  ok: after {time.time() - started:.1f} s')
         game.quit()
     finally:

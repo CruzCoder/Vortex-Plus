@@ -172,8 +172,14 @@ jobs:
           def note(message):
               print(f"::warning::{message}", flush=True)
 
+          keystore = os.environ.get('HORIZON_ANDROID_KEYSTORE', '')
+          if not keystore or not Path(keystore).is_file():
+              # This fork builds with Android's debug key (no ANDROID_KEYSTORE_BASE64 secret),
+              # so there is no release identity to compare against the published APK.
+              note('No release keystore: the published APK identity is not compared this run')
+              raise SystemExit(0)
           cert = subprocess.check_output([
-              'keytool', '-exportcert', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
+              'keytool', '-exportcert', '-keystore', keystore,
               '-alias', os.environ['HORIZON_ANDROID_KEY_ALIAS'],
               '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD',
           ])
@@ -255,7 +261,10 @@ jobs:
           python3 - <<'PY'
           import os, re, subprocess
           from pathlib import Path
-          expected = os.environ['EXPECTED_APK_CERT_SHA256']
+          expected = os.environ.get('EXPECTED_APK_CERT_SHA256', '')
+          if not expected:
+              print('No release identity to check against; skipping the certificate comparison', flush=True)
+              raise SystemExit(0)
           apk = Path('.local/android/apk') / os.environ['ABI'] / 'horizon-android-public.apk'
           signer = Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0/lib/apksigner.jar'
           output = subprocess.check_output(['java', '-jar', str(signer), 'verify', '--verbose', '--print-certs', str(apk)], text=True)

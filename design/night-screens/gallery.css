@@ -408,6 +408,11 @@ input {
   padding: 14px 12px 12px;
   background: color-mix(in srgb, var(--night-card) 100%, transparent);
   border-right: 1px solid var(--night-stroke);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.side::-webkit-scrollbar {
+  display: none;
 }
 .side .foot {
   margin-top: auto;
@@ -510,7 +515,18 @@ input {
 }
 .side-row[aria-current="true"] .plate-bg {
   opacity: 1;
-  box-shadow: inset 0 0 0 1px var(--night-stroke);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--night-accent) 55%, transparent);
+}
+.side-row[aria-current="true"]::after {
+  /* The rail's spine: the open section is marked at the edge as well as by its plate. */
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--night-accent);
 }
 .side-row .text {
   position: relative;
@@ -998,8 +1014,11 @@ input {
   background: color-mix(in srgb, var(--night-card-hi) 60%, transparent);
 }
 .segmented button[aria-pressed="true"] {
-  background: var(--night-ink);
-  color: var(--night-page);
+  /* The one thumb in the launcher: the accent, inset from the track on every side, so a tab
+     reads as a switch rather than as two abutting plates. */
+  background: var(--night-accent);
+  color: var(--night-on-accent);
+  font-weight: 600;
 }
 
 .chips {
@@ -1127,12 +1146,19 @@ input {
   font-weight: 400;
   color: var(--night-muted);
 }
+.tab-pill {
+  border-radius: 999px;
+}
+.tab-pill::before {
+  border-radius: 999px;
+}
 .tab-pill[aria-selected="true"] {
   color: var(--night-ink);
 }
 .tab-pill[aria-selected="true"]::before {
   opacity: 1;
-  box-shadow: inset 0 0 0 1px var(--night-stroke);
+  background: color-mix(in srgb, var(--night-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--night-accent) 55%, transparent);
 }
 .tab-pill[aria-selected="true"] b {
   color: var(--night-ink-soft);

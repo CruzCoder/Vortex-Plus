@@ -20,6 +20,12 @@ on:
       - 'mods/**'
       - 'third_party/**'
       - 'wallpapers/**'
+      # The design system is what the launcher's chrome is drawn from, so a change to it is a
+      # change to the APK: the gallery, its tokens and the build note all ship with it.
+      - 'design/night-screens/**'
+      - 'crates/horizon-theme/**'
+      - 'docs/design-system.md'
+      - 'docs/vortex-plus-build.md'
       - '.github/workflows/vortex-plus.yml'
   workflow_dispatch:
     inputs:

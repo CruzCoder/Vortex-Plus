@@ -3,7 +3,7 @@ run-name: Vortex+ Debug · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/fb376e26-vortex-plus, arena/vortex-debug]
+    branches: [android, arena/vortex-debug]
     paths:
       - 'crates/**'
       - 'Cargo.toml'

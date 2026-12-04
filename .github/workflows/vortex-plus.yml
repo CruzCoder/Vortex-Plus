@@ -170,24 +170,19 @@ jobs:
           ])
           expected = hashlib.sha256(cert).hexdigest()
           tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0'
-          runs = json.loads(subprocess.check_output([
-              'gh', 'run', 'list', '--workflow', 'vortex-plus.yml', '--status', 'success',
-              '--limit', '50', '--json', 'databaseId',
-          ], text=True))
           with tempfile.TemporaryDirectory() as directory:
-              previous = None
-              for run in runs:
-                  result = subprocess.run([
-                      'gh', 'run', 'download', str(run['databaseId']), '--pattern',
-                      'vortex-plus-*-arm64-v8a', '--dir', directory,
-                  ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                  apks = list(Path(directory).rglob('*.apk'))
-                  if result.returncode == 0 and len(apks) == 1:
-                      previous = apks[0]
-                      print(f"Comparing against successful run {run['databaseId']}", flush=True)
-                      break
-              if previous is None:
-                  raise SystemExit('No previous successful ARM64 APK artifact available for update verification')
+              # The previous public build is the newest published APK, whichever name this
+              # workflow and its assets had when it was built: the release's own files, so a
+              # rename cannot hide the identity the update has to match.
+              subprocess.run([
+                  'gh', 'release', 'download', '--repo', os.environ['GITHUB_REPOSITORY'],
+                  '--pattern', '*64Bit*.apk', '--dir', directory,
+              ], check=False)
+              apks = sorted(Path(directory).rglob('*.apk'))
+              if len(apks) != 1:
+                  raise SystemExit('No published ARM64 APK to verify the update signing identity against')
+              previous = apks[0]
+              print(f'Comparing against the published {previous.name}', flush=True)
               output = subprocess.check_output([
                   'java', '-jar', str(tools / 'lib/apksigner.jar'), 'verify', '--print-certs', str(previous),
               ], text=True)

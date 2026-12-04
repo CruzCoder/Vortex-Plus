@@ -122,7 +122,9 @@ Geist (400, 500, 600) and Geist Mono (400), bundled under the SIL Open Font Lice
   other cells are quiet text in `muted` separated by hairlines.
 - **Navigation**: the launcher's pages run down the right edge as one glass plate with an accent
   spine, a pill that slides to the open page, an accent icon chip on that pill and quiet chips
-  on the rest, at `label` size. The page's own title and its accent rule sit above the sheet. Game
+  on the rest, at `label` size. The page's own title and its accent rule sit above the sheet,
+  and a page opens with no note of its own: the status toast shows a message once, when it is
+  raised, and leaves after four seconds. Game
   menus keep their sidebar layout (it suits a controller), but as a plain column of text items
   under the mark, with no panel tint and no border: the current one `ink` on a soft pill that
   slides to it.

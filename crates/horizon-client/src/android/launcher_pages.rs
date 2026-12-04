@@ -1868,8 +1868,10 @@ impl Launcher {
             None
         };
         let (w, full_h) = (ui.w, ui.h);
-        // Leave room for the navigation dock in all page layouts and scroll calculations.
-        let h = (full_h - 54.0).max(210.0);
+        // The dock is a column on the right, not a bar at the foot, so the whole height is the
+        // page's: the old 54 dp reserve left a blank strip under every page and pushed the
+        // home band up off the bottom.
+        let h = full_h;
         ui.h = h;
         self.draw_scene_background(&mut ui, w, full_h);
         let header_right = w - DOCK_W - 16.0;
@@ -2012,9 +2014,13 @@ impl Launcher {
         // that leaves room for it under the header and above the band sets the size. Bigger UI
         // scales (a wider dock, a taller band) shrink the column and the skin with it, which is
         // what keeps the home readable on a phone instead of the model swallowing the screen.
+        // The band at the foot is three rows and their gutters tall (the Play card is taller than
+        // the pills), and the character stops above it: no overlap at any density.
+        let band_scale = (h / 460.0).clamp(0.82, 1.18);
+        let band_h = (30.0 * band_scale).round() * 2.0 + (40.0 * band_scale).round() + 12.0 + 10.0;
         let scene_y = 84.0;
-        let scene_h = (h - scene_y - 158.0).max(120.0);
-        let scene_from_w = (w * 0.36).clamp(150.0, (w - DOCK_W - 40.0).max(150.0)).min(520.0);
+        let scene_h = (h - scene_y - band_h - 8.0).max(120.0);
+        let scene_from_w = (w * 0.36).clamp(150.0, (w - DOCK_W - 40.0).max(150.0)).min(420.0);
         let scene_to_w = (w * 0.2).clamp(120.0, 250.0);
         let scene_mid = w * 0.5;
         let scene_left = (content_x - 12.0) * 0.5;
@@ -2235,24 +2241,35 @@ impl Launcher {
                 let label = if is_launching { "Launching..." } else if installed {
                     "Play Minecraft 26.3"
                 } else if self.error.is_some() { "Retry installation" } else { "Download Minecraft 26.3" };
-                // Home's band: one row of small controls, then Play, then the bottom line.
-                let band_w = (w - DOCK_W - 36.0).max(300.0);
+                // Home's band: one row of small controls, then Play, then the bottom line, in one
+                // scaled grid. The gutters are the gaps between the rows, so the three rows fill
+                // the screen's foot exactly instead of leaving a strip under the last one.
+                // The band's three columns end where the dock's own grid starts, so nothing of
+                // the band sits under a dock pill (the two overlapped on a phone).
                 let band_x = 12.0;
-                let step_w = (band_w - 12.0) / 3.0;
-                let row1_y = h - 152.0;
-                let row3_y = h - 70.0;
+                let band_w = (w - DOCK_W - 24.0).max(280.0);
+                let gap = 6.0;
+                let band_s = (h / 460.0).clamp(0.82, 1.18);
+                let btn_h = (30.0 * band_s).round();
+                let play_h = (40.0 * band_s).round();
+                let step_w = (band_w - gap * 2.0) / 3.0;
+                let row1_y = h - 10.0 - btn_h * 2.0 - play_h - gap * 2.0;
+                let play_y = row1_y + btn_h + gap;
+                let row3_y = play_y + play_h + gap;
                 let play_w = (w * 0.34).clamp(210.0, 310.0);
-                // Home centres Play under the character, in the clear middle of the screen.
                 let play_rect = if page == Page::Play {
                     let pw = play_w.min((w - DOCK_W - 40.0).max(180.0)).max(step_w);
-                    [(w - DOCK_W) * 0.5 - pw * 0.5, h - 110.0, pw, 36.0]
+                    [band_x + (band_w - pw) * 0.5, play_y, pw, play_h]
                 } else {
                     [(w - play_w).max(content_x + 16.0), h - 46.0, play_w.min(w - content_x - 22.0).max(120.0), 40.0]
                 };
                 ui.rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, my3_surface_high());
                 ui.stroke_rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, 1.2, my3_border());
-                ui.icon(Icon::Play, play_rect[0] + 16.0, play_rect[1] + 12.0, 16.0, my3_text());
-                ui.centered_fit(Face::SemiBold, 14.0, [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
+                let play_icon = (play_rect[3] * 0.4).clamp(14.0, 19.0);
+                ui.icon(Icon::Play, play_rect[0] + 16.0,
+                    play_rect[1] + (play_rect[3] - play_icon) * 0.5, play_icon, my3_text());
+                ui.centered_fit(Face::SemiBold, (play_rect[3] * 0.35).clamp(12.5, 16.0),
+                    [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
                 // Everything under the character is one tidy band across the bottom of the
                 // screen: a row of three small controls (Touch layout, Profile, gyroscope),
@@ -2263,21 +2280,23 @@ impl Launcher {
                 } else {
                     format!("Gyro {}%", self.catalog.config.scene_gyro_sensitivity)
                 };
-                button(&mut ui, &mut self.targets, [band_x, row1_y, step_w, 30.0],
+                let col = |i: f32| band_x + i * (step_w + gap);
+                button(&mut ui, &mut self.targets, [col(0.0), row1_y, step_w, btn_h],
                     "Touch layout", Action::OpenControlEditor, false);
-                button(&mut ui, &mut self.targets, [band_x + step_w + 6.0, row1_y, step_w, 30.0],
+                button(&mut ui, &mut self.targets, [col(1.0), row1_y, step_w, btn_h],
                     &format!("Profile {}", self.catalog.config.profile + 1), Action::Profile, false);
-                ui.rounded(band_x + (step_w + 6.0) * 2.0, row1_y, step_w, 30.0, 10.0, my3_surface());
-                ui.border(band_x + (step_w + 6.0) * 2.0, row1_y, step_w, 30.0, 10.0, my3_border());
-                let gyro_x = band_x + (step_w + 6.0) * 2.0;
-                button(&mut ui, &mut self.targets, [gyro_x + 3.0, row1_y + 2.0, 28.0, 26.0],
+                ui.rounded(col(2.0), row1_y, step_w, btn_h, 10.0, my3_surface());
+                ui.border(col(2.0), row1_y, step_w, btn_h, 10.0, my3_border());
+                let gyro_x = col(2.0);
+                let pad = 2.0;
+                button(&mut ui, &mut self.targets, [gyro_x + 3.0, row1_y + pad, 28.0, btn_h - 4.0],
                     "−", Action::SceneGyro(-1), false);
-                button(&mut ui, &mut self.targets, [gyro_x + step_w - 31.0, row1_y + 2.0, 28.0, 26.0],
+                button(&mut ui, &mut self.targets, [gyro_x + step_w - 31.0, row1_y + pad, 28.0, btn_h - 4.0],
                     "+", Action::SceneGyro(1), false);
                 ui.centered_fit(Face::Medium, 10.5,
-                    [gyro_x + 32.0, row1_y, step_w - 64.0, 30.0], my3_text(), &percent);
+                    [gyro_x + 32.0, row1_y, step_w - 64.0, btn_h], my3_text(), &percent);
 
-                button(&mut ui, &mut self.targets, [band_x + step_w + 6.0, row3_y, step_w, 30.0],
+                button(&mut ui, &mut self.targets, [col(1.0), row3_y, step_w, btn_h],
                     &format!("Renderer: {}", self.catalog.config.renderer.label()),
                     Action::Renderer, false);
                 let keep_on = self.catalog.config.screen.keep_screen_on;
@@ -2286,7 +2305,7 @@ impl Launcher {
                 } else {
                     "Keep screen on"
                 };
-                button(&mut ui, &mut self.targets, [band_x, row3_y, step_w, 30.0],
+                button(&mut ui, &mut self.targets, [col(0.0), row3_y, step_w, btn_h],
                     keep_label, Action::KeepScreenOn, keep_on);
                 let dp_on = self.discord_presence_enabled;
                 let dp_label = if dp_on {
@@ -2294,7 +2313,7 @@ impl Launcher {
                 } else {
                     "Enable Discord Rich Presence"
                 };
-                button(&mut ui, &mut self.targets, [band_x + (step_w + 6.0) * 2.0, row3_y, step_w, 30.0],
+                button(&mut ui, &mut self.targets, [col(2.0), row3_y, step_w, btn_h],
                     dp_label, Action::ToggleDiscordPresence, dp_on);
             }
         } else if page == Page::Skins {

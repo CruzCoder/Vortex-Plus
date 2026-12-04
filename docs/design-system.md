@@ -117,10 +117,12 @@ Geist (400, 500, 600) and Geist Mono (400), bundled under the SIL Open Font Lice
   `move`.
 - **Slider**: a 2 px `rule` track, the filled part `ink`, a 14 px `ink` knob. The value is
   written in mono beside the label, not on the track.
-- **Segmented control / tabs**: a `plate_soft` pill; the selected segment is an `ink` pill with
-  `page` text that slides over `move`.
-- **Navigation**: text only. Launcher: a top bar with the mark and "Horizon" on the left and
-  the pages on the right, `label` size, `muted`, the current one `ink` on a soft pill. Game
+- **Segmented control / tabs**: one capsule track in `plate_soft` with a 1 px `rule` edge; the
+  selected segment is an accent pill inset on every side, so it reads as a switch, and the
+  other cells are quiet text in `muted` separated by hairlines.
+- **Navigation**: the launcher's pages run down the right edge as one glass plate with an accent
+  spine, a pill that slides to the open page, an accent icon chip on that pill and quiet chips
+  on the rest, at `label` size. The page's own title and its accent rule sit above the sheet. Game
   menus keep their sidebar layout (it suits a controller), but as a plain column of text items
   under the mark, with no panel tint and no border: the current one `ink` on a soft pill that
   slides to it.

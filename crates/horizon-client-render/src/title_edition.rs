@@ -26,7 +26,7 @@ const FACE_TOP: usize = 4;
 const EXTRUSION: usize = 8;
 const OUTLINE: usize = 3;
 /// The face-to-face spacing between letters: seven glyphs read "VORTEX+".
-const LETTER_GAP: usize = 4;
+const LETTER_GAP: usize = 5;
 /// The new glyphs' face width: "VORTEX+" then spans "JAVA"'s columns, so
 /// "EDITION" stays where it is and the banner stays centred.
 const GLYPH_WIDTH: usize = 24;

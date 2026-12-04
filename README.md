@@ -64,7 +64,7 @@
 
 | **Shader Packs** | **Content Library** |
 | :---: | :---: |
-| ![Shader packs: Volt and Modrinth catalogs](docs/media/vortex-plus/shader-packs.jpg) | ![Installed content: mods, packs and shaders](docs/media/vortex-plus/content-library.jpg) |
+| ![Shader packs: Vortex and Modrinth catalogs](docs/media/vortex-plus/shader-packs.jpg) | ![Installed content: mods, packs and shaders](docs/media/vortex-plus/content-library.jpg) |
 
 | **Skins & Capes Studio** | **Settings** |
 | :---: | :---: |
@@ -79,7 +79,7 @@
 - 🔄 **In-app updater**: checks GitHub releases on start, downloads in the background, shows the changelog and installs the APK.
 - ⚡ **Performance**: uncapped frame rate up to 260 FPS, battery-saver VSync mode, resolution scaling 25–100 %, fast chunk uploads, cave and entity culling.
 - 🎮 **Touch controls**: four control styles including MCPE Bedrock, dynamic floating joystick, the Vortex+ Control Hub and a full on-screen layout editor with opacity and sizing.
-- 🎬 **Screen recorder**: 240p–1440p × 30–165 FPS, microphone / in-game / no audio, raw gameplay (HUD hidden) or with controls, straight into `Movies/VoltPlus`.
+- 🎬 **Screen recorder**: 240p–1440p × 30–165 FPS, microphone / in-game / no audio, raw gameplay (HUD hidden) or with controls, straight into `Movies/VortexPlus`.
 - 🌐 **Java multiplayer**: direct connections to Java Edition servers and LAN worlds, online or offline mode.
 
 ---

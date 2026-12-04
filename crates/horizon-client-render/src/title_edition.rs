@@ -1,9 +1,9 @@
-//! "VOLT+ EDITION" under the classic title screen's logo.
+//! "VORTEX+ EDITION" under the classic title screen's logo.
 //!
 //! Vanilla's `textures/gui/title/edition.png` reads "JAVA EDITION". Horizon
 //! never ships Mojang's art, so the banner is rebuilt at load time from the
-//! player's own texture: "EDITION" is kept column for column, and V, O, L, T
-//! and "+" are Volt Plus's own glyphs (MIT, the rectangles below), drawn the
+//! player's own texture: "EDITION" is kept column for column, and V, O, R, T,
+//! E, X and "+" are Vortex+'s own glyphs (MIT, the rectangles below), drawn the
 //! way the texture's letters are built (a face with darker sides and a light
 //! bottom edge, a dark extrusion under it, a black outline and a soft rim) in
 //! the shades sampled from the texture itself. Only vanilla 26.3's exact
@@ -25,41 +25,60 @@ const EDITION_START: usize = 204;
 const FACE_TOP: usize = 4;
 const EXTRUSION: usize = 8;
 const OUTLINE: usize = 3;
-/// The face-to-face spacing between letters: five glyphs read "VOLT+".
+/// The face-to-face spacing between letters: seven glyphs read "VORTEX+".
 const LETTER_GAP: usize = 4;
-/// The new glyphs' face width: "VOLT+" then spans "JAVA"'s columns to within
-/// a few texels, so "EDITION" stays where it is and the banner stays centred.
-const GLYPH_WIDTH: usize = 36;
+/// The new glyphs' face width: "VORTEX+" then spans "JAVA"'s columns, so
+/// "EDITION" stays where it is and the banner stays centred.
+const GLYPH_WIDTH: usize = 24;
 /// How many glyphs replace "JAVA".
-const GLYPH_COUNT: usize = 5;
+const GLYPH_COUNT: usize = 7;
 /// The first face column, as "JAVA"'s.
 const FIRST_FACE: usize = 4;
 
-/// Volt Plus's V, O, L, T and "+": face rectangles `[x0, y0, x1, y1)` in texels
-/// from the face's top-left, 36 wide and 39 tall, with 10-11 texel stems and
-/// 9-11 texel bars, stepped so the letters block up like the texture's own.
+/// Vortex+'s V, O, R, T, E, X and "+": face rectangles `[x0, y0, x1, y1)` in
+/// texels from the face's top-left, 24 wide and 39 tall, with 8 texel stems and
+/// 8-9 texel bars, stepped so the letters block up like the texture's own.
 const V: &[[usize; 4]] = &[
-    [0, 0, 12, 20],
-    [24, 0, 36, 20],
-    [8, 18, 28, 28],
-    [13, 26, 23, 39],
+    [0, 0, 8, 20],
+    [16, 0, 24, 20],
+    [5, 17, 19, 27],
+    [9, 25, 15, 39],
 ];
 const O: &[[usize; 4]] = &[
-    [0, 0, 36, 9],
-    [0, 0, 9, 39],
-    [27, 0, 36, 39],
-    [0, 30, 36, 39],
+    [0, 0, 24, 8],
+    [0, 0, 8, 39],
+    [16, 0, 24, 39],
+    [0, 31, 24, 39],
 ];
-const L: &[[usize; 4]] = &[[0, 0, 11, 39], [0, 29, 36, 39]];
-const T: &[[usize; 4]] = &[[0, 0, 36, 10], [13, 0, 23, 39]];
+const R: &[[usize; 4]] = &[
+    [0, 0, 8, 39],
+    [0, 0, 21, 8],
+    [0, 16, 21, 23],
+    [14, 0, 22, 23],
+    [10, 17, 20, 39],
+];
+const T: &[[usize; 4]] = &[[0, 0, 24, 9], [8, 0, 16, 39]];
+const E: &[[usize; 4]] = &[[0, 0, 8, 39], [0, 0, 24, 8], [0, 16, 20, 23], [0, 31, 24, 39]];
+/// The X: two diagonals stepped as the texture's strokes step.
+const X: &[[usize; 4]] = &[
+    [0, 0, 8, 7],
+    [16, 0, 24, 7],
+    [3, 7, 11, 13],
+    [13, 7, 21, 13],
+    [8, 13, 16, 26],
+    [3, 26, 11, 32],
+    [13, 26, 21, 32],
+    [0, 32, 8, 39],
+    [16, 32, 24, 39],
+];
 /// The plus: a vertical and a horizontal bar, the four corners left open so it
 /// reads as a sign rather than a box.
-const PLUS: &[[usize; 4]] = &[[14, 6, 22, 33], [4, 14, 32, 25]];
+const PLUS: &[[usize; 4]] = &[[9, 4, 15, 35], [2, 13, 22, 20]];
 
 /// The glyphs in banner order.
-const GLYPHS: [&[[usize; 4]]; GLYPH_COUNT] = [V, O, L, T, PLUS];
+const GLYPHS: [&[[usize; 4]]; GLYPH_COUNT] = [V, O, R, T, E, X, PLUS];
 
-/// The banner rebuilt to read "VOLT+ EDITION", or `None` when the texture is
+/// The banner rebuilt to read "VORTEX+ EDITION", or `None` when the texture is
 /// not vanilla's (a resource pack's own).
 pub fn volt_edition(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
     (fingerprint(width, height, pixels) == VANILLA).then(|| compose(pixels))
@@ -268,7 +287,7 @@ fn soften_edges(out: &mut [u8], soft: Rgba) {
     }
 }
 
-/// "VOLT+" in place of "JAVA"; `pixels` is a 512x64 RGBA banner laid out as
+/// "VORTEX+" in place of "JAVA"; `pixels` is a 512x64 RGBA banner laid out as
 /// vanilla's.
 fn compose(pixels: &[u8]) -> Vec<u8> {
     let palette = Palette::sample(pixels);
@@ -352,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn volt_replaces_java_and_edition_is_untouched() {
+    fn vortex_replaces_java_and_edition_is_untouched() {
         let source = stand_in();
         let out = compose(&source);
         assert_eq!(out.len(), WIDTH * HEIGHT * 4);
@@ -361,7 +380,7 @@ mod tests {
             columns(&source, EDITION_START..WIDTH)
         );
         assert!(!out.as_chunks::<4>().0.contains(&[255, 0, 255, 255]));
-        // V, O, L, T and "+": their strokes are faces, their counters and gaps not.
+        // V, O, R, T, E, X and "+": their strokes are faces, their counters and gaps not.
         let lit = |x: usize, y: usize| lum(pixel(&out, x, y)) >= 100;
         let glyph = |i: usize, x: usize, y: usize| {
             lit(
@@ -374,20 +393,24 @@ mod tests {
                 assert!(glyph(i, (x0 + x1) / 2, (y0 + y1) / 2), "glyph {i}");
             }
         }
-        assert!(!glyph(0, 18, 2), "V's open mouth");
-        assert!(!glyph(1, 18, 19), "O's counter");
-        assert!(!glyph(2, 30, 5), "L's open top right");
+        assert!(!glyph(0, 12, 2), "V's open mouth");
+        assert!(!glyph(1, 12, 19), "O's counter");
+        // R: its bowl is a pocket, its leg carries on under the bowl.
+        assert!(!glyph(2, 10, 12), "R's bowl pocket");
+        assert!(glyph(2, 12, 34), "R's leg");
         assert!(!glyph(3, 2, 30), "T's open under the bar");
-        assert!(!glyph(4, 5, 5), "the plus keeps its corners open");
+        assert!(!glyph(4, 22, 8), "E's open top right");
+        assert!(!glyph(5, 12, 10), "X's open middle");
+        assert!(!glyph(6, 4, 4), "the plus keeps its corners open");
         assert_soft_rim(&out);
         // Nothing below the 14 GUI rows vanilla draws.
         assert!(out[WIDTH * 55 * 4..].iter().all(|&b| b == 0));
-        // Centred: "VOLT+" spans "JAVA"'s columns to within a few texels.
+        // Centred: "VORTEX+" spans "JAVA"'s columns to within a few texels.
         let used = |x: usize| (0..HEIGHT).any(|y| pixel(&out, x, y)[3] > 0);
         let last = (0..EDITION_START).rev().find(|&x| used(x)).unwrap();
         assert!(
             used(FIRST_FACE) && (199..EDITION_START).contains(&last),
-            "VOLT+ ends at {last}"
+            "VORTEX+ ends at {last}"
         );
     }
 

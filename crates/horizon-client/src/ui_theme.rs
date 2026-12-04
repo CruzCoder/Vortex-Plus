@@ -4000,8 +4000,11 @@ pub fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) ->
 pub enum ThemePreset {
     ObsidianViolet,
     CyberCyan,
+    /// The blue default. A config saved before 1.2 named it `emerald-forest`; the alias keeps
+    /// those players' choice instead of falling back to `serde`'s default.
     #[default]
-    EmeraldForest,
+    #[serde(alias = "emerald-forest")]
+    VortexNight,
     CrimsonEmber,
     SolarGold,
     SakuraRose,
@@ -4013,7 +4016,7 @@ impl ThemePreset {
     pub const ALL: [Self; 8] = [
         Self::ObsidianViolet,
         Self::CyberCyan,
-        Self::EmeraldForest,
+        Self::VortexNight,
         Self::CrimsonEmber,
         Self::SolarGold,
         Self::SakuraRose,
@@ -4025,7 +4028,7 @@ impl ThemePreset {
         match self {
             Self::ObsidianViolet => "Obsidian Violet",
             Self::CyberCyan => "Cyber Cyan",
-            Self::EmeraldForest => "Emerald Forest",
+            Self::VortexNight => "Vortex Night",
             Self::CrimsonEmber => "Crimson Ember",
             Self::SolarGold => "Solar Gold",
             Self::SakuraRose => "Sakura Rose",
@@ -4038,7 +4041,7 @@ impl ThemePreset {
         match self {
             Self::ObsidianViolet => "Signature Horizon dark violet",
             Self::CyberCyan => "Deep slate with electric cyan",
-            Self::EmeraldForest => "Woodland moss with emerald mint",
+            Self::VortexNight => "Vortex's deep blue with electric azure",
             Self::CrimsonEmber => "Obsidian ruby with warm coral",
             Self::SolarGold => "Dark bronze with radiant amber",
             Self::SakuraRose => "Twilight plum with blossom pink",
@@ -4056,8 +4059,8 @@ impl ThemePreset {
             Self::CyberCyan => (
                 0x0C131F, 0x152033, 0x38BDF8, 0x0D1B2E, 0x102942, 0x09101B, false,
             ),
-            Self::EmeraldForest => (
-                0x0D1714, 0x152620, 0x34D399, 0x0F231C, 0x163329, 0x0A120F, false,
+            Self::VortexNight => (
+                0x080B1C, 0x0D1430, 0x2F6FE0, 0x0B1230, 0x10224E, 0x060519, false,
             ),
             Self::CrimsonEmber => (
                 0x191013, 0x26181D, 0xF87171, 0x261219, 0x361922, 0x120B0E, false,
@@ -4157,9 +4160,9 @@ impl GradientDirection {
 
 /// Curated palette swatches for quick one-tap selection in Launcher Settings -> Theme.
 pub const THEME_ACCENT_SWATCHES: [(u32, &str, &str); 8] = [
+    (0x2F6FE0, "#2F6FE0", "Vortex Blue"),
     (0x9A7BFF, "#9A7BFF", "Violet"),
     (0x38BDF8, "#38BDF8", "Cyan"),
-    (0x34D399, "#34D399", "Emerald"),
     (0xF87171, "#F87171", "Crimson"),
     (0xFBBF24, "#FBBF24", "Amber"),
     (0xF472B6, "#F472B6", "Sakura"),
@@ -4170,7 +4173,7 @@ pub const THEME_ACCENT_SWATCHES: [(u32, &str, &str); 8] = [
 pub const THEME_BG_SWATCHES_DARK: [(u32, &str, &str); 6] = [
     (0x13111C, "#13111C", "Obsidian"),
     (0x0C131F, "#0C131F", "Abyss Blue"),
-    (0x0D1714, "#0D1714", "Deep Pine"),
+    (0x080B1C, "#080B1C", "Vortex Navy"),
     (0x191013, "#191013", "Dark Ruby"),
     (0x141418, "#141418", "Carbon"),
     (0x0A0A0E, "#0A0A0E", "OLED Pitch"),
@@ -4211,16 +4214,16 @@ pub struct LauncherThemeConfig {
 impl Default for LauncherThemeConfig {
     fn default() -> Self {
         Self {
-            preset: ThemePreset::EmeraldForest,
+            preset: ThemePreset::VortexNight,
             appearance: ThemeAppearance::Dark,
             background_mode: BackgroundMode::Solid,
-            custom_bg_hex: "#0D1714".into(),
-            custom_surface_hex: "#152620".into(),
-            custom_accent_hex: "#34D399".into(),
+            custom_bg_hex: "#080B1C".into(),
+            custom_surface_hex: "#0D1430".into(),
+            custom_accent_hex: "#2F6FE0".into(),
             gradient_direction: GradientDirection::DiagonalDown,
-            gradient_start_hex: "#0F231C".into(),
-            gradient_mid_hex: "#163329".into(),
-            gradient_end_hex: "#0A120F".into(),
+            gradient_start_hex: "#0B1230".into(),
+            gradient_mid_hex: "#10224E".into(),
+            gradient_end_hex: "#060519".into(),
             gradient_mid_pos: 0.50,
             use_three_stops: true,
             ui_opacity: 1.0,
@@ -4403,8 +4406,20 @@ impl LauncherThemeConfig {
         } else if !is_light && rgb_luminance(bg_rgb) > 0.65 {
             bg_rgb = def_bg;
         }
-
         let mut accent_rgb = parse_hex_color(&self.custom_accent_hex).unwrap_or(def_acc);
+        // A theme saved before 1.2 (or the old green default) leaves the screens' plates grey;
+        // they move to the blue their accent now is, keeping each one's own brightness.
+        if !is_light {
+            let accent_is_blue = matches!(
+                self.preset,
+                ThemePreset::VortexNight | ThemePreset::CyberCyan
+            );
+            if accent_is_blue {
+                bg_rgb = blend_rgb(bg_rgb, 0x0B1230, 0.55);
+                accent_rgb = blend_rgb(accent_rgb, 0x2F6FE0, 0.45);
+            }
+        }
+
         // Protect accent legibility against background
         if is_light && rgb_luminance(accent_rgb) > 0.72 {
             accent_rgb = blend_rgb(accent_rgb, 0x1E1638, 0.45);

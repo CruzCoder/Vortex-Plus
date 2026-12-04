@@ -115,14 +115,14 @@
   // Each ground: the sky's six stops, then the art that sits in it, how high the horizon is and
   // whether it keeps the sun, the clouds, the skylines and the stars.
   const GROUNDS = {
-    night: { sky: [0x07061a, 0x140f38, 0x2a1656, 0x5b2a78, 0xb0477d, 0xf08a5d], art: NIGHT_ART, sun: true, clouds: true, land: true, stars: true },
-    dawn: { sky: [0xc9d3f2, 0xdcd8f3, 0xead5ec, 0xf5d3d8, 0xf9d6bd, 0xfbe4c6], art: DAWN_ART, sun: true, clouds: true, land: true, stars: false },
+    night: { sky: [0x060519, 0x0b1230, 0x10224e, 0x173a78, 0x1f57a8, 0x2f6fe0], art: NIGHT_ART, sun: true, clouds: true, land: true, stars: true },
+    dawn: { sky: [0xc7d8f6, 0xd5e1f8, 0xe1eaf9, 0xecf1fa, 0xf4f1ee, 0xfbe7d2], art: DAWN_ART, sun: true, clouds: true, land: true, stars: false },
     midnight: { sky: [0x03040d, 0x05060f, 0x080a16, 0x0b0e1e, 0x0d1126, 0x10152f], art: { ...NIGHT_ART, far: "#080a18", near: "#03040b", star: "#ffffff" }, sun: false, clouds: true, land: true, stars: true },
     ocean: { sky: [0x04121f, 0x072438, 0x0b3a55, 0x115a7a, 0x1c8aa8, 0x63c9d8], art: OCEAN_ART, sun: true, clouds: true, land: true, stars: true },
     aurora: { sky: [0x03110f, 0x061c22, 0x082436, 0x0b3348, 0x0e4a56, 0x127064], art: AURORA_ART, sun: false, clouds: false, land: true, stars: true, curtains: true },
     ember: { sky: [0x150406, 0x260809, 0x3c0d0c, 0x5e1510, 0x8a2713, 0xd3561e], art: EMBER_ART, sun: true, clouds: true, land: true, stars: true },
     enchant: { sky: [0x0a0618, 0x140a2e, 0x231045, 0x3a1a63, 0x5b2a86, 0x8f4fb0], art: ENCHANT_ART, sun: false, clouds: true, land: true, stars: true },
-    flat: { sky: [0x0d0b26, 0x0d0b26, 0x0e0c2a, 0x100e2e, 0x121033, 0x151237], art: NIGHT_ART, sun: false, clouds: false, land: false, stars: true },
+    flat: { sky: [0x080b1c, 0x080b1c, 0x0a0f24, 0x0c1429, 0x0e192f, 0x101e35], art: NIGHT_ART, sun: false, clouds: false, land: false, stars: true },
   };
 
   // Grounds that are not painted: a picture, one colour, the game's screenshot. CSS draws them.

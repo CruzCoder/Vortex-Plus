@@ -244,7 +244,7 @@ pub struct Audio {
     pub stopped: std::collections::BTreeMap<String, u32>,
     /// The volume sliders' `SoundPreviewHandler`.
     preview: crate::sound_preview::SoundPreview,
-    /// Selective sound muffling settings (Volt+ Extras Extreme Sound Muffler).
+    /// Selective sound muffling settings (Vortex+ Extras Extreme Sound Muffler).
     pub muffle: crate::volt_extras_cfg::SoundMufflerConfig,
     /// `SoundEngine.lastSeenDevices`: the system default output last seen.
     #[cfg(feature = "audio")]

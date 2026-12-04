@@ -68,17 +68,17 @@ pub struct TouchUi {
     pub music_search_tab: bool,
     /// Whether the in-game Music search field is currently focused for Android OSK input.
     pub music_editing_search: bool,
-    /// Built-in Volt+ Extras mods state (all 84 built-in client mods).
+    /// Built-in Vortex+ Extras mods state (all 84 built-in client mods).
     pub volt_extras: crate::extras::VoltExtras,
-    /// Which Volt+ Extras mod (`0..84`) is currently opened for per-mod configuration (`None` = list).
+    /// Which Vortex+ Extras mod (`0..84`) is currently opened for per-mod configuration (`None` = list).
     pub volt_extras_config_mod: Option<u8>,
-    /// Active Volt+ Extras category filter tab (`0=All, 1=PvP, 2=HUD, 3=Camera, 4=World, 5=Utility`).
+    /// Active Vortex+ Extras category filter tab (`0=All, 1=PvP, 2=HUD, 3=Camera, 4=World, 5=Utility`).
     pub volt_extras_cat: u8,
-    /// Search query inside Volt+ Extras Control Hub tab.
+    /// Search query inside Vortex+ Extras Control Hub tab.
     pub volt_extras_search: String,
-    /// Whether the Volt+ Extras search bar is focused for typing / Android OSK.
+    /// Whether the Vortex+ Extras search bar is focused for typing / Android OSK.
     pub volt_extras_search_focused: bool,
-    /// Volt+ Extras enabled filter (`0=All, 1=Enabled, 2=Disabled`).
+    /// Vortex+ Extras enabled filter (`0=All, 1=Enabled, 2=Disabled`).
     pub volt_extras_filter: u8,
     /// When true, sort enabled mods to the top of the list.
     pub volt_extras_sort_enabled: bool,
@@ -854,7 +854,7 @@ impl TouchUi {
         Some(tok.to_owned())
     }
 
-    /// Captures a physical or soft-keyboard `KeyCode` when a Volt+ Extras mod keybind picker is open.
+    /// Captures a physical or soft-keyboard `KeyCode` when a Vortex+ Extras mod keybind picker is open.
     pub fn capture_volt_key_picker_key(&mut self, code: KeyCode) -> Option<crate::extras::VoltExtras> {
         let (mod_id, is_use, _) = self.volt_key_picker?;
         if code == KeyCode::Escape {
@@ -867,7 +867,7 @@ impl TouchUi {
         Some(self.volt_extras.clone())
     }
 
-    /// Captures a typed character from the Android soft keyboard when a Volt+ Extras mod keybind picker is open.
+    /// Captures a typed character from the Android soft keyboard when a Vortex+ Extras mod keybind picker is open.
     pub fn capture_volt_key_picker_text(&mut self, text: &str) -> Option<crate::extras::VoltExtras> {
         let (mod_id, is_use, _) = self.volt_key_picker?;
         let ch = text.chars().find(|c| !c.is_control())?;
@@ -1306,7 +1306,7 @@ const COLOR_SWATCHES: [(u32, &str); 8] = [
     (crate::ui_theme::color::hex(0x9A7BFF, 235), "Violet"),
     (crate::ui_theme::color::hex(0xD0BCFF, 235), "Lavender"),
     (crate::ui_theme::color::hex(0x38BDF8, 235), "Cyan"),
-    (crate::ui_theme::color::hex(0x34D399, 235), "Emerald"),
+    (crate::ui_theme::color::hex(0x2F6FE0, 235), "Vortex Blue"),
     (crate::ui_theme::color::hex(0xFBBF24, 235), "Amber"),
     (crate::ui_theme::color::hex(0xF87171, 235), "Crimson"),
     (crate::ui_theme::color::hex(0xF4EFFA, 235), "Snow"),
@@ -2422,7 +2422,7 @@ impl TouchUi {
             }
         }
 
-        // 0a. If Volt+ Extras Mod Keybind Picker Modal is open:
+        // 0a. If Vortex+ Extras Mod Keybind Picker Modal is open:
         if let Some((mod_id, is_use, step)) = self.volt_key_picker {
             use crate::touch::PickerStep;
             if let Some((drag_id, last_x, mut moved)) = self.custom_kb_drag
@@ -3135,7 +3135,7 @@ impl TouchUi {
             return Some(InGameMenuAction::Close);
         }
 
-        // 3. Main Horizon Control Hub Dialog (Option 2 Volt Graphics Sidebar + Panel)
+        // 3. Main Horizon Control Hub Dialog (Vortex sidebar + panel)
         let sb_rects = hub_sidebar_rects(dx, dy, dw, dh, side_w);
         if phase == TouchPhase::Started {
             if !inside([dx, dy, dw, dh])
@@ -4052,7 +4052,7 @@ impl TouchUi {
                     1.6,
                     color::with_alpha(accent, bubble_alpha),
                 );
-                // Branded Volt+ "V+" floating trigger (white letters on black)
+                // Branded Vortex+ "V+" floating trigger (white letters on black)
                 ui.centered_fit(
                     Face::SemiBold,
                     font_sz,
@@ -4094,13 +4094,13 @@ impl TouchUi {
         ui.fill(dx + side_w, dy + 47.0, dw - side_w, 1.0, border_c);
         ui.stroke_rounded(dx, dy, dw, dh, 18.0, 1.4, border_c);
 
-        // Sidebar Brand Header: Volt+ Icon + "Volt+" + "Control Hub"
+        // Sidebar Brand Header: Vortex+ Icon + "Vortex+" + "Control Hub"
         let brand_x = dx + 12.0;
         let brand_y = dy + 10.0;
         ui.rounded(brand_x, brand_y + 2.0, 22.0, 22.0, 6.0, accent);
         ui.fill(brand_x + 2.0, brand_y + 2.0, 18.0, 1.0, accent_edge);
         ui.icon(Icon::HorizonLogo, brand_x + 4.0, brand_y + 6.0, 14.0, accent_fg);
-        ui.text(Face::SemiBold, 12.2, brand_x + 28.0, brand_y, text_c, "Volt+");
+        ui.text(Face::SemiBold, 12.2, brand_x + 28.0, brand_y, text_c, "Vortex+");
         ui.text(Face::Regular, 9.2, brand_x + 28.0, brand_y + 15.0, muted_c, "Control Hub");
 
         // Quick Controls Studio Launch Pill in Sidebar
@@ -4117,7 +4117,7 @@ impl TouchUi {
             "Customize HUD",
         );
 
-        // 10 Category Tabs in Sidebar (Volt Graphics rounded plates + crisp active outline)
+        // 10 Category Tabs in Sidebar (Vortex rounded plates + crisp active outline)
         let tabs: [(Icon, &str); 10] = [
             (Icon::HorizonLogo, "Recommended"),
             (Icon::Gamepad, "Controls"),
@@ -4128,7 +4128,7 @@ impl TouchUi {
             (Icon::Play, "Replay"),
             (Icon::Settings, "Overlay"),
             (Icon::Music, "Music"),
-            (Icon::Mods, "Volt+ Extras"),
+            (Icon::Mods, "Vortex+ Extras"),
         ];
         for (ti, (ic, lbl)) in tabs.iter().enumerate() {
             let active = self.hub_tab == ti as u8;
@@ -4157,7 +4157,7 @@ impl TouchUi {
             );
         }
 
-        // Bottom-left Purple "Done" Button (matching Option 2 & Volt Graphics)
+        // Bottom-left Purple "Done" Button (Vortex style)
         let db = sb_rects.done_btn;
         ui.rounded(db[0], db[1], db[2], db[3], 9.0, accent);
         ui.fill(db[0] + 4.0, db[1], (db[2] - 8.0).max(8.0), 1.2, accent_edge);
@@ -6356,7 +6356,7 @@ impl TouchUi {
                         cx,
                         body_y,
                         muted_c,
-                        &format!("VOLT+ EXTRAS  •  {active_cnt} / {} ACTIVE", crate::extras::VOLT_MOD_COUNT),
+                        &format!("VORTEX+ EXTRAS  •  {active_cnt} / {} ACTIVE", crate::extras::VOLT_MOD_COUNT),
                     );
                     ui.text(
                         Face::Regular,
@@ -6832,7 +6832,7 @@ impl TouchUi {
             }
         }
 
-        // Volt+ Extras Waypoint Manager Sub-Modal
+        // Vortex+ Extras Waypoint Manager Sub-Modal
         if self.volt_waypoint_manager {
             ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 205));
             let mdw = (w - 24.0).clamp(310.0, 540.0);
@@ -6959,7 +6959,7 @@ impl TouchUi {
             );
         }
 
-        // Volt+ Extras Block Outline Color Customizer Sub-Modal
+        // Vortex+ Extras Block Outline Color Customizer Sub-Modal
         if self.volt_block_outline_color_modal {
             ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 205));
             let mdw = (w - 20.0).clamp(310.0, 560.0);
@@ -7217,7 +7217,7 @@ impl TouchUi {
             }
         }
 
-        // Volt+ Extras Mod Keybind Picker Sub-Modal (same picker UI as Controls)
+        // Vortex+ Extras Mod Keybind Picker Sub-Modal (same picker UI as Controls)
         if let Some((_mod_id, _is_use, step)) = self.volt_key_picker {
             draw_input_picker_modal(
                 &mut ui,

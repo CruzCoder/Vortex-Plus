@@ -1,6 +1,6 @@
-//! The launcher's night look ("Night" in `docs/design-system.md`): a pixel night sky that turns to
-//! a sunset at the bottom, plates over it only where text needs them, one violet for the main
-//! action, focus and progress, and Bricolage Grotesque (SIL OFL 1.1, `fonts/OFL-BricolageGrotesque.txt`).
+//! The launcher's night look ("Night" in `docs/design-system.md`): a pixel night sky that lifts to
+//! the brand's blue at the horizon, plates over it only where text needs them, one blue for the
+//! main action, focus and progress, and Bricolage Grotesque (SIL OFL 1.1, `fonts/OFL-BricolageGrotesque.txt`).
 //! Light players get the same look at dawn ([`DAWN`]). The game's menus don't use it.
 use crate::{step, Blocks, Step, Web};
 
@@ -74,21 +74,21 @@ pub struct Night {
 }
 
 pub const NIGHT: Night = Night {
-    sky: [0x07061a, 0x140f38, 0x2a1656, 0x5b2a78, 0xb0477d, 0xf08a5d],
-    page: 0x0e0b26,
-    side: 0x0a0820,
-    card: 0x15112e,
+    sky: [0x060519, 0x0b1230, 0x10224e, 0x173a78, 0x1f57a8, 0x2f6fe0],
+    page: 0x080b1c,
+    side: 0x060917,
+    card: 0x0d1430,
     card_alpha: 0.84,
-    card_hi: 0x231c4a,
+    card_hi: 0x16224b,
     card_hi_alpha: 0.90,
-    stroke: 0xb9acff,
-    stroke_alpha: 0.12,
-    rule_alpha: 0.10,
-    ink: 0xf4f2ff,
-    ink_soft: 0xcfc9ea,
-    muted: 0xa59fc6,
-    accent: 0x7656fa,
-    accent_hi: 0xa08cff,
+    stroke: 0x9dbeff,
+    stroke_alpha: 0.16,
+    rule_alpha: 0.12,
+    ink: 0xf2f6ff,
+    ink_soft: 0xc9d6f2,
+    muted: 0x9aaacb,
+    accent: 0x2f6fe0,
+    accent_hi: 0x74a8ff,
     on_accent: 0xffffff,
     success: 0x5fd39a,
     warn: 0xf5b45a,
@@ -96,23 +96,23 @@ pub const NIGHT: Night = Night {
     dark: true,
 };
 
-/// The light appearance: the same sky at dawn, pale blue to peach, with the night's violet.
+/// The light appearance: the same sky at dawn, pale blue to a warm horizon, with the night's blue.
 pub const DAWN: Night = Night {
-    sky: [0xc9d3f2, 0xdcd8f3, 0xead5ec, 0xf5d3d8, 0xf9d6bd, 0xfbe4c6],
-    page: 0xe9e6f6,
-    side: 0xe1ddf1,
-    card: 0xfdfcff,
-    card_alpha: 0.86,
+    sky: [0xc7d8f6, 0xd5e1f8, 0xe1eaf9, 0xecf1fa, 0xf4f1ee, 0xfbe7d2],
+    page: 0xecf1fa,
+    side: 0xe3ebf8,
+    card: 0xfdfeff,
+    card_alpha: 0.88,
     card_hi: 0xffffff,
-    card_hi_alpha: 0.94,
-    stroke: 0x3b2f78,
-    stroke_alpha: 0.12,
+    card_hi_alpha: 0.95,
+    stroke: 0x123a78,
+    stroke_alpha: 0.14,
     rule_alpha: 0.10,
-    ink: 0x1b1530,
-    ink_soft: 0x3b3354,
-    muted: 0x585071,
-    accent: 0x5b3fd6,
-    accent_hi: 0x5333c9,
+    ink: 0x0b1730,
+    ink_soft: 0x24395c,
+    muted: 0x405875,
+    accent: 0x1b52b8,
+    accent_hi: 0x15448f,
     on_accent: 0xffffff,
     success: 0x136336,
     warn: 0x7a4f00,

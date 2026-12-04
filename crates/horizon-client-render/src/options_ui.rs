@@ -1844,7 +1844,7 @@ impl Default for OptionsUi {
         }
     }
 }
-/// Volt Plus: all Volt+ Settings screens share the brighter Volt Graphics frosted slate &
+/// Vortex+: all Vortex+ Settings screens share the brighter Vortex frosted slate &
 /// violet theme (ABGR layout matching `crate::hud::rgba(r, g, b, a)`), while `Page::Main`
 /// remains classic vanilla.
 const fn volt_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
@@ -4272,7 +4272,7 @@ impl OptionsUi {
         }
     }
 
-    /// Volt Graphics chrome on Volt+ Settings sub-pages: a thin violet rule under
+    /// Vortex chrome on the Settings sub-pages: a thin blue rule under
     /// the title, a subtle white rule above the footer, and a violet rail down the left edge.
     fn draw_warm_chrome(&self, batch: &mut HudBatch, atlas: &HudAtlas) {
         let page = self.page();
@@ -7107,7 +7107,7 @@ mod tests {
                 "",
                 crate::volt_pages_ui::HorizonItem::OpenPage(Page::Extras),
             )
-            .expect("VoltHorizonUi has Extras row");
+            .expect("VortexHorizonUi has Extras row");
         assert_eq!(
             ui.click(
                 &mut s,
@@ -8006,7 +8006,7 @@ mod tests {
             .collect();
         assert!(acts.contains(&&Act::Extra(crate::extras::Item::AgentControl)));
         assert!(acts.contains(&&Act::CopyAgentDetails));
-        // Video Settings uses the unified Volt Graphics tabbed screen.
+        // Video Settings uses the unified Vortex tabbed screen.
         ui.stack = vec![Page::Main, Page::Video];
         assert_eq!(ui.page(), Page::Video);
         assert_eq!(ui.volt_video.tab, crate::volt_video_ui::VoltTab::General);

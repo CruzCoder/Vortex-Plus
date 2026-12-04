@@ -6,7 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 # The release audit pins the same clip (tools/check_android_release.py, INTRO_SHA256); re-render
 # with `python3 tools/vortex_intro.py` and update both.
-INTRO_SHA256 = 'b8be35c183041a9560451e15be89c22eb3a15d5c3aeb001f3f6fb2c0f3bfef91'
+INTRO_SHA256 = 'a086e2233d079db349b86f26f6fa1aef776602e372598ebcd1353baf8340b7a7'
 def source(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
@@ -16,7 +16,7 @@ class VoltIntroTests(unittest.TestCase):
         self.assertTrue(video.exists())
         self.assertEqual(hashlib.sha256(video.read_bytes()).hexdigest(), INTRO_SHA256)
         # The intro is drawn in code (tools/vortex_intro.py) from the block and the design system,
-        # so a re-render is expected to change the bytes; the old clip's hash pinned Volt Plus's.
+        # so a re-render is expected to change the bytes; the old clip's hash pinned Vortex+'s.
         gradle = source('packaging/android/build.gradle')
         standalone = source('packaging/android/build_apk.py')
         self.assertIn("'media'", gradle)
@@ -78,7 +78,8 @@ class VoltIntroTests(unittest.TestCase):
         self.assertIn('self.queue_camera_render();', gesture)
         self.assertNotIn('self.preview();', gesture)
         self.assertIn('std::thread::spawn(move ||', wardrobe)
-        self.assertIn('if self.render_worker.is_some() || !self.render_pending', wardrobe)
+        self.assertIn('self.render_pending = true;\n        self.start_camera_render();', wardrobe)
+        self.assertIn('if !self.render_pending || self.render_worker.busy()', wardrobe)
         self.assertIn('generation == self.appearance_generation', wardrobe)
         self.assertIn('self.poll_camera_render();', wardrobe)
 

@@ -41,7 +41,7 @@ pub fn install(automated: bool) {
     })
     .is_none()
     {
-        log::warn!("VoltDiscord install skipped or failed");
+        log::warn!("VortexDiscord install skipped or failed");
     }
 }
 
@@ -61,7 +61,7 @@ fn publish(card: &str) {
     })
     .is_none()
     {
-        log::warn!("VoltDiscord publish skipped or failed");
+        log::warn!("VortexDiscord publish skipped or failed");
     }
 }
 
@@ -74,6 +74,6 @@ fn clear() {
     })
     .is_none()
     {
-        log::warn!("VoltDiscord clear skipped or failed");
+        log::warn!("VortexDiscord clear skipped or failed");
     }
 }

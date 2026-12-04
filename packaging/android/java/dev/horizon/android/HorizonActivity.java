@@ -83,14 +83,14 @@ public final class HorizonActivity extends android.app.NativeActivity {
                 @Override public void run() {
                     try { startActivity(intent); }
                     catch (Throwable error) {
-                        android.util.Log.e("VoltJavaControls", "Could not start experimental studio", error);
+                        android.util.Log.e("VortexJavaControls", "Could not start experimental studio", error);
                         android.widget.Toast.makeText(HorizonActivity.this, "Could not open Java Control Studio", android.widget.Toast.LENGTH_LONG).show();
                     }
                 }
             });
             return true;
         } catch (Throwable error) {
-            android.util.Log.w("VoltJavaControls", "Experimental studio unavailable", error);
+            android.util.Log.w("VortexJavaControls", "Experimental studio unavailable", error);
             return false;
         }
     }

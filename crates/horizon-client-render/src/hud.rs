@@ -896,7 +896,7 @@ impl HudAtlas {
             images.extend(more);
             animated.extend(more_animated);
         }
-        // The title screen's "JAVA EDITION" banner reads "VOLT+ EDITION".
+        // The title screen's "JAVA EDITION" banner reads "VORTEX+ EDITION".
         if let Some(edition) = images
             .iter_mut()
             .find(|i| i.0 == crate::title_edition::SPRITE)

@@ -303,7 +303,7 @@ impl NativeFrame {
             mapped_at_creation: false,
         });
         let layers = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Volt shader sprite layer kinds"),
+            label: Some("Vortex shader sprite layer kinds"),
             size: LAYER_TABLE_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

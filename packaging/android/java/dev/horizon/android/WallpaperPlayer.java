@@ -18,7 +18,7 @@ final class WallpaperPlayer {
     private static final WallpaperPlayer INSTANCE = new WallpaperPlayer();
     static WallpaperPlayer get() { return INSTANCE; }
 
-    private final HandlerThread thread = new HandlerThread("Volt wallpaper decoder");
+    private final HandlerThread thread = new HandlerThread("Vortex wallpaper decoder");
     private final Handler handler;
     private final Object lock = new Object();
     private ByteBuffer pixels;

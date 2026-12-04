@@ -1,7 +1,7 @@
 name: Experimental Java control studio emulator
 on:
   push:
-    branches: [arena/e973ac10-volt-plus]
+    branches: [arena/fb376e26-vortex-plus]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: bash -c 'set -o pipefail; cd tests/control_engine_build && gradle :layer:connectedDebugAndroidTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/studio-emulator.log"; status=${PIPESTATUS[0]}; adb logcat -d -s VoltJavaControls:V > "$RUNNER_TEMP/studio-logcat.log"; exit "$status"'
+          script: bash -c 'set -o pipefail; cd tests/control_engine_build && gradle :layer:connectedDebugAndroidTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/studio-emulator.log"; status=${PIPESTATUS[0]}; adb logcat -d -s VortexJavaControls:V > "$RUNNER_TEMP/studio-logcat.log"; exit "$status"'
       - name: Summarize test failures
         if: failure()
         run: |

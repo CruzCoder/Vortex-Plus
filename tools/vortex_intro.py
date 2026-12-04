@@ -28,12 +28,57 @@ TILE = ROOT / "design/night-screens/block.js"
 W, H, FPS, SECONDS = 1920, 1080, 60, 5.0
 
 # The night's palette (crates/horizon-theme/src/night.rs, NIGHT).
-SKY = [(0x05, 0x05, 0x0F), (0x07, 0x0D, 0x24), (0x0C, 0x1B, 0x3E),
-       (0x13, 0x2C, 0x60), (0x1D, 0x45, 0x8A), (0x2F, 0x6F, 0xE0)]
+SKY = [(0x06, 0x05, 0x19), (0x0B, 0x12, 0x30), (0x10, 0x22, 0x4E),
+       (0x17, 0x3A, 0x78), (0x1F, 0x57, 0xA8), (0x2F, 0x6F, 0xE0)]
 INK = (0xF4, 0xF2, 0xFF)
 MUTED = (0xA5, 0x9F, 0xC6)
 ACCENT = (0x8F, 0xC0, 0xFF)
-PAGE = (0x0E, 0x0B, 0x26)
+PAGE = (0x08, 0x0B, 0x1C)
+
+
+def write_sound(path: Path, seconds: float = SECONDS, rate: int = 44100) -> None:
+    """The intro's sound: a low pad under the slide, a whoosh as it lands, a bell on the mark.
+
+    Synthesised here, in whole samples, so the clip carries its own audio and the phone needs no
+    second asset. Timed to the frames above: the whoosh peaks at the block's landing (~0.9 s),
+    the bell rings when the name starts to wipe (~1.0 s), and it all fades with the dissolve.
+    """
+    import struct
+    import wave
+
+    count = int(rate * seconds)
+    frames = bytearray()
+    for i in range(count):
+        t = i / rate
+        pad = 0.0
+        for freq, gain in ((110.0, 0.30), (164.8, 0.18), (220.0, 0.14), (329.6, 0.07)):
+            swell = 0.6 + 0.4 * math.sin(2 * math.pi * 0.13 * t)
+            pad += gain * math.sin(2 * math.pi * freq * t) * swell
+        pad *= min(1.0, t / 1.1) * max(0.0, 1.0 - max(0.0, t - 3.4) / 1.6)
+
+        bell = 0.0
+        if t >= 1.15:
+            bt = t - 1.15
+            decay = math.exp(-bt * 3.1)
+            bell = (0.26 * math.sin(2 * math.pi * 880.0 * bt)
+                    + 0.12 * math.sin(2 * math.pi * 1318.5 * bt)
+                    + 0.06 * math.sin(2 * math.pi * 1760.0 * bt)) * decay
+
+        whoosh = 0.0
+        if 0.35 <= t <= 1.9:
+            wt = (t - 0.35) / 1.55
+            noise = (math.sin(i * 12.9898) * 43758.5453) % 1.0 * 2.0 - 1.0
+            whoosh = 0.05 * noise * math.sin(math.pi * wt) ** 2
+
+        fade = max(0.0, 1.0 - max(0.0, t - 4.4) / 0.6)
+        value = max(-0.95, min(0.95, (pad + bell + whoosh) * fade * 1.15))
+        frames += struct.pack("<hh", int(value * 0.98 * 32767), int(value * 0.92 * 32767))
+
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(2)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(bytes(frames))
 
 
 def ease_out_cubic(t: float) -> float:
@@ -210,25 +255,38 @@ def main():
     stills = {}
     with tempfile.TemporaryDirectory() as temporary:
         tmp = Path(temporary)
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            try:
+                import imageio_ffmpeg
+                ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                raise SystemExit("ffmpeg is not here: install it, or pip install imageio-ffmpeg")
+
         total = int(FPS * SECONDS)
         for f in range(total):
             t = f / FPS
             frame = ground.copy()
 
-            # The light arrives first and stays.
-            light_t = ease_out_cubic(window(t, 0.0, 0.9))
-            beam = light((W, H), W * 0.5, H * 0.20, 300 * (1.7 - light_t * 0.6), (0xC9, 0xDE, 0xFF), light_t)
+            # The dark lifts in from the left, like a curtain pulled aside: the light swings
+            # across the block instead of blooming up out of the middle.
+            light_t = ease_out_cubic(window(t, 0.0, 0.75))
+            beam = light((W, H), W * (0.28 + 0.30 * light_t), H * 0.34, 260 * (1.8 - light_t * 0.7),
+                         (0xC9, 0xDE, 0xFF), light_t)
             frame = add(frame, beam)
 
-            # The block: it rises into the light and settles, then the title and studio arrive.
-            appear = ease_out_quint(window(t, 0.25, 0.85))
-            leave = ease_out_cubic(window(t, 4.15, 0.55))
-            sway = math.sin((t - 0.25) * 1.6) * 2.0 * appear * (1.0 - leave)
-            scale = 1.0 + 0.10 * (1.0 - appear) - 0.06 * leave
-            lift = (1.0 - appear) * 60.0
-            mark = mark_layer(scale, appear)
-            mx = int(W * 0.5 - mark.width / 2)
-            my = int(H * 0.40 - mark.height / 2 + lift + sway)
+            # The block slides in from the left and turns to face us: it is already on its way when
+            # the first frame paints, so nothing about the old rise-from-below is left.
+            appear = ease_out_quint(window(t, 0.10, 0.80))
+            leave = ease_out_cubic(window(t, 4.20, 0.55))
+            slide = (1.0 - appear) * -260.0
+            scale = 0.86 + 0.14 * appear - 0.05 * leave
+            # Settle on the mark: a short overshoot to the right, then back.
+            settle = math.sin(window(t, 0.10, 1.05) * math.pi) * 16.0 * (1.0 - leave)
+            tilt = math.sin((t - 0.10) * 2.1) * 2.6 * appear * (1.0 - leave)
+            mark = mark_layer(scale, appear, tilt)
+            mx = int(W * 0.5 - mark.width / 2 + slide + settle)
+            my = int(H * 0.40 - mark.height / 2)
 
             shadow = glow_under(mark, (0x0A, 0x1E, 0x4A), 18, 0.55 * appear)
             frame.paste(shadow, (mx - 54, my + 40), shadow)
@@ -237,51 +295,58 @@ def main():
             overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             draw = ImageDraw.Draw(overlay)
 
-            # The block's own light, cooling as it lands.
-            ring = ease_out_cubic(window(t, 0.35, 1.1)) * (1.0 - leave)
-            text(draw, (W * 0.5, H - 236), "", small, MUTED, 0)
-
-            title_t = ease_out_cubic(window(t, 1.15, 0.55))
-            studio_t = ease_out_cubic(window(t, 1.5, 0.5))
+            # The name is uncovered left to right, the drawing line slicing it in half.
+            title_t = ease_out_cubic(window(t, 0.95, 0.60))
+            studio_t = ease_out_cubic(window(t, 1.30, 0.55))
             if title_t > 0:
-                text(draw, (W * 0.5, H * 0.735 + 14 * (1 - title_t)), "VORTEX",
-                     title, INK, title_t)
+                letters = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                text(ImageDraw.Draw(letters), (W * 0.5, H * 0.735), "VORTEX", title, INK,
+                     title_t)
+                if title_t < 1.0:
+                    # the wipe: only the part left of the travelling line is revealed
+                    right = int(W * 0.5 - 460 + 920 * title_t)
+                    letters = letters.crop((0, 0, max(0, right), H))
+                overlay.alpha_composite(letters)
             if studio_t > 0:
-                text(draw, (W * 0.5, H * 0.735 + 98 + 10 * (1 - studio_t)), "V+  VORTEX STUDIO",
-                     studio, INK, studio_t * 0.7)
+                text(draw, (W * 0.5, H * 0.735 + 98), "V+  VORTEX STUDIO", studio, INK,
+                     studio_t * 0.7)
 
-            # A thin line under the name, drawing itself out.
-            line_t = ease_out_cubic(window(t, 1.7, 0.7))
+            # The rule under the name grows from the centre out, then the accent dot lands.
+            line_t = ease_out_cubic(window(t, 1.45, 0.65))
             if line_t > 0:
                 half = 210 * line_t
                 y = H * 0.735 + 62
-                draw.line([(W * 0.5 - half, y), (W * 0.5 + half, y)], fill=ACCENT + (int(200 * line_t),), width=3)
+                draw.line([(W * 0.5 - half, y), (W * 0.5 + half, y)], fill=ACCENT + (int(200 * line_t),),
+                          width=3)
+            dot_t = ease_out_cubic(window(t, 2.05, 0.35))
+            if dot_t > 0:
+                r = 5 + 22 * (1.0 - dot_t)
+                draw.ellipse([W * 0.5 - r, H * 0.735 + 62 - r, W * 0.5 + r, H * 0.735 + 62 + r],
+                             outline=ACCENT + (int(150 * (1.0 - dot_t)),), width=2)
 
             # The dissolve to black at the end, as the window hands over to the launcher.
-            end = ease_out_cubic(window(t, 4.45, 0.55))
+            end = ease_out_cubic(window(t, 4.40, 0.60))
             if end > 0:
                 draw.rectangle([0, 0, W, H], fill=(0, 0, 0, int(255 * end)))
             frame = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
             frame.save(tmp / f"f{f:05d}.png")
-            if args.preview and f in (24, 60, 108, 168):
+            if args.preview and f in (18, 50, 96, 180):
                 stills[f] = frame.copy()
 
+        # The sound travels with the clip: the phone plays the video's own audio track, so the
+        # whoosh under the slide and the bell on the mark are part of intro.mp4, not a second file.
+        wav = tmp / "intro.wav"
+        write_sound(wav)
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            try:
-                import imageio_ffmpeg
-                ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-            except Exception:
-                raise SystemExit("ffmpeg is not here: install it, or pip install imageio-ffmpeg")
         subprocess.run([
             ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
             "-framerate", str(FPS), "-i", str(tmp / "f%05d.png"),
+            "-i", str(wav),
             "-c:v", "libx264", "-preset", "slow", "-crf", "18",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            "-an", str(out),
+            "-c:a", "aac", "-b:a", "128k", "-shortest", str(out),
         ], check=True)
         print(f"wrote {out} ({out.stat().st_size / 1e6:.1f} MB)")
 

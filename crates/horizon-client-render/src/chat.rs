@@ -265,9 +265,9 @@ pub struct Chat {
     /// `ChatComponent.messageDeletionQueue`: deletions of messages still
     /// too new to replace, with the tick from which they may be.
     deletions: Vec<(Box<Signature>, u64)>,
-    /// Volt+ Extras Chat Tweaks (timestamps, compact duplicates, keep history).
+    /// Vortex+ Extras Chat Tweaks (timestamps, compact duplicates, keep history).
     pub volt_chat: crate::volt_extras_cfg::ChatTweaksConfig,
-    /// Volt+ Extras Chat Mention Ping configuration.
+    /// Vortex+ Extras Chat Mention Ping configuration.
     pub volt_mention: crate::volt_extras_cfg::ChatMentionConfig,
     pub volt_player_name: String,
     pub volt_mention_triggered: bool,
@@ -398,7 +398,7 @@ impl Chat {
             self.last_plain = plain.clone();
             self.last_repeat = 1;
         }
-        if self.volt_mention.enabled && !plain.is_empty() && !plain.starts_with("[Volt+]") {
+        if self.volt_mention.enabled && !plain.is_empty() && !plain.starts_with("[Vortex+]") {
             let lower = plain.to_ascii_lowercase();
             let hit_name = self.volt_mention.alert_on_username
                 && !self.volt_player_name.is_empty()

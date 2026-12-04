@@ -30,7 +30,7 @@ def api_get(url: str, token: str):
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
-            "User-Agent": "VoltPlus-Pages-Sync",
+            "User-Agent": "VortexPlus-Pages-Sync",
         },
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -43,7 +43,7 @@ def download_file(url: str, dest: Path, token: str) -> None:
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/octet-stream",
-            "User-Agent": "VoltPlus-Pages-Sync",
+            "User-Agent": "VortexPlus-Pages-Sync",
         },
     )
     with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as f:
@@ -109,7 +109,7 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
                 "status": "ready",
                 "tag_name": "v1.1.2",
                 "version": "1.1.2",
-                "name": "Volt Launcher Plus 1.1.2",
+                "name": "Vortex+ 1.1.2",
                 "published_at": run_meta.get("createdAt") or "",
                 "commit": sha,
                 "notes": (
@@ -135,7 +135,7 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
-    parser.add_argument("--run-id", help="Exact Volt Plus APK workflow run ID to bundle")
+    parser.add_argument("--run-id", help="Exact Vortex+ APK workflow run ID to bundle")
     parser.add_argument("--site", type=Path, default=Path("_site"))
     parser.add_argument(
         "--no-apk",
@@ -166,14 +166,14 @@ def main() -> int:
     mark = Path("docs/media/brand/mark.svg")
     if mark.exists():
         shutil.copyfile(mark, site / "assets" / "vortex-mark.svg")
-    shutil.copyfile(Path("docs/media/volt-plus/intro.gif"), site / "assets" / "media" / "intro.gif")
+    shutil.copyfile(Path("docs/media/vortex-plus/intro.gif"), site / "assets" / "media" / "intro.gif")
     (site / ".nojekyll").write_text("", encoding="utf-8")
 
     if args.no_apk:
         # A local look: everything but the APKs. The page falls back to its own numbers and sends
         # the download buttons to the release page.
         (site / "assets" / "media" / "intro.gif").write_bytes(
-            Path("docs/media/volt-plus/intro.gif").read_bytes()
+            Path("docs/media/vortex-plus/intro.gif").read_bytes()
         )
         manifest = json.loads((site / "latest-release.json").read_text(encoding="utf-8"))
         (site / "latest-release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -184,7 +184,7 @@ def main() -> int:
         "status": "pending_deploy",
         "tag_name": "v1.1.2",
         "version": "1.1.2",
-        "name": "Volt Plus Release",
+        "name": "Vortex+ Release",
         "published_at": "",
         "notes": "Official signed Release APK builds: Vortex+For64Bit (arm64-v8a), Vortex+For32Bit (armeabi-v7a) and Vortex+Universal.",
         "assets": {},
@@ -262,7 +262,7 @@ def main() -> int:
                     "--repo",
                     args.repo,
                     "--workflow",
-                    "volt-plus.yml",
+                    "vortex-plus.yml",
                     "--status",
                     "success",
                     "--limit",

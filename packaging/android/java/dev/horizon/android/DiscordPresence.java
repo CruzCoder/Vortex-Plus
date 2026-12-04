@@ -27,7 +27,7 @@ import java.util.UUID;
  * <p>The Discord Android app hosts a bound service ({@code
  * com.discord.socialsdk.rpc.IDiscordRpcService}, the transport its own Social SDK uses) that
  * turns JSON RPC frames into an activity card. This class binds that service — wherever it
- * answers, so a cloned or modified Discord works too — connects with the Volt+ application id
+ * answers, so a cloned or modified Discord works too — connects with the Vortex+ application id
  * and hands over the card the game built. No account token is ever seen by this app.
  *
  * <p>Everything here runs on the main looper: the game thread only posts, so a slow or missing
@@ -37,7 +37,7 @@ import java.util.UUID;
  * the reason, instead of being left with a switch that silently does nothing.
  */
 public final class DiscordPresence {
-    private static final String TAG = "VoltDiscord";
+    private static final String TAG = "VortexDiscord";
     /** The bound service Discord's Social SDK publishes presence through. */
     private static final String ACTION = "com.discord.socialsdk.rpc.IDiscordRpcService";
     /** Tried by name when the package manager cannot be asked (some OEM builds answer neither). */
@@ -53,7 +53,7 @@ public final class DiscordPresence {
         "app.kettu"
     };
     private static final String RPC_VERSION = "1";
-    /** Volt+ on Discord's developer portal (public: it names the card). */
+    /** Vortex+ on Discord's developer portal (public: it names the card). */
     private static final long APPLICATION_ID = 1574331637087469588L;
     /**
      * The RPC pid: Discord only compares it with the nonce's answer, and the SDK's own frames

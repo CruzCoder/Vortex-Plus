@@ -72,7 +72,7 @@ def main():
         bright_frames = []
         for i in range(12):
             time.sleep(0.38)
-            logs = subprocess.check_output(['adb', 'logcat', '-d', '-s', 'VoltIntro:I'], text=True)
+            logs = subprocess.check_output(['adb', 'logcat', '-d', '-s', 'VortexIntro:I'], text=True)
             rendering_started |= 'Intro video rendering started' in logs
             result = subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True, check=True)
             image_path = t / f'frame-{i}.png'
@@ -95,7 +95,7 @@ def main():
             for i, a in enumerate(bright_frames) for b in bright_frames[i + 1:]
         )
         if not rendering_started or not seen_video or not animated:
-            run('adb', 'logcat', '-d', '-s', 'VoltIntro:*', 'MediaPlayer:*')
+            run('adb', 'logcat', '-d', '-s', 'VortexIntro:*', 'MediaPlayer:*')
             raise SystemExit('No changing decoded intro-logo frames were visible on the emulator')
         time.sleep(5)
         activity = subprocess.check_output(['adb', 'shell', 'dumpsys', 'activity', 'activities'], text=True)

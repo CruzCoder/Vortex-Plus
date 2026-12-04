@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Hardware-accelerated background music player for Volt+.
+ * Hardware-accelerated background music player for Vortex+.
  * Runs on its own looper thread so playback, redirect/mirror resolution, and
  * progressive stream buffering never block the Vulkan game render thread.
  */
@@ -39,7 +39,7 @@ final class MusicPlayer {
     private static final long PREPARE_TIMEOUT_MS = 15_000L;
     private static final int INITIAL_PREBUFFER_BYTES = 32 * 1024;
 
-    private final HandlerThread thread = new HandlerThread("Volt music player");
+    private final HandlerThread thread = new HandlerThread("Vortex music player");
     private final Handler handler;
     private final Object lock = new Object();
 
@@ -291,14 +291,14 @@ final class MusicPlayer {
             int limit = Math.min(5, hosts.size());
             for (int i = 0; i < limit; i++) {
                 String host = hosts.get(i);
-                String nrBody = httpGetJsonString(host + "/v1/tracks/" + audiusId + "/stream?no_redirect=true&app_name=VoltPlus");
+                String nrBody = httpGetJsonString(host + "/v1/tracks/" + audiusId + "/stream?no_redirect=true&app_name=VortexPlus");
                 if (nrBody != null) {
                     try {
                         JSONObject json = new JSONObject(nrBody);
                         addCandidate(candidates, json.optString("data", ""));
                     } catch (Throwable ignored) {}
                 }
-                String metaBody = httpGetJsonString(host + "/v1/tracks/" + audiusId + "?app_name=VoltPlus");
+                String metaBody = httpGetJsonString(host + "/v1/tracks/" + audiusId + "?app_name=VortexPlus");
                 if (metaBody != null) {
                     try {
                         JSONObject json = new JSONObject(metaBody);
@@ -317,7 +317,7 @@ final class MusicPlayer {
                         }
                     } catch (Throwable ignored) {}
                 }
-                addCandidate(candidates, host + "/v1/tracks/" + audiusId + "/stream?app_name=VoltPlus");
+                addCandidate(candidates, host + "/v1/tracks/" + audiusId + "/stream?app_name=VortexPlus");
             }
         }
         return new ArrayList<>(candidates);
@@ -472,7 +472,7 @@ final class MusicPlayer {
                     try { input.close(); } catch (Throwable ignored) {}
                     try { conn.disconnect(); } catch (Throwable ignored) {}
                 }
-            }, "Volt music stream");
+            }, "Vortex music stream");
             t.setDaemon(true);
             pumpThread = t;
             t.start();

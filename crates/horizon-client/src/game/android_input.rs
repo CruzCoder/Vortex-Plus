@@ -2538,7 +2538,7 @@ impl Game<'_> {
             mx + 68.0,
             my + 19.0,
             theme.text_primary,
-            "Volt Plus Update",
+            "Vortex+ Update",
         );
 
         let info = crate::updater::last_release_info();
@@ -2602,7 +2602,7 @@ impl Game<'_> {
                     mx + 22.0,
                     my + 86.0,
                     theme.text_primary,
-                    &format!("Volt Plus v{version} is ready to install."),
+                    &format!("Vortex+ v{version} is ready to install."),
                 );
             }
             crate::updater::UpdateStatus::Error(err) => {

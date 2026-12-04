@@ -2187,7 +2187,7 @@ fn http_agent(url: &str) -> ureq::Agent {
 fn fetch_text(url: &str) -> Result<String, String> {
     let resp = http_agent(url)
         .get(url)
-        .set("User-Agent", "VoltLauncherPlus/1.0 (+https://skinmc.net)")
+        .set("User-Agent", "VortexPlus/1.0 (+https://skinmc.net)")
         .call()
         .map_err(|e| format!("{url}: {e}"))?;
     let mut body = String::new();
@@ -2201,7 +2201,7 @@ fn fetch_text(url: &str) -> Result<String, String> {
 fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     let resp = http_agent(url)
         .get(url)
-        .set("User-Agent", "VoltLauncherPlus/1.0")
+        .set("User-Agent", "VortexPlus/1.0")
         .call()
         .map_err(|e| format!("{url}: {e}"))?;
     let mut buf = Vec::new();
@@ -2750,7 +2750,7 @@ fn build_builtin_capes() -> Vec<CapeItem> {
     let plain_specs: [(&str, [u8; 3], [u8; 3]); 4] = [
         ("Obsidian Crest", [26, 24, 38], [164, 112, 255]),
         ("Royal Gold", [36, 44, 92], [248, 202, 74]),
-        ("Volt Emerald", [16, 68, 56], [78, 242, 178]),
+        ("Vortex Emerald", [16, 68, 56], [78, 242, 178]),
         ("Glacier Wing", [42, 96, 148], [216, 242, 255]),
     ];
     for (title, bg, accent) in plain_specs {

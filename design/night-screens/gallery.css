@@ -1296,7 +1296,7 @@ input {
 .mod-card .shot {
   height: 92px;
   background:
-    linear-gradient(160deg, color-mix(in srgb, var(--night-accent) 55%, #0b0820), #0b0820 70%);
+    linear-gradient(160deg, color-mix(in srgb, var(--night-accent) 55%, #08122b), #08122b 70%);
   display: grid;
   place-items: center;
   color: color-mix(in srgb, var(--night-ink) 60%, transparent);
@@ -1312,7 +1312,7 @@ input {
 }
 .mod-card .shot.alt2 {
   background:
-    repeating-linear-gradient(135deg, #2a1656 0 10px, #23124a 10px 20px);
+    repeating-linear-gradient(135deg, #10224e 0 10px, #0b1230 10px 20px);
 }
 .mod-card h4 {
   margin: 0;
@@ -1924,12 +1924,12 @@ input {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
   background:
     linear-gradient(0deg, rgba(0, 0, 0, 0.45), transparent 55%),
-    linear-gradient(165deg, #2a1656, #b0477d 62%, #f08a5d);
+    linear-gradient(165deg, #10224e, #1f57a8 62%, #2f6fe0);
 }
 .shot-tile:nth-child(2) {
   background:
     linear-gradient(0deg, rgba(0, 0, 0, 0.45), transparent 55%),
-    linear-gradient(180deg, #07061a, #140f38 46%, #2a1656);
+    linear-gradient(180deg, #060519, #0b1230 46%, #10224e);
 }
 .shot-tile:nth-child(3) {
   background:
@@ -2677,8 +2677,8 @@ html[data-sky="color"] body {
     linear-gradient(45deg, rgba(0, 0, 0, 0.35) 46%, transparent 47%) 0 0 / 22px 22px;
   background-repeat: repeat-x;
 }
-.sky-night { background: linear-gradient(#07061a, #2a1656 46%, #b0477d 78%, #f08a5d); }
-.sky-dawn { background: linear-gradient(#c9d3f2, #ead5ec 46%, #f9d6bd 78%, #fbe4c6); }
+.sky-night { background: linear-gradient(#060519, #10224e 46%, #1f57a8 78%, #2f6fe0); }
+.sky-dawn { background: linear-gradient(#c7d8f6, #e1eaf9 46%, #f4f1ee 78%, #fbe7d2); }
 .sky-midnight { background: linear-gradient(#03040d, #0a0d1c 60%, #10152f); }
 .sky-midnight::before,
 .sky-flat::before {

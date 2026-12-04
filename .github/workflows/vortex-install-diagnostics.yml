@@ -1,8 +1,8 @@
 name: Install failure diagnostics
 on:
   push:
-    branches: [arena/d8a7f449-volt-plus]
-    paths: ['.github/workflows/volt-install-diagnostics.yml']
+    branches: [arena/fb376e26-vortex-plus]
+    paths: ['.github/workflows/vortex-install-diagnostics.yml']
 permissions:
   actions: read
   contents: read

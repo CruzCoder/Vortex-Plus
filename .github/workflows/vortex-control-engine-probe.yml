@@ -1,7 +1,7 @@
 name: Original control engine build probe
 on:
   push:
-    branches: [arena/e973ac10-volt-plus]
+    branches: [arena/fb376e26-vortex-plus]
   workflow_dispatch:
 permissions:
   contents: read

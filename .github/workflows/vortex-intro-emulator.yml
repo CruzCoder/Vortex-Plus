@@ -1,7 +1,7 @@
-name: Volt intro emulator check
+name: Vortex intro emulator check
 on:
   push:
-    branches: [arena/e973ac10-volt-plus]
+    branches: [arena/fb376e26-vortex-plus]
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,9 +1,9 @@
-name: Volt Plus Debug APK
-run-name: Volt Plus Debug · ${{ github.sha }}
+name: Vortex+ Debug APK
+run-name: Vortex+ Debug · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus]
+    branches: [android, arena/fb376e26-vortex-plus, arena/vortex-debug]
     paths:
       - 'crates/**'
       - 'Cargo.toml'
@@ -15,7 +15,7 @@ on:
       - 'mods/**'
       - 'third_party/**'
       - 'wallpapers/**'
-      - '.github/workflows/volt-plus-debug.yml'
+      - '.github/workflows/vortex-plus-debug.yml'
       - 'LICENSE'
       - 'THIRD_PARTY_NOTICES.md'
   workflow_dispatch:
@@ -34,13 +34,13 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: volt-plus-debug-${{ github.ref }}
+  group: vortex-plus-debug-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     # Only trusted branches can use the CI signing identity; never PRs.
-    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus' || github.ref == 'refs/heads/arena/f1f1bff4-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/fb376e26-vortex-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -131,7 +131,7 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/android_prepare.py --java-home "$JAVA_HOME" 2>&1 | tee "$RUNNER_TEMP/volt-debug-build.log"
-      - name: Build Volt Plus Debug testing APK
+      - name: Build Vortex+ Debug testing APK
         env:
           ABI: ${{ matrix.abi }}
           PROFILE: ${{ inputs.profile || 'fast' }}
@@ -174,29 +174,29 @@ jobs:
           out = Path('dist')
           out.mkdir()
           sha, abi = os.environ['GITHUB_SHA'], os.environ['ABI']
-          name = f'Volt-Plus-Debug.{os.environ["GITHUB_RUN_NUMBER"]}.{sha[:12]}-{abi}.apk'
+          name = f'Vortex-Plus-Debug.{os.environ["GITHUB_RUN_NUMBER"]}.{sha[:12]}-{abi}.apk'
           apk = out / name
-          shutil.copyfile(Path('.local/android/apk') / abi / 'volt-plus-debug.apk', apk)
+          shutil.copyfile(Path('.local/android/apk') / abi / 'vortex-plus-debug.apk', apk)
           (out / 'SHA256SUMS.txt').write_text(f'{hashlib.sha256(apk.read_bytes()).hexdigest()}  {name}\n')
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': sha, 'abi': abi, 'profile': os.environ['PROFILE'],
-              'debuggable': True, 'package': 'vp.net.voltplus.debug', 'label': 'Volt Plus Debug',
+              'debuggable': True, 'package': 'vp.net.voltplus.debug', 'label': 'Vortex+ Debug',
               'experimental': True,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
           }, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write(
-                  f'### Volt Plus Debug APK: {abi}\n\n'
-                  f'- Package: `vp.net.voltplus.debug` (`Volt Plus Debug`, debuggable)\n'
+                  f'### Vortex+ Debug APK: {abi}\n\n'
+                  f'- Package: `vp.net.voltplus.debug` (`Vortex+ Debug`, debuggable)\n'
                   f'- Commit: `{sha}` (`{os.environ["PROFILE"]}` profile)\n\n'
-                  'Installs side-by-side with the main `Volt Plus` app for isolated testing.\n'
+                  'Installs side-by-side with the main `Vortex+` app for isolated testing.\n'
               )
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: volt-plus-debug-${{ github.run_number }}-${{ matrix.abi }}
+          name: vortex-plus-debug-${{ github.run_number }}-${{ matrix.abi }}
           path: dist/
           if-no-files-found: error
           retention-days: 14
@@ -260,7 +260,7 @@ jobs:
       - name: Download both debug architecture builds
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-debug-*-arm*' --dir apks --repo "$GITHUB_REPOSITORY"
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'vortex-plus-debug-*-arm*' --dir apks --repo "$GITHUB_REPOSITORY"
       - name: Merge into universal debug APK and sign
         run: |
           set -x
@@ -272,7 +272,7 @@ jobs:
           test -n "$arm64" && test -n "$armv7"
           mkdir -p dist
           python3 tools/universal_apk.py --arm64 "$arm64" --armv7 "$armv7" \
-            --out "dist/Volt-Plus-Debug.${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}-universal.apk" \
+            --out "dist/Vortex-Plus-Debug.${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}-universal.apk" \
             --build-tools "$ANDROID_HOME/build-tools/35.0.0" --sign --schemes v2,v3 2>&1 | tee "$RUNNER_TEMP/universal.log"
       - name: Say why the universal debug APK failed
         if: failure()
@@ -304,16 +304,16 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': os.environ['PROFILE'],
-              'debuggable': True, 'package': 'vp.net.voltplus.debug', 'label': 'Volt Plus Debug',
+              'debuggable': True, 'package': 'vp.net.voltplus.debug', 'label': 'Vortex+ Debug',
               'experimental': True, 'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
           }, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus Debug APK: universal\n\n`{apk.name}` — {apk.stat().st_size:,} bytes\n\nSHA-256: `{digest}`\n')
+              summary.write(f'### Vortex+ Debug APK: universal\n\n`{apk.name}` — {apk.stat().st_size:,} bytes\n\nSHA-256: `{digest}`\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: volt-plus-debug-${{ github.run_number }}-universal
+          name: vortex-plus-debug-${{ github.run_number }}-universal
           path: dist/
           if-no-files-found: error
           retention-days: 14

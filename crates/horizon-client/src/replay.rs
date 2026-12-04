@@ -1,4 +1,4 @@
-//! Native Replay Mod for Horizon / Volt Plus (`.mcpr` + `.tmcpr`):
+//! Native Replay Mod for Horizon / Vortex+ (`.mcpr` + `.tmcpr`):
 //! - Records both Singleplayer (integrated server pipe) and Multiplayer sessions
 //! - Synthesizes local player ("self") movement, swings, sneaking & equipment
 //! - Streams packets directly to disk with CRC32 and packages `.mcpr` ZIP archives

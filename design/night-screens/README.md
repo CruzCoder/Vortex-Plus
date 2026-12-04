@@ -77,10 +77,13 @@ masthead's **Background** button opens the same picker over the gallery.
 
 ## The intro
 
-The startup clip (`packaging/android/media/intro.mp4`, 5 s, 1080p60, silent) is Vortex's: a light
-from above, the block in it, then **VORTEX** and **V+ VORTEX STUDIO**, then black as the launcher
-takes over. It is drawn in code by `tools/vortex_intro.py` (Pillow + imageio-ffmpeg), so the timing
-and the colours are a script, not a video editor; `docs/media/volt-plus/intro.gif` is the README's
+The startup clip (`packaging/android/media/intro.mp4`, 5 s, 1080p60, with its own sound) is
+Vortex's: the light sweeps in from the left, the block slides in and settles under it, then
+**VORTEX** is uncovered by a travelling line and **V+ VORTEX STUDIO** fades in under it, then black
+as the launcher takes over. A low pad, a whoosh on the landing and a bell on the name are
+synthesised with the frames (`write_sound` in `tools/vortex_intro.py`) and muxed into the clip, so
+`IntroActivity` plays it from the video's own audio track. It is drawn in code by `tools/vortex_intro.py` (Pillow + imageio-ffmpeg), so the timing
+and the colours are a script, not a video editor; `docs/media/vortex-plus/intro.gif` is the README's
 copy of it, and `intro-still-*.png` here are four frames of it. The same frame is drawn natively by
 `Ui::draw_horizon_intro` and `Ui::wordmark` (`crates/horizon-client/src/ui_theme.rs`), with the
 block and the 5 × 5 letters in `VORTEX_TILE` and `vortex_text`.

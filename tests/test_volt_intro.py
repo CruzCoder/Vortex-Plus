@@ -60,7 +60,7 @@ class VoltIntroTests(unittest.TestCase):
 
     def test_exit_prompt_uses_product_name(self):
         pages = source('crates/horizon-client/src/android/launcher_pages.rs')
-        self.assertIn('"Exit volt plus?"', pages)
+        self.assertIn('"Exit Vortex+?"', pages)
         self.assertNotIn('"Exit Horizon Android?"', pages)
 
     def test_dashboard_controls_do_not_depend_on_reveal_animation(self):

@@ -1511,6 +1511,72 @@ impl<'a> Ui<'a> {
         vortex_v(self, x + size * 0.5, y + size * 0.5, size, alpha);
     }
 
+    /// The launcher's one chrome surface: a translucent dark plate with a hairline top light and
+    /// a 1 px edge, so a page, a dock or a header floats over the scene instead of punching a
+    /// hole in it. `lift` (0..1) raises it a step for the thing in front; `radius` in dp.
+    pub fn glass(&mut self, rect: [f32; 4], radius: f32, lift: f32) {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        if w <= 1.0 || h <= 1.0 {
+            return;
+        }
+        let lift = lift.clamp(0.0, 1.0);
+        // The plate is the theme's own surface, so the user's opacity setting still applies and a
+        // light theme stays light; `lift` steps it up to the brighter tone for the thing in front.
+        let base = if lift > 0.5 { theme.surface_bright } else { theme.surface };
+        self.rounded(x, y, w, h, radius, base);
+        // The edge: brighter along the top, the theme's stroke all round.
+        self.stroke_rounded(x, y, w, h, radius, 1.0,
+            color::with_alpha(theme.border_strong, if theme.is_light { 0.55 } else { 0.42 }));
+        // The hairline stops where the corners begin, so it never cuts across a curve.
+        self.fill(x + radius, y, (w - radius * 2.0).max(1.0), 1.0,
+            color::with_alpha(0xffffff, if theme.is_light { 0.35 } else { 0.10 }));
+    }
+
+    /// A short accent rule under a page title, the launcher's mark of the open section.
+    pub fn accent_rule(&mut self, x: f32, y: f32, w: f32) {
+        let theme = active_theme();
+        self.rounded(x, y, w, 3.0, 1.5, theme.accent);
+        self.rounded(x + w * 0.34, y, w * 0.10, 3.0, 1.5,
+            color::with_alpha(0xffffff, 0.55));
+    }
+
+    /// A small status chip: the accent at low alpha behind the accent's own text. `strong` fills
+    /// it for the state that matters (an install running, a build active).
+    pub fn chip(&mut self, rect: [f32; 4], label: &str, strong: bool) {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        let r = h * 0.5;
+        self.rounded(x, y, w, h, r, if strong {
+            theme.accent
+        } else {
+            color::with_alpha(theme.accent, if theme.is_light { 0.16 } else { 0.22 })
+        });
+        let pad = (h * 0.42).max(6.0);
+        let size = (h * 0.42).clamp(8.5, 11.0);
+        let fitted = self.fit_text(Face::SemiBold, size, label, (w - pad * 2.0).max(8.0));
+        let tw = self.measure(Face::SemiBold, size, &fitted);
+        self.text(Face::SemiBold, size,
+            x + ((w - tw) * 0.5).max(pad * 0.5),
+            y + ((h - size * 1.45) * 0.5).max(1.0),
+            if strong { theme.on_accent } else { theme.text_primary }, &fitted);
+    }
+
+    /// The main action: a filled pill in the accent with a lighter top edge, so Play and Install
+    /// read as the one thing to press on the screen.
+    pub fn primary_pill(&mut self, rect: [f32; 4], radius: f32) {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        self.rounded(x, y, w, h, radius, theme.accent);
+        // The light sits on the top half only, inset and rounded so it follows the capsule.
+        let band_h = (h * 0.46).max(2.0);
+        if w > 6.0 && band_h < h - 2.0 {
+            self.rounded(x + 1.5, y + 1.0, (w - 3.0).max(2.0), band_h,
+                (band_h * 0.45).min(radius), color::with_alpha(0xffffff, 0.12));
+        }
+        self.stroke_rounded(x, y, w, h, radius, 1.0, color::with_alpha(0xffffff, 0.14));
+    }
+
     pub fn avatar_head_2d(&mut self, x: f32, y: f32, size: f32, player_name: &str) {
         let theme = active_theme();
         let radius = size * 0.30;
@@ -1794,9 +1860,10 @@ impl<'a> Ui<'a> {
         ui.measure(face, size, text)
     }
 
-    /// Material 2026 (M3 Expressive) Connected Button Group Segment:
-    /// Renders segment `index` of `count` inside a connected button group with shape-morphing
-    /// inner/outer corners and a checkmark icon on the active segment.
+    /// A segmented control, the launcher's one tab shape: an inset track with a filled thumb that
+    /// carries the open segment. `rect` is the whole control; `index` picks the cell. The thumb is inset from the track on every side, so the control
+    /// reads as a switch rather than as two abutting rectangles, and the group's outer corners are
+    /// capsules like every other control.
     #[allow(clippy::too_many_arguments)]
     pub fn m3_connected_segment(
         &mut self,
@@ -1808,79 +1875,48 @@ impl<'a> Ui<'a> {
         icon: Option<Icon>,
     ) {
         let theme = active_theme();
-        let [x, y, w, h] = rect;
-        let outer_r = (h * 0.24).clamp(7.0, 9.0);
-        let inner_r = if active { 6.0 } else { 4.0 };
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_bright
-        };
-        let fg = if active {
-            theme.on_accent
-        } else {
-            theme.text_primary
-        };
-        self.rounded(x, y, w, h, inner_r, bg);
+        // `rect` is the whole control; each segment owns an equal cell of it.
+        let [gx, y, gw, h] = rect;
+        let w = (gw / count.max(1) as f32).max(1.0);
+        let x = gx + index as f32 * w;
+        let track_r = h * 0.5;
+        let inset = (h * 0.11).clamp(2.0, 4.0);
+        // The track is drawn once by its first segment and spans the whole group.
         if index == 0 {
-            self.rounded(x, y, (w * 0.45).max(outer_r * 2.0), h, outer_r, bg);
+            self.rounded(gx, y, gw, h, track_r, theme.surface_dim);
+            self.stroke_rounded(gx, y, gw, h, track_r, 1.0, theme.border);
         }
-        if index + 1 == count {
-            let cap_w = (w * 0.45).max(outer_r * 2.0);
-            self.rounded(x + w - cap_w, y, cap_w, h, outer_r, bg);
+        let thumb_h = (h - inset * 2.0).max(4.0);
+        if active {
+            let tx = x + inset;
+            self.rounded(tx, y + inset, (w - inset * 2.0).max(4.0), thumb_h, thumb_h * 0.5,
+                theme.accent);
+            let band = (thumb_h * 0.46).max(2.0);
+            if w - inset * 2.0 > 6.0 {
+                self.rounded(tx + 1.5, y + inset + 1.0, (w - inset * 2.0 - 3.0).max(2.0), band,
+                    (band * 0.45).min(thumb_h * 0.5), color::with_alpha(0xffffff, 0.16));
+            }
+        } else if index > 0 {
+            // A hairline between two quiet segments keeps the cells legible without boxing them.
+            self.fill(x, y + h * 0.32, 1.0, h * 0.36, theme.border);
         }
-        self.border(
-            x,
-            y,
-            w,
-            h,
-            if index == 0 || index + 1 == count {
-                outer_r
-            } else {
-                inner_r
-            },
-            if active { theme.accent } else { theme.border },
-        );
 
-        let lead_ic = if active {
-            Some(icon.unwrap_or(Icon::Check))
-        } else {
-            icon
-        };
-        let font = if h <= 30.0 { 11.8 } else { 12.8 };
+        let fg = if active { theme.on_accent } else { theme.text_muted };
+        let face = if active { Face::SemiBold } else { Face::Medium };
+        let lead_ic = if active { Some(icon.unwrap_or(Icon::Check)) } else { icon };
+        let font = if h <= 30.0 { 11.6 } else { 12.6 };
         if let Some(ic) = lead_ic {
-            let ic_s = (h * 0.40).clamp(11.0, 14.0);
-            let avail = (w - ic_s - 18.0).max(16.0);
-            let fitted = self.fit_text(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                label,
-                avail,
-            );
-            let tw = self.measure(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                &fitted,
-            );
+            let ic_s = (h * 0.38).clamp(11.0, 14.0);
+            let avail = (w - ic_s - 16.0).max(14.0);
+            let fitted = self.fit_text(face, font, label, avail);
+            let tw = self.measure(face, font, &fitted);
             let tot = ic_s + 5.0 + tw;
             let sx = x + ((w - tot) * 0.5).max(6.0);
             self.icon(ic, sx, y + (h - ic_s) * 0.5, ic_s, fg);
-            self.text(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                sx + ic_s + 5.0,
-                y + ((h - font * 1.45) * 0.5).max(1.5),
-                fg,
-                &fitted,
-            );
+            self.text(face, font, sx + ic_s + 5.0,
+                y + ((h - font * 1.45) * 0.5).max(1.0), fg, &fitted);
         } else {
-            self.centered_fit(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                [x + 6.0, y, (w - 12.0).max(8.0), h],
-                fg,
-                label,
-            );
+            self.centered_fit(face, font, [x + 6.0, y, (w - 12.0).max(8.0), h], fg, label);
         }
     }
 
@@ -1896,17 +1932,13 @@ impl<'a> Ui<'a> {
     ) {
         let theme = active_theme();
         let [x, y, w, h] = rect;
-        let rad = if selected { 6.0 } else { 8.0 };
+        let rad = h * 0.5;
         let bg = if selected {
-            theme.surface_selected
-        } else {
-            theme.surface_dim
-        };
-        let border_col = if selected {
             theme.accent
         } else {
-            theme.border
+            color::with_alpha(theme.text_primary, 0.06)
         };
+        let border_col = if selected { theme.accent } else { theme.border };
         self.rounded(x, y, w, h, rad, bg);
         self.border(x, y, w, h, rad, border_col);
 
@@ -1917,9 +1949,9 @@ impl<'a> Ui<'a> {
         };
         let font = if h <= 26.0 { 10.5 } else { 11.5 };
         let fg = if selected {
-            theme.accent
+            theme.on_accent
         } else {
-            theme.text_primary
+            theme.text_muted
         };
         if let Some(ic) = show_ic {
             let ic_s = (h * 0.42).clamp(10.0, 13.0);
@@ -1928,13 +1960,13 @@ impl<'a> Ui<'a> {
             let tw = self.measure(Face::SemiBold, font, &fitted);
             let tot = ic_s + 4.5 + tw;
             let sx = x + ((w - tot) * 0.5).max(5.0);
-            self.icon(ic, sx, y + (h - ic_s) * 0.5, ic_s, theme.accent);
+            self.icon(ic, sx, y + (h - ic_s) * 0.5, ic_s, fg);
             self.text(
                 Face::SemiBold,
                 font,
                 sx + ic_s + 4.5,
                 y + ((h - font * 1.45) * 0.5).max(1.0),
-                if selected { theme.text_primary } else { fg },
+                fg,
                 &fitted,
             );
         } else {
@@ -2160,12 +2192,13 @@ impl<'a> Ui<'a> {
         let by = y + slide;
 
         let accent_c = if is_error { theme.danger } else { theme.accent };
+        // A capsule that matches the rest of the chrome, with the state colour on the left edge.
         self.rounded(
             x,
             by,
             bar_w,
             h,
-            8.0,
+            h * 0.5,
             color::with_alpha(theme.surface_bright, 0.96 * alpha),
         );
         self.border(
@@ -2173,8 +2206,8 @@ impl<'a> Ui<'a> {
             by,
             bar_w,
             h,
-            8.0,
-            color::with_alpha(accent_c, 0.78 * alpha),
+            h * 0.5,
+            color::with_alpha(theme.border_strong, 0.55 * alpha),
         );
         self.rounded(
             x + 4.0,

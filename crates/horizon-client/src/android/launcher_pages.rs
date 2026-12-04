@@ -97,6 +97,14 @@ pub(crate) struct AnimState {
     pub page_slide: f32,
     pub sub_tab_t: f32,
     pub toast_anim: f32,
+    /// The status line the toast is showing, and how long it has been up. A note stays a few
+    /// seconds and then leaves, so one page's message cannot sit over the next.
+    pub toast_text: String,
+    pub toast_hold: f32,
+    /// The status line already raised, so a note is shown once when it is set rather than for as
+    /// long as the page keeps it.
+    pub status_seen: String,
+    pub suppress_status_once: bool,
     pub progress_smooth: f32,
     pub modal_anim: f32,
     pub shimmer_phase: f32,
@@ -125,6 +133,10 @@ impl Default for AnimState {
             page_slide: 0.0,
             sub_tab_t: 1.0,
             toast_anim: 1.0,
+            toast_text: String::new(),
+            toast_hold: 0.0,
+            status_seen: String::new(),
+            suppress_status_once: false,
             progress_smooth: 0.0,
             modal_anim: 0.0,
             shimmer_phase: 0.0,
@@ -186,6 +198,9 @@ impl AnimState {
             self.last_category = category;
             self.page_fade = 0.0;
             self.page_slide = 18.0;
+            self.toast_hold = 0.0;
+            self.toast_anim = 0.0;
+            self.suppress_status_once = true;
         }
         if modal_changed && has_modal {
             self.modal_anim = 0.0;
@@ -211,7 +226,12 @@ impl AnimState {
         self.page_fade = (self.page_fade + dt * 7.5).min(1.0);
         self.page_slide *= (1.0 - speed).max(0.0);
         self.sub_tab_t = (self.sub_tab_t + dt * 7.0).min(1.0);
-        self.toast_anim = (self.toast_anim + dt * 6.5).min(1.0);
+        if self.toast_hold > 0.0 {
+            self.toast_hold -= dt;
+            self.toast_anim = (self.toast_anim + dt * 6.5).min(1.0);
+        } else {
+            self.toast_anim = (self.toast_anim - dt * 3.2).max(0.0);
+        }
         let modal_target = if has_modal { 1.0 } else { 0.0 };
         self.modal_anim += (modal_target - self.modal_anim) * (dt * 14.0).min(1.0);
         self.theme_pulse = (self.theme_pulse + dt * 6.5).min(1.0);
@@ -220,6 +240,19 @@ impl AnimState {
             self.section_expand[i] += (target - self.section_expand[i]) * (dt * 14.0).min(1.0);
         }
         self.shimmer_phase = (self.shimmer_phase + dt * 0.95) % 1.0;
+    }
+
+    /// Raises the status toast for `text` and keeps it up for four seconds.
+    pub fn toast(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if self.toast_text != text {
+            self.toast_text.clear();
+            self.toast_text.push_str(text);
+            self.toast_anim = 0.0;
+        }
+        self.toast_hold = 4.0;
     }
 
     pub fn trigger_page_transition(&mut self) {
@@ -689,20 +722,13 @@ pub(super) fn button(
     accent: bool,
 ) {
     let [x, y, w, h] = rect;
-    let radius = (h * 0.22).clamp(6.0, 10.0);
-    ui.rounded(
-        x,
-        y,
-        w,
-        h,
-        radius,
-        if accent {
-            my3_accent()
-        } else {
-            my3_surface_high()
-        },
-    );
-    if !accent {
+    // One shape for every button: a pill. The accent variant is the primary action and gets the
+    // lit top edge; the plain one is a quiet outline that never competes with it.
+    let radius = (h * 0.5).min(14.0);
+    if accent {
+        ui.primary_pill(rect, radius);
+    } else {
+        ui.rounded(x, y, w, h, radius, color::with_alpha(my3_text(), 0.06));
         ui.border(x, y, w, h, radius, my3_border());
     }
     let padding = (w * 0.055).clamp(4.0, 9.0);
@@ -779,10 +805,9 @@ fn draw_setting_card(
     right_control: SettingControl<'_>,
 ) {
     if let SettingControl::SectionHeader(badge, icon) = right_control {
-        ui.rounded(x, y + 6.0, w, h - 10.0, 10.0, my3_surface());
-        ui.border(x, y + 6.0, w, h - 10.0, 10.0, my3_border());
-        ui.rounded(x + 12.0, y + 13.0, 34.0, 34.0, 8.0, my3_accent_soft());
-        ui.icon(icon, x + 20.0, y + 21.0, 18.0, my3_accent());
+        ui.glass([x, y + 6.0, w, h - 10.0], 14.0, 0.4);
+        ui.rounded(x + 12.0, y + 13.0, 34.0, 34.0, 11.0, my3_accent());
+        ui.icon(icon, x + 20.0, y + 21.0, 18.0, my3_on_accent());
         let text_max = (w - 170.0).max(90.0);
         let fitted_title = ui.fit_text(Face::SemiBold, 13.5, title, text_max);
         ui.text(
@@ -805,15 +830,7 @@ fn draw_setting_card(
         let chip_w = (ui.measure(Face::SemiBold, 10.5, badge) + 22.0).clamp(64.0, 124.0);
         let chip_x = x + w - chip_w - 14.0;
         let chip_y = y + (h - 24.0) * 0.5 + 1.0;
-        ui.rounded(chip_x, chip_y, chip_w, 24.0, 6.0, my3_accent_soft());
-        ui.border(chip_x, chip_y, chip_w, 24.0, 6.0, my3_accent());
-        ui.centered_fit(
-            Face::SemiBold,
-            10.0,
-            [chip_x + 4.0, chip_y, chip_w - 8.0, 24.0],
-            my3_accent(),
-            badge,
-        );
+        ui.chip([chip_x, chip_y, chip_w, 24.0], badge, false);
         return;
     }
 
@@ -823,39 +840,13 @@ fn draw_setting_card(
             | SettingControl::Button(_, _, true)
             | SettingControl::TextField { active: true, .. }
     );
-    ui.rounded(
-        x,
-        y + 1.0,
-        w,
-        (h - 2.0).max(24.0),
-        10.0,
-        if is_active_card {
-            my3_surface_high()
-        } else {
-            my3_card_bg()
-        },
-    );
-    ui.border(
-        x,
-        y + 1.0,
-        w,
-        (h - 2.0).max(24.0),
-        10.0,
-        if is_active_card {
-            my3_accent()
-        } else {
-            my3_card_border()
-        },
-    );
+    let row = [x, y + 1.0, w, (h - 2.0).max(24.0)];
+    ui.rounded(row[0], row[1], row[2], row[3], 14.0,
+        color::with_alpha(my3_text(), if is_active_card { 0.10 } else { 0.045 }));
+    ui.border(row[0], row[1], row[2], row[3], 14.0,
+        if is_active_card { color::with_alpha(my3_accent(), 0.75) } else { my3_card_border() });
     if is_active_card {
-        ui.rounded(
-            x + 4.0,
-            y + 12.0,
-            3.5,
-            (h - 24.0).max(12.0),
-            1.8,
-            my3_accent(),
-        );
+        ui.rounded(x + 1.0, y + 12.0, 3.0, (h - 24.0).max(12.0), 1.5, my3_accent());
     }
 
     let text_max = (w - 236.0).max(90.0);
@@ -1166,10 +1157,13 @@ fn draw_my3_progress_view(
 ) {
     use horizon_client::ui_theme::GradientDirection;
     let progress = fraction.clamp(0.0, 1.0);
-    let cyan = color::hex(0x4cdefa, 255);
-    let violet = color::hex(0xaa67f8, 255);
-    let dim = color::hex(0x0c1829, 205);
-    let line = color::hex(0x96b5d4, 140);
+    // The install card is the theme's own: the accent runs the track, a brighter step marks the
+    // live stage, and the plate is the same glass as the rest of the launcher.
+    let theme = horizon_client::ui_theme::active_theme();
+    let cyan = theme.accent_text;
+    let violet = color::with_alpha(theme.accent_text, 0.78);
+    let dim = color::with_alpha(theme.surface_dim, 0.92);
+    let line = color::with_alpha(theme.border_strong, 0.55);
     let y = (h * 0.12).clamp(54.0, 76.0);
     let card_h = (h - y - 10.0).max(125.0).min(300.0);
     let k = (card_h / 250.0).min(1.0);
@@ -1179,10 +1173,12 @@ fn draw_my3_progress_view(
     let ix = x + pad;
     let iw = (w - pad * 2.0).max(80.0);
     // Layered translucent glass, with the background still visible through it.
-    ui.rounded(x - 2.0, y - 2.0, w + 4.0, card_h + 4.0, 20.0 * k, color::hex(0x6da4ed, 32));
-    ui.rounded(x, y, w, card_h, 18.0 * k, color::hex(0x111c30, 215));
+    ui.rounded(x - 2.0, y - 2.0, w + 4.0, card_h + 4.0, 20.0 * k,
+        color::with_alpha(theme.accent, 0.16));
+    ui.rounded(x, y, w, card_h, 18.0 * k, color::with_alpha(theme.surface, 0.94));
     ui.stroke_rounded(x, y, w, card_h, 18.0 * k, 1.2, line);
-    ui.fill(x + 22.0 * k, y + 1.0, (w - 44.0 * k).max(0.0), 1.0, color::hex(0xd6eafa, 110));
+    ui.fill(x + 22.0 * k, y + 1.0, (w - 44.0 * k).max(0.0), 1.0,
+        color::with_alpha(0xffffff, 0.14));
 
     let badge = 43.0 * k;
     let top = y + pad;
@@ -1256,13 +1252,14 @@ fn draw_my3_progress_view(
     let cx = ix + iw - cw;
     let px = cx - pw - 9.0*k;
     for (rect, label, icon, fill, border, action) in [
-        ([px, by, pw, bh], if paused { "Resume" } else { "Pause" }, if paused { Icon::Play } else { Icon::Pause }, color::hex(0x373b92, 225), cyan, pause_action),
-        ([cx, by, cw, bh], "Cancel", Icon::Close, color::hex(0x792b5b, 225), color::hex(0xf47fb8, 255), cancel_action),
+        ([px, by, pw, bh], if paused { "Resume" } else { "Pause" }, if paused { Icon::Play } else { Icon::Pause }, color::with_alpha(theme.accent, 0.92), color::with_alpha(0xffffff, 0.20), pause_action),
+        ([cx, by, cw, bh], "Cancel", Icon::Close, color::with_alpha(theme.danger, 0.20), color::with_alpha(theme.danger, 0.55), cancel_action),
     ] {
-        ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0*k, fill);
-        ui.stroke_rounded(rect[0], rect[1], rect[2], rect[3], 10.0*k, 1.2, border);
-        ui.icon(icon, rect[0] + 12.0*k, rect[1] + 9.0*k, 14.0*k, my3_text());
-        ui.text(Face::SemiBold, 12.0*k, rect[0] + 32.0*k, rect[1] + 8.0*k, my3_text(), label);
+        ui.rounded(rect[0], rect[1], rect[2], rect[3], bh * 0.5, fill);
+        ui.stroke_rounded(rect[0], rect[1], rect[2], rect[3], bh * 0.5, 1.0, border);
+        let fg = if action == cancel_action { theme.text_primary } else { theme.on_accent };
+        ui.icon(icon, rect[0] + 12.0*k, rect[1] + 9.0*k, 14.0*k, fg);
+        ui.text(Face::SemiBold, 12.0*k, rect[0] + 32.0*k, rect[1] + 8.0*k, fg, label);
         targets.push((rect, action));
     }
     let _ = shimmer_phase;
@@ -1910,15 +1907,16 @@ impl Launcher {
         ui.set_stagger_transition((reveal * 3.0).min(1.0), 0.0, 0.0);
         // The brand pill carries the V itself (the intro's mark, not a "V+" glyph pair) beside
         // the launcher's name; the account pill below it keeps the avatar and the player name.
-        ui.rounded(12.0, 8.0, BRAND_W, 40.0, 20.0, my3_surface());
-        ui.border(12.0, 8.0, BRAND_W, 40.0, 20.0, my3_border());
-        // The brand pill carries the varsity V itself (the intro's mark), not the grass block.
-        ui.vortex_logo(34.0, 28.0, 24.0, 1.0);
-        ui.text(Face::SemiBold, 15.0, 56.0, 9.0, my3_text(), "Vortex+");
-        ui.text(Face::Regular, 9.0, 56.0, 26.0, my3_muted(), &format!("Android {}", crate::backend::VERSION));
-        let account_rect = [12.0, 54.0, 128.0, 36.0];
-        ui.rounded(account_rect[0], account_rect[1], account_rect[2], account_rect[3], 18.0, my3_surface());
-        ui.border(account_rect[0], account_rect[1], account_rect[2], account_rect[3], 18.0, my3_border());
+        ui.glass([12.0, 8.0, BRAND_W, 40.0], 20.0, 0.6);
+        // The brand pill carries the varsity V on its own lit tile (the intro's mark), the name in
+        // the design's weight, and the build line under it.
+        ui.rounded(19.0, 15.0, 26.0, 26.0, 9.0, my3_accent());
+        ui.vortex_logo(20.0, 16.0, 24.0, 1.0);
+        ui.text(Face::SemiBold, 15.5, 52.0, 12.0, my3_text(), "Vortex+");
+        ui.text(Face::Regular, 8.6, 52.5, 30.0,
+            color::with_alpha(my3_muted(), 0.92), &format!("ANDROID {}", crate::backend::VERSION));
+        let account_rect = [12.0, 52.0, 128.0, 36.0];
+        ui.glass(account_rect, 18.0, 0.25);
         self.wardrobe.draw_head(&mut ui, 18.0, 57.0, 30.0);
         let label = ui.fit_text(Face::Medium, 11.0, &account_name, 72.0);
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
@@ -1934,10 +1932,7 @@ impl Launcher {
         // Header pills share one height and one shape; the width is whatever the line leaves,
         // so on a narrow screen they read as short pills rather than stubs.
         let pill_h = 34.0;
-        ui.rounded(discord_rect[0], discord_rect[1], discord_rect[2], pill_h, pill_h * 0.5,
-            my3_surface());
-        ui.border(discord_rect[0], discord_rect[1], discord_rect[2], pill_h, pill_h * 0.5,
-            my3_border());
+        ui.glass([discord_rect[0], discord_rect[1], discord_rect[2], pill_h], pill_h * 0.5, 0.25);
         if discord_rect[2] > 0.0 {
             self.targets.push((discord_rect, Action::Discord));
         }
@@ -2072,19 +2067,26 @@ impl Launcher {
         self.anim.step(page, self.catalog.settings_category,
             nav_y + selected_idx as f32 * nav_step, has_any_modal, self.catalog.sections);
         ui.set_stagger_transition(((reveal - 0.16) * 4.0).clamp(0.0, 1.0), 0.0, 0.0);
-        // One rounded plate behind the whole column, so the pills read as a single line.
-        let dock_pad = 4.0;
-        let plate_h = nav_step * nav_pages.len() as f32;
-        ui.rounded(nav_x - dock_pad, nav_y, nav_w + dock_pad * 2.0, plate_h, 22.0, my3_surface());
-        ui.stroke_rounded(nav_x - dock_pad, nav_y, nav_w + dock_pad * 2.0, plate_h, 22.0,
-            1.0, my3_border());
-        ui.rounded(nav_x, self.anim.nav_pill_y, nav_w, nav_h - 2.0, (nav_h - 2.0) * 0.5,
+        // The rail: one glass column with a hairline accent spine. The open section is a filled
+        // pill that slides between rows, and its icon chip takes the accent; the others keep a
+        // quiet chip so the column still reads as one line of places rather than a list of text.
+        let dock_pad = 5.0;
+        let plate = [nav_x - dock_pad, nav_y - dock_pad, nav_w + dock_pad * 2.0,
+            nav_step * nav_pages.len() as f32 + dock_pad * 2.0];
+        ui.glass(plate, 22.0, 0.0);
+        ui.fill(plate[0] + 6.0, nav_y + 6.0, 2.0, (plate[3] - 12.0).max(4.0),
+            color::with_alpha(my3_accent(), 0.30));
+        let pill_h = (nav_h - 4.0).max(12.0);
+        ui.rounded(nav_x + 1.0, self.anim.nav_pill_y + 2.0, nav_w - 2.0, pill_h, pill_h * 0.5,
             my3_nav_active());
+        ui.stroke_rounded(nav_x + 1.0, self.anim.nav_pill_y + 2.0, nav_w - 2.0, pill_h,
+            pill_h * 0.5, 1.0, color::with_alpha(my3_accent(), 0.55));
+        // A soft lit edge on the pill's left, so the open row reads as the raised one.
+        ui.fill(nav_x + 2.0, self.anim.nav_pill_y + 2.0 + pill_h * 0.28, 2.0, pill_h * 0.44,
+            color::with_alpha(my3_accent(), 0.90));
         let nav_face_size = (13.5 * nav_scale).clamp(9.4, 13.5);
-        // Every section's icon sits on its own soft chip, which is what makes the dock read as
-        // an upgrade over a column of plain text lines.
-        let nav_chip = (nav_h * 0.66).clamp(17.0, 26.0);
-        let nav_icon = (nav_chip * 0.72).clamp(12.0, 18.0);
+        let nav_chip = (nav_h * 0.62).clamp(17.0, 26.0);
+        let nav_icon = (nav_chip * 0.70).clamp(12.0, 18.0);
         for (i, item) in nav_pages.iter().enumerate() {
             let y = nav_y + i as f32 * nav_step;
             let item_progress = ((reveal - 0.24 - i as f32 * 0.045) * 5.0).clamp(0.0, 1.0);
@@ -2092,25 +2094,32 @@ impl Launcher {
             ui.set_stagger_transition(item_progress, 0.0, y);
             let selected = *item == page;
             let face = if selected { Face::SemiBold } else { Face::Medium };
-            let chip_x = nav_x + 6.0;
+            let chip_x = nav_x + 7.0;
             let chip_y = y + (nav_h - nav_chip) * 0.5;
-            ui.rounded(chip_x, chip_y, nav_chip, nav_chip, nav_chip * 0.32,
-                if selected { my3_accent_soft() } else { my3_surface_high() });
+            ui.rounded(chip_x, chip_y, nav_chip, nav_chip, nav_chip * 0.34,
+                if selected {
+                    my3_accent()
+                } else {
+                    color::with_alpha(my3_text(), 0.07)
+                });
             ui.icon(page_icon(*item), chip_x + (nav_chip - nav_icon) * 0.5,
                 chip_y + (nav_chip - nav_icon) * 0.5, nav_icon,
-                if selected { my3_accent() } else { my3_text() });
-            let text = ui.fit_text(face, nav_face_size, nav_label(*item), nav_w - nav_chip - 24.0);
-            ui.text(face, nav_face_size, chip_x + nav_chip + 8.0,
-                y + (nav_h - nav_face_size) * 0.5, my3_text(), &text);
+                if selected { my3_on_accent() } else { my3_muted() });
+            let text = ui.fit_text(face, nav_face_size, nav_label(*item), nav_w - nav_chip - 26.0);
+            ui.text(face, nav_face_size, chip_x + nav_chip + 9.0,
+                y + (nav_h - nav_face_size) * 0.5,
+                if selected { my3_text() } else { my3_muted() }, &text);
             self.targets.push(([nav_x, y, nav_w, nav_h], Action::Page(*item)));
         }
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
         let compact = content_w < 430.0;
         let slide_y = self.anim.page_slide * 0.35;
+        // A page's column is one sheet with a hairline and a top edge light; the section's name
+        // and its accent rule sit above it, on the scene, so the title is never boxed in.
         if page != Page::Play {
-            ui.rounded(content_x - 12.0, 54.0, content_w + 22.0, (h - 58.0).max(100.0), 20.0, my3_surface());
-            ui.stroke_rounded(content_x - 12.0, 54.0, content_w + 22.0, (h - 58.0).max(100.0), 20.0, 1.0, my3_border());
+            let panel = [content_x - 12.0, 52.0, content_w + 22.0, (h - 56.0).max(100.0)];
+            ui.glass(panel, 22.0, 0.25);
         }
         let content_reveal = ((reveal - 0.25) / 0.75).clamp(0.0, 1.0);
         ui.set_stagger_transition(self.anim.page_fade.min(content_reveal), 0.0, 52.0);
@@ -2343,19 +2352,21 @@ impl Launcher {
                     "Resource Packs"
                 },
             );
+            ui.accent_rule(content_x, header_y + 24.0, 30.0);
             if page == Page::Mods {
                 let bx = content_x + 72.0;
                 let bw = (content_w - 72.0).max(120.0);
                 let by = header_y - 4.0;
-                ui.rounded(bx, by, bw, 32.0, 9.0, horizon_client::hud::rgba(28, 22, 14, 195));
-                ui.border(bx, by, bw, 32.0, 9.0, horizon_client::hud::rgba(242, 184, 75, 130));
+                let shell = horizon_client::ui_theme::active_theme();
+                ui.rounded(bx, by, bw, 32.0, 10.0, color::with_alpha(shell.danger, 0.14));
+                ui.border(bx, by, bw, 32.0, 10.0, color::with_alpha(shell.danger, 0.42));
                 ui.text_clipped(
                     Face::SemiBold,
                     10.2,
                     bx + 10.0,
                     by + 3.0,
                     bw - 20.0,
-                    horizon_client::hud::rgba(255, 220, 140, 255),
+                    shell.text_primary,
                     "Not all mods are working and supported",
                 );
                 ui.text_clipped(
@@ -2364,16 +2375,15 @@ impl Launcher {
                     bx + 10.0,
                     by + 16.5,
                     bw - 20.0,
-                    horizon_client::hud::rgba(224, 214, 196, 235),
-                    "These are community mods and need heavy work on",
+                    shell.text_muted,
+                    "Community mods may need extra work to load",
                 );
             } else if page == Page::Shaders {
                 use crate::shader_catalog::Origin;
                 let seg_w = 104.0;
-                let group_x = content_x + content_w - seg_w * 2.0 - 3.0;
+                let group = [content_x + content_w - seg_w * 2.0, header_y - 2.0, seg_w * 2.0, 30.0];
                 for (i, origin) in [Origin::Horizon, Origin::Modrinth].into_iter().enumerate() {
-                    let rx = group_x + i as f32 * (seg_w + 3.0);
-                    let rect = [rx, header_y - 2.0, seg_w, 30.0];
+                    let rect = group;
                     let active = self.catalog.config.shader_source == origin;
                     ui.m3_connected_segment(
                         rect,
@@ -2383,7 +2393,9 @@ impl Launcher {
                         active,
                         Some(Icon::Shaders),
                     );
-                    self.targets.push((rect, Action::ShaderSource(origin)));
+                    let seg_w = group[2] * 0.5;
+                    let cell = [group[0] + i as f32 * seg_w, group[1], seg_w, group[3]];
+                    self.targets.push((cell, Action::ShaderSource(origin)));
                 }
             }
 
@@ -2555,8 +2567,8 @@ impl Launcher {
                 if y + 64.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 64.0, 14.0, my3_card_bg());
-                ui.border(content_x, y, content_w, 64.0, 14.0, my3_card_border());
+                ui.rounded(content_x, y, content_w, 64.0, 16.0, color::with_alpha(my3_text(), 0.045));
+                ui.border(content_x, y, content_w, 64.0, 16.0, my3_card_border());
 
                 // Project icon: fetched Modrinth PFP if available, else MY3 vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(*id) {
@@ -2642,8 +2654,8 @@ impl Launcher {
                 if y + 64.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 64.0, 14.0, my3_card_bg());
-                ui.border(content_x, y, content_w, 64.0, 14.0, my3_card_border());
+                ui.rounded(content_x, y, content_w, 64.0, 16.0, color::with_alpha(my3_text(), 0.045));
+                ui.border(content_x, y, content_w, 64.0, 16.0, my3_card_border());
 
                 // Project icon: fetched RGBA icon if ready, else MY3 vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(&p.id) {
@@ -2843,18 +2855,36 @@ impl Launcher {
         if !in_progress_dialog {
             let show_corner_links = page == Page::Settings
                 && self.catalog.settings_category == SettingsCategory::Overview;
-            let status = self.error.as_deref().unwrap_or(&self.catalog.status);
-            if !status.is_empty() && !page.is_catalog() && (page != Page::Play || self.error.is_some()) {
+            if page.is_catalog() {
+                self.anim.toast_hold = 0.0;
+            } else {
+                let status = self.error.as_deref().unwrap_or(&self.catalog.status);
+                if self.anim.suppress_status_once {
+                    // A page opens quiet: whatever note the last page left behind is acknowledged
+                    // here and never raised.
+                    self.anim.suppress_status_once = false;
+                    self.anim.status_seen.clear();
+                    self.anim.status_seen.push_str(status);
+                } else if status != self.anim.status_seen {
+                    self.anim.status_seen.clear();
+                    self.anim.status_seen.push_str(status);
+                    self.anim.toast(status);
+                }
+            }
+            // The toast shows the last note, not whatever the current page happens to hold, so a
+            // page that never raised one stays clean.
+            if self.anim.toast_hold > 0.0 || self.anim.toast_anim > 0.02 {
                 let max_snack_w = if show_corner_links {
                     (content_w - 224.0).max(120.0)
                 } else {
                     content_w.max(160.0)
                 };
+                let text = self.anim.toast_text.clone();
                 ui.m3_snackbar_toast(
                     content_x,
                     h - 38.0,
                     max_snack_w,
-                    status,
+                    &text,
                     self.error.is_some(),
                     self.anim.toast_anim,
                 );
@@ -3483,7 +3513,7 @@ impl Launcher {
                 x + 22.0,
                 y + 24.0,
                 my3_text(),
-                "Exit volt plus?",
+                "Exit Vortex+?",
             );
             let bw = (width - 52.0) * 0.5;
             button(
@@ -3659,10 +3689,10 @@ impl Launcher {
         // Top-right 4-segment Material 2026 Connected Button Group for CompilerMode
         let mode_count = CompilerMode::ALL.len();
         let seg_w = if compact { 76.0 } else { 98.0 };
-        let group_x = content_x + content_w - seg_w * (mode_count as f32) - (mode_count as f32 - 1.0) * 3.0;
+        let group = [content_x + content_w - seg_w * (mode_count as f32), header_y - 1.0,
+            seg_w * (mode_count as f32), 30.0];
         for (i, mode) in CompilerMode::ALL.into_iter().enumerate() {
-            let rx = group_x + i as f32 * (seg_w + 3.0);
-            let rect = [rx, header_y - 1.0, seg_w, 30.0];
+            let rect = group;
             let active = self.catalog.compiler_mode == mode;
             ui.m3_connected_segment(
                 rect,
@@ -3672,7 +3702,9 @@ impl Launcher {
                 active,
                 Some(Icon::Terminal),
             );
-            self.targets.push((rect, Action::SetCompilerMode(mode)));
+            let cell_w = group[2] / mode_count as f32;
+            let cell = [group[0] + i as f32 * cell_w, group[1], cell_w, group[3]];
+            self.targets.push((cell, Action::SetCompilerMode(mode)));
         }
 
         // Row 1: Modrinth Slug / URL / File Path Input + "Port & Compile" / "Build Native .so" CTA + "+ Pick .jar"
@@ -3906,9 +3938,9 @@ impl Launcher {
             Action::RefreshReplays,
             false,
         );
-        let seg_start = refresh_r[0] - seg_w * 2.0 - 10.0;
+        let group = [refresh_r[0] - seg_w * 2.0 - 10.0, header_y, seg_w * 2.0, 30.0];
         for (i, (tab, lbl)) in tabs.into_iter().enumerate() {
-            let r = [seg_start + i as f32 * (seg_w + 3.0), header_y, seg_w, 30.0];
+            let r = group;
             ui.m3_connected_segment(
                 r,
                 i,
@@ -3917,7 +3949,9 @@ impl Launcher {
                 self.catalog.replays_sub_tab == tab,
                 None,
             );
-            self.targets.push((r, Action::SetReplaysSubTab(tab)));
+            let cell_w = group[2] * 0.5;
+            let cell = [group[0] + i as f32 * cell_w, group[1], cell_w, group[3]];
+            self.targets.push((cell, Action::SetReplaysSubTab(tab)));
         }
 
         match self.catalog.replays_sub_tab {
@@ -4661,9 +4695,9 @@ impl Launcher {
             (InventorySubTab::Server, "Server"),
             (InventorySubTab::Screenshot, "Screenshot"),
         ];
-        let seg_start = content_x + content_w - seg_w * 3.0 - 6.0;
+        let group = [content_x + content_w - seg_w * 3.0, header_y - 1.0, seg_w * 3.0, 30.0];
         for (i, (tab, lbl)) in tabs.into_iter().enumerate() {
-            let r = [seg_start + i as f32 * (seg_w + 3.0), header_y - 1.0, seg_w, 30.0];
+            let r = group;
             ui.m3_connected_segment(
                 r,
                 i,
@@ -4672,7 +4706,9 @@ impl Launcher {
                 self.catalog.inventory_sub_tab == tab,
                 None,
             );
-            self.targets.push((r, Action::SetInventorySubTab(tab)));
+            let cell_w = group[2] / 3.0;
+            let cell = [group[0] + i as f32 * cell_w, group[1], cell_w, group[3]];
+            self.targets.push((cell, Action::SetInventorySubTab(tab)));
         }
 
         match self.catalog.inventory_sub_tab {
@@ -5024,13 +5060,9 @@ impl Launcher {
 
         // Top right Material 2026 Connected Button Group (Library vs File Manager)
         let tab_w = if compact { 106.0 } else { 128.0 };
-        let lib_rect = [
-            content_x + content_w - tab_w * 2.0 - 3.0,
-            header_y - 1.0,
-            tab_w,
-            32.0,
-        ];
-        let fm_rect = [content_x + content_w - tab_w, header_y - 1.0, tab_w, 32.0];
+        let group = [content_x + content_w - tab_w * 2.0, header_y - 1.0, tab_w * 2.0, 32.0];
+        let lib_rect = group;
+        let fm_rect = group;
         ui.m3_connected_segment(
             lib_rect,
             0,
@@ -5040,7 +5072,8 @@ impl Launcher {
             Some(Icon::Installed),
         );
         self.targets
-            .push((lib_rect, Action::SetInstalledSubTab(InstalledSubTab::Library)));
+            .push(([group[0], group[1], group[2] * 0.5, group[3]],
+                Action::SetInstalledSubTab(InstalledSubTab::Library)));
         ui.m3_connected_segment(
             fm_rect,
             1,
@@ -5050,7 +5083,8 @@ impl Launcher {
             Some(Icon::Folder),
         );
         self.targets
-            .push((fm_rect, Action::SetInstalledSubTab(InstalledSubTab::FileManager)));
+            .push(([group[0] + group[2] * 0.5, group[1], group[2] * 0.5, group[3]],
+                Action::SetInstalledSubTab(InstalledSubTab::FileManager)));
 
         if self.catalog.installed_sub_tab == InstalledSubTab::Library {
             // Row 1: Search filter input + Sort selector + Quick Import CTA
@@ -5248,19 +5282,13 @@ impl Launcher {
                 if y + card_h < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, card_h, 14.0, my3_card_bg());
-                ui.border(
-                    content_x,
-                    y,
-                    content_w,
-                    card_h,
-                    14.0,
-                    if item.enabled {
-                        my3_accent()
-                    } else {
-                        my3_card_border()
-                    },
-                );
+                ui.rounded(content_x, y, content_w, card_h, 16.0,
+                    color::with_alpha(my3_text(), if item.enabled { 0.075 } else { 0.045 }));
+                ui.border(content_x, y, content_w, card_h, 16.0,
+                    if item.enabled { color::with_alpha(my3_accent(), 0.60) } else { my3_card_border() });
+                if item.enabled {
+                    ui.rounded(content_x + 1.0, y + 14.0, 3.0, card_h - 28.0, 1.5, my3_accent());
+                }
 
                 // Left project/mod icon or centered vector icon inside 44x44dp box
                 let kind_icon = match item.kind {
@@ -5312,9 +5340,9 @@ impl Launcher {
                         44.0,
                         12.0,
                         if item.enabled {
-                            my3_accent_soft()
+                            color::with_alpha(my3_accent(), 0.20)
                         } else {
-                            my3_surface_high()
+                            color::with_alpha(my3_text(), 0.07)
                         },
                     );
                     ui.icon(
@@ -5345,29 +5373,7 @@ impl Launcher {
                     &fitted_title,
                 );
                 let badge_x = text_x + title_w + 8.0;
-                ui.rounded(
-                    badge_x,
-                    y + 11.0,
-                    status_w,
-                    18.0,
-                    9.0,
-                    if item.enabled {
-                        my3_accent_soft()
-                    } else {
-                        my3_surface_high()
-                    },
-                );
-                ui.centered_fit(
-                    Face::SemiBold,
-                    8.5,
-                    [badge_x, y + 11.0, status_w, 18.0],
-                    if item.enabled {
-                        my3_accent()
-                    } else {
-                        my3_muted()
-                    },
-                    status_str,
-                );
+                ui.chip([badge_x, y + 11.0, status_w, 18.0], status_str, item.enabled);
 
                 ui.text_clipped(
                     Face::Regular,
@@ -7997,9 +8003,10 @@ impl Launcher {
         let touch_cfg = self.touch_settings();
         let active_style = touch_cfg.control_style;
 
-        // Mode selector strip (MCPE vs GoyControl)
+        // Mode selector: the one segmented control, full width, so the two styles read as a
+        // switch on this page rather than as two separate cards.
         let mode_y = header_y + 44.0;
-        let mode_w = (content_w - 10.0) * 0.5;
+        let group = [content_x, mode_y, content_w, 34.0];
         for (i, (label, style)) in [
             ("MCPE Classic", ControlStyle::Mcpe),
             ("GoyControl / Java", ControlStyle::GoyControl),
@@ -8007,33 +8014,10 @@ impl Launcher {
         .into_iter()
         .enumerate()
         {
-            let rx = content_x + i as f32 * (mode_w + 10.0);
-            let rect = [rx, mode_y, mode_w, 34.0];
             let selected = active_style == style;
-            ui.rounded(
-                rx,
-                mode_y,
-                mode_w,
-                34.0,
-                14.0,
-                if selected { my3_accent_soft() } else { my3_card_bg() },
-            );
-            ui.border(
-                rx,
-                mode_y,
-                mode_w,
-                34.0,
-                14.0,
-                if selected { my3_accent() } else { my3_card_border() },
-            );
-            ui.centered_fit(
-                Face::SemiBold,
-                12.0,
-                rect,
-                if selected { my3_text() } else { my3_muted() },
-                label,
-            );
-            self.targets.push((rect, Action::SelectControlMode(style)));
+            ui.m3_connected_segment(group, i, 2, label, selected, None);
+            let cell = [content_x + i as f32 * content_w * 0.5, mode_y, content_w * 0.5, 34.0];
+            self.targets.push((cell, Action::SelectControlMode(style)));
         }
 
         // Studio toolbar buttons
@@ -8137,27 +8121,28 @@ impl Launcher {
             if !meta.is_default {
                 let del_rect = [content_x + content_w - 178.0, ry + 13.0, 76.0, 30.0];
                 let del_action = Action::DeleteStudioPreset(style, idx as u32);
+                let theme = horizon_client::ui_theme::active_theme();
                 ui.rounded(
                     del_rect[0],
                     del_rect[1],
                     del_rect[2],
                     del_rect[3],
-                    15.0,
-                    0xff4a_2028,
+                    del_rect[3] * 0.5,
+                    color::with_alpha(theme.danger, 0.16),
                 );
                 ui.border(
                     del_rect[0],
                     del_rect[1],
                     del_rect[2],
                     del_rect[3],
-                    15.0,
-                    0xffb8_4a58,
+                    del_rect[3] * 0.5,
+                    color::with_alpha(theme.danger, 0.50),
                 );
                 ui.centered_fit(
                     Face::SemiBold,
                     11.0,
                     del_rect,
-                    0xffff_d7dc,
+                    theme.text_primary,
                     "Delete",
                 );
                 if let Some(clipped) = ui.clip_rect(del_rect) {
@@ -8165,19 +8150,19 @@ impl Launcher {
                 }
                 self.list_targets.push((del_rect, del_action));
             }
-            ui.rounded(
-                act_rect[0],
-                act_rect[1],
-                act_rect[2],
-                act_rect[3],
-                15.0,
-                if active { my3_accent() } else { my3_surface_high() },
-            );
+            if active {
+                ui.primary_pill(act_rect, act_rect[3] * 0.5);
+            } else {
+                ui.rounded(act_rect[0], act_rect[1], act_rect[2], act_rect[3],
+                    act_rect[3] * 0.5, color::with_alpha(my3_text(), 0.07));
+                ui.border(act_rect[0], act_rect[1], act_rect[2], act_rect[3],
+                    act_rect[3] * 0.5, my3_border());
+            }
             ui.centered_fit(
                 Face::SemiBold,
                 11.0,
                 act_rect,
-                if active { 0xff1b_1327 } else { my3_text() },
+                if active { my3_on_accent() } else { my3_text() },
                 if active { "Active" } else { "Use" },
             );
             let card_use_rect = if meta.is_default {
@@ -8221,6 +8206,7 @@ impl Launcher {
                 my3_text(),
                 "Settings",
             );
+            ui.accent_rule(content_x, 84.0 + slide_y, 34.0);
 
             let cards: [(Icon, &str, &str, Action); 9] = [
                 (
@@ -8279,7 +8265,7 @@ impl Launcher {
                 ),
             ];
 
-            let grid_top = 98.0 + slide_y;
+            let grid_top = 100.0 + slide_y;
             let list_bottom = h - 34.0;
             let gap_x = 14.0;
             let gap_y = 10.0;
@@ -8329,29 +8315,27 @@ impl Launcher {
                 }
                 let rect = [cx, cy, card_w, card_h];
 
-                ui.rounded(cx, cy, card_w, card_h, 16.0, my3_card_bg());
-                ui.border(cx, cy, card_w, card_h, 16.0, my3_card_border());
+                ui.rounded(cx, cy, card_w, card_h, 18.0, color::with_alpha(my3_text(), 0.05));
+                ui.border(cx, cy, card_w, card_h, 18.0, my3_card_border());
 
-                // Left vector icon + vertical divider line matching 45062.jpg
-                let icon_size = 20.0;
+                // The icon sits on its own tinted tile, so each row scans by shape before text.
+                let tile = (card_h - 20.0).clamp(28.0, 40.0);
+                ui.rounded(cx + 12.0, cy + (card_h - tile) * 0.5, tile, tile, tile * 0.34,
+                    color::with_alpha(my3_accent(), 0.16));
+                let icon_size = tile * 0.52;
                 ui.icon(
                     icon,
-                    cx + 20.0,
+                    cx + 12.0 + (tile - icon_size) * 0.5,
                     cy + (card_h - icon_size) * 0.5,
                     icon_size,
                     my3_accent(),
                 );
-                ui.rounded(
-                    cx + 54.0,
-                    cy + card_h * 0.26,
-                    1.5,
-                    card_h * 0.48,
-                    0.75,
-                    my3_border(),
-                );
+                // A chevron at the trailing edge marks the row as a door, not a label.
+                ui.icon(Icon::ArrowRight, cx + card_w - 22.0, cy + (card_h - 14.0) * 0.5, 14.0,
+                    color::with_alpha(my3_muted(), 0.8));
 
-                let text_x = cx + 68.0;
-                let text_max = (card_w - 82.0).max(60.0);
+                let text_x = cx + 22.0 + tile;
+                let text_max = (card_w - tile - 52.0).max(60.0);
                 let fitted_title = ui.fit_text(Face::SemiBold, 15.5, title, text_max);
                 let fitted_sub = ui.fit_text(Face::Regular, 12.5, subtitle, text_max);
                 let text_block_y = cy + (card_h - 40.0) * 0.5;

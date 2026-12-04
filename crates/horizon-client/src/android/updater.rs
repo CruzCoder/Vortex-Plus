@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-pub const CURRENT_VERSION: &str = "1.1.2";
+pub const CURRENT_VERSION: &str = "1.2.0";
 pub const REPO: &str = "CruzCoder/Vortex-Plus";
 pub const OWNER_GITHUB_URL: &str = "https://github.com/CruzCoder";
 pub const WEBSITE_DOWNLOADS_URL: &str = "https://cruzcoder.github.io/Vortex-Plus/#downloads";

@@ -5360,7 +5360,7 @@ impl Launcher {
 
                 // Status badge pill ("ACTIVE" vs "OFF")
                 let status_str = if item.enabled { "ACTIVE" } else { "OFF" };
-                let status_w = if item.enabled { 48.0 } else { 34.0 };
+                let status_w = if item.enabled { 58.0 } else { 40.0 };
                 let text_x = content_x + 64.0;
                 let max_title_w = (content_w - 280.0 - status_w).max(60.0);
                 let fitted_title = ui.fit_text(Face::SemiBold, 14.5, &item.title, max_title_w);

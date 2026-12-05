@@ -14611,17 +14611,15 @@ impl Launcher {
         // is and places everything itself, so the targets below are the drawn ones exactly.
         let size = (content_w.max(160.0), h - 20.0);
         let origin = [content_x, 52.0];
-        ui.clipped([content_x, 52.0, size.0, size.1 - 52.0], |ui| {
-            crate::vortex_pages::chat::draw(
-                ui,
-                origin,
-                &self.chat.messages,
-                &self.chat.typed,
-                self.chat.thinking,
-                self.chat_scroll,
-                size,
-            );
-        });
+        crate::vortex_pages::chat::draw(
+            ui,
+            origin,
+            &self.chat.messages,
+            &self.chat.typed,
+            self.chat.thinking,
+            self.chat_scroll,
+            size,
+        );
         let placed = |rect: [f32; 4]| [rect[0] + origin[0], rect[1] + origin[1], rect[2], rect[3]];
         for (rect, press) in
             crate::vortex_pages::chat::controls(size, crate::vortex_pages::chat::SUGGESTIONS.len())
@@ -14766,7 +14764,7 @@ impl Launcher {
     /// name and never inherited by accident. Each clears `targets` when it opens, so the page's own
     /// controls cannot be pressed through it.
     fn draw_music_modals(&mut self, ui: &mut Ui, w: f32, full_h: f32, ime_top_dp: Option<f32>) {
-        use horizon_client::internet_music::{self, format_bytes, MusicSort};
+        use horizon_client::internet_music::{self, format_bytes, format_duration, MusicSort};
         // Every value the modals read, because the old page's whole preamble lived in the stage
         // this was split out of.
         let playlists = internet_music::playlists();
@@ -15116,7 +15114,7 @@ impl Launcher {
     /// Asks the Helper a question: the page's typed one, or `question` for a suggestion pill. The
     /// request runs on a worker (`vortex_chat::spawn_ask`) and `poll_helper_reply` turns the answer
     /// into a bubble, so the draw thread never waits on the network.
-    fn ask_helper(&mut self, question: Option<String>) {
+    pub(super) fn ask_helper(&mut self, question: Option<String>) {
         if let Some(question) = question {
             self.chat.typed = question;
         }
@@ -15162,7 +15160,7 @@ fn music_press_action(press: crate::vortex_pages::music::Press) -> Option<Action
         Press::Next => Action::MusicNext,
         Press::TogglePause => Action::MusicTogglePause,
         Press::Mute => Action::MusicToggleMute,
-        Press::Volume(d) => Action::MusicStepVolume(d),
+        Press::Volume(d) => Action::MusicStepVolume(d as f32 * 0.15),
         Press::Seek(frac) => Action::MusicSeekFrac(frac),
         Press::Search => Action::MusicSearch,
         Press::TypeQuery => Action::Field("music_query"),

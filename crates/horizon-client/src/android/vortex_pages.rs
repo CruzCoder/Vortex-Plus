@@ -137,14 +137,18 @@ impl<'u, 'a> Shift<'u, 'a> {
         self.ui.image(key, w, h, rgba, x + self.dx, y + self.dy, dw, dh)
     }
 
-    /// Narrowing the clip keeps the shift: the page clips against its own coordinates.
-    pub fn clipped<F: FnOnce(&mut Self)>(&mut self, rect: [f32; 4], draw: F) {
-        let shifted = self.shifted(rect);
-        let (dx, dy) = (self.dx, self.dy);
-        self.ui.clipped(shifted, |ui| {
-            let mut inner = Shift { ui, dx, dy };
-            draw(&mut inner);
-        });
+    /// Clips to `rect`, in the page's own coordinates. The launcher's other pages use the same
+    /// explicit `set_clip` / `set_clip(None)` pair for a region, so this matches them; `Unclip`
+    /// below reads better at the call site than a bare `None` that says nothing about the shift.
+    pub fn set_clip(&mut self, rect: [f32; 4]) {
+        let rect = self.shifted(rect);
+        self.ui.set_clip(Some(rect));
+    }
+
+    /// Restores an unclipped page. The page is drawn full-screen, so there is no outer region to
+    /// keep.
+    pub fn clear_clip(&mut self) {
+        self.ui.set_clip(None);
     }
 
     pub fn shifted(&self, rect: [f32; 4]) -> [f32; 4] {
@@ -531,9 +535,7 @@ pub mod music {
         // ---- the shelf ----
         let bottom = top + shelf_height(h);
         let clip = [pad, top, w - pad * 2.0, shelf_height(h)];
-        let style = skin;
-        ui.clipped(clip, move |ui| {
-        let skin = style;
+        ui.set_clip(clip);
         if view.rows.is_empty() {
             let message = if view.status.is_empty() {
                 "Nothing here yet: search for a song above"
@@ -593,7 +595,7 @@ pub mod music {
             let _ = index;
             y += CARD + GAP;
         }
-        });
+        ui.clear_clip();
 
         // ---- the control bar ----
         let bar_y = h - CONTROL + 8.0;
@@ -927,10 +929,10 @@ pub mod chat {
         bubbles.iter().map(|bubble| bubble.height + 8.0).sum()
     }
 
-    /// Draws the page. `size` is the content column the launcher gives every page (the dock takes
-    /// the right edge), and every coordinate below is relative to it. `typed` is the Ask box's
-    /// text, `thinking` whether a request is in flight, and `scroll` the column's offset (the
-    /// caller clamps it with [`transport_height`]).
+    /// Draws the page. `size` is the page's own column and `origin` where it starts on screen;
+    /// every coordinate below is the page's. `typed` is the Ask box's text, `thinking` whether a
+    /// request is in flight, and `scroll` the conversation's offset (the caller clamps it with
+    /// [`scroll_view`]).
     pub fn draw(
         ui: &mut Ui,
         origin: [f32; 2],
@@ -953,7 +955,7 @@ pub mod chat {
         ui.text(Face::Medium, 13.0, pad + 24.0, 18.0, skin.text, "Back");
         let badge = [w * 0.5 - 92.0, 10.0, 30.0, 30.0];
         ui.rounded(badge[0], badge[1], badge[2], badge[3], 9.0, color::with_alpha(skin.accent, 0.20));
-        draw_helper_face(ui, badge[0] + 6.0, badge[1] + 6.0, 18.0, skin.accent);
+        draw_helper_face(&mut ui, badge[0] + 6.0, badge[1] + 6.0, 18.0, skin.accent);
         ui.text(Face::SemiBold, 15.5, badge[0] + 38.0, 16.0, skin.text, "Minecraft Helper");
         let state = if thinking { "thinking…" } else { "ask me anything" };
         ui.text(Face::Regular, 10.0, badge[0] + 38.0, 33.0, skin.muted, state);
@@ -961,9 +963,7 @@ pub mod chat {
 
         // The bubble column, clipped so a scroll never draws over the header or the Ask box.
         let column = column(size);
-        let style = skin;
-        ui.clipped(column, move |ui| {
-        let skin = style;
+        ui.set_clip(column);
         let column_w = column[2];
         let bubbles = layout(messages, column_w, &mut |text, width| {
             let fitted = ui.fit_text(Face::Regular, 12.5, text, width);
@@ -1031,7 +1031,7 @@ pub mod chat {
             let _ = (h, pad);
             y += bh + 8.0;
         }
-        });
+        ui.clear_clip();
 
         // The suggestion strip: four pills, one tap to ask.
         for (i, suggestion) in SUGGESTIONS.iter().enumerate() {
@@ -1060,7 +1060,7 @@ pub mod chat {
     }
 
     /// The Helper's face: a rounded head with two eyes, drawn from shapes so it needs no icon.
-    fn draw_helper_face(ui: &mut Ui, x: f32, y: f32, size: f32, ink: u32) {
+    fn draw_helper_face(ui: &mut Shift<'_, '_>, x: f32, y: f32, size: f32, ink: u32) {
         ui.rounded(x, y, size, size, size * 0.3, color::with_alpha(ink, 0.22));
         let eye = (size * 0.16).max(1.5);
         ui.rounded(x + size * 0.28 - eye * 0.5, y + size * 0.38, eye, eye, eye * 0.5, ink);

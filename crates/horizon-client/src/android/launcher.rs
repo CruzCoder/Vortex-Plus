@@ -671,6 +671,9 @@ impl Launcher {
                 );
             }
         });
+        // Read before `home` is moved into the struct below; `ChatState` is the only field built
+        // from a path that is not already borrowed from `self`.
+        let chat = crate::vortex_chat::ChatState::load(&home);
         let mut catalog = Catalog::new(&home);
         if crate::diagnostics::previous_unclean(&home) {
             catalog.status = crate::diagnostics::summary(&home);
@@ -957,7 +960,7 @@ impl Launcher {
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
-            chat: crate::vortex_chat::ChatState::load(&home),
+            chat,
             chat_scroll: 0.0,
             install_characters_at: Instant::now(),
             cached_game_settings: None,

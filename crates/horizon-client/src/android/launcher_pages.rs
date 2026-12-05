@@ -431,8 +431,8 @@ pub(super) enum Action {
     OpenInstalledFolder(String),
     /// Open Vortex Settings, from the row in Settings.
     OpenVortexSettings,
-    /// Press one of its cards.
-    VortexRow(u8),
+    /// Press one of its cards, by index into `vortex_page::ROWS`.
+    VortexCard(u8),
     CancelCatalogDownload,
     Search,
     ShaderSource(crate::shader_catalog::Origin),
@@ -2086,8 +2086,8 @@ impl Launcher {
             // The same content column every page opens in (the dock owns the right edge).
             let content_x = (w * 0.34).max(260.0);
             let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
-            // The page reports its cards here and the launcher records them as its own actions,
-            // so the click map stays in this file and the page stays free of it.
+            // The page reports where it drew each card; `Action` itself stays in this file and
+            // stays `Copy`, so the page hands back an index and the click is looked up here.
             let mut cards = Vec::new();
             crate::vortex_page::draw(
                 &mut ui,
@@ -2099,7 +2099,7 @@ impl Launcher {
                 &mut cards,
             );
             self.targets
-                .extend(cards.into_iter().map(|(rect, index)| (rect, Action::VortexRow(index))));
+                .extend(cards.into_iter().map(|(rect, index)| (rect, Action::VortexCard(index))));
         } else if self.catalog.page == Page::SkinOnline {
             ui.h = full_h;
             self.skin_online.draw(
@@ -10966,7 +10966,7 @@ impl Launcher {
                 self.catalog.scroll = 0.0;
                 self.anim.trigger_page_transition();
             }
-            Some(Action::VortexRow(index)) => {
+            Some(Action::VortexCard(index)) => {
                 let Some(row) = crate::vortex_page::ROWS.get(index as usize).copied() else {
                     return Ok(());
                 };

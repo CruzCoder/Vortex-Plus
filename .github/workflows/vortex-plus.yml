@@ -511,7 +511,17 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: adb install "$(find apks -name '*arm64-v8a.apk' -print -quit)" && adb install -r "$(find apks -name '*universal.apk' -print -quit)" && adb shell pm path vp.net.voltplus
+          # The runner's emulator is x86_64, so an arm64-v8a-only APK cannot be installed on it
+          # (`INSTALL_FAILED_NO_MATCHING_ABIS`) — that is the emulator's architecture, not the
+          # build's. The universal APK carries every ABI, so it is the one this check installs;
+          # the per-ABI APKs are still what ships, and are verified by the build job itself.
+          script: |
+            set -e
+            APK="$(find apks -name '*universal.apk' -print -quit)"
+            adb install "$APK"
+            adb install -r "$APK"
+            adb shell pm path vp.net.voltplus
+            adb shell dumpsys package vp.net.voltplus | grep -E 'versionName|primaryCpuAbi'
 
   publish-release:
     needs: [build, universal]

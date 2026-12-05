@@ -276,3 +276,43 @@ and hub, the launcher page's rows and hits.
   screen.
 * **Broadcast off by default**: a feature that talks to a server should be chosen.
 * **Performance means Performance**: no cap, no cut, no restore — even at 5 % battery.
+
+---
+
+## 8. The Helper, the theme shelf and the new music page
+
+These three are drawn by their own modules, not by the 13 000-line page file, so none of them had to
+be threaded through it.
+
+| File | What it owns |
+| --- | --- |
+| `android/vortex_launcher_kit.rs` | `theme_gallery` (swatches, shelf layout, hit test), `helper` (config, request, reply parsing, local answers) and `sprite` (Steve/Alex in code). |
+| `android/vortex_pages.rs` | The music page and the bubble chat page: drawing, layout and hit-test rectangles, plus a `Shift` wrapper that places a page in the launcher's column (`Ui` has no translate). |
+| `android/vortex_chat.rs` | `ChatState`: the conversation, the Ask box's text, the reply worker and its poll. Saved as `vortex-chat.json` beside the launcher's other files. |
+
+### Wiring
+
+* `Page::Helper` and `Page::ThemeShelf` in `catalog.rs`, each with a `name()`; one draw branch each
+  in `draw_pages_with`; both included in `Launcher::sync_discord_presence`'s section match.
+* The Helper is a dock entry (one tap) and a row at the top of Settings. The theme shelf is reached
+  from *Open the shelf ›* under the preset grid in Settings › Theme.
+* The Helper's Ask box and its three settings fields (`helper_ask`, `helper_url`, `helper_model`,
+  `helper_key`) are edited in `Launcher::edit_text`, beside the skin-online field: Enter sends or
+  saves, Close keeps the draft. The key goes through `platform::show_secret` and is stored only in
+  `vortex-helper.json`.
+* `Launcher::poll_helper_reply` runs at the top of `about_to_wait_launcher`; the request itself runs
+  on a worker, so the draw thread never waits on the network.
+* The music page's three modals (sort, downloads, save-to-playlist) moved out of the old page into
+  `draw_music_modals`, which runs after the new stage. The old `draw_music_fullscreen` is kept,
+  un-called, as the reference for the behaviour the stage must match.
+
+### Behaviour worth knowing
+
+* The Helper answers without a key: `helper::local_answer` covers the common questions (crafting,
+  redstone, hoppers, shaders, servers, crashes) so the page is never a dead end. Add a base URL, a
+  model and a key for full answers from an OpenAI-compatible endpoint.
+* The conversation is capped at 120 bubbles on disk and written atomically.
+* The music page's seek bar is cut into twelve taps, and its shelf scrolls through the same
+  `list_view` path as every other list, so a drag on the shelf does not move the dock.
+* Both new pages are clipped to their column: the dock owns the right edge, and nothing the page
+  draws can land under it.

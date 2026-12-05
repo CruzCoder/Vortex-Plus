@@ -22,8 +22,8 @@ almost nothing but type. What we take from it is its restraint rather than its c
 2. **Lists, not cards.** Content is a numbered list: a small mono index on the left (`01`,
    `02`…), the name large, a mono detail on the right, and a 1 px rule between rows. Versions,
    settings, worlds, servers, release notes and the parity table are all this one component.
-3. **One accent, used once.** Neutrals do the work. The violet marks the single main action on a
-   screen (Play, Download), focus, links and progress; selection is shown in ink, not in colour.
+3. **One accent, used once.** Neutrals do the work. Vortex's blue marks the single main action on
+   a screen (Play, Download), focus, links and progress; selection is shown in ink, not in colour.
 4. **Space instead of borders.** Generous margins (64 px on wide screens, 16 px on phones), no
    shadows, no gradients, no outlines around groups. A surface tint appears only under the
    pointer or behind something that must stand apart (a console, a dialog).
@@ -36,7 +36,8 @@ almost nothing but type. What we take from it is its restraint rather than its c
 
 ### Colour
 
-Cool, slightly blue neutrals in two appearances with the same restraint, and Horizon's violet.
+Cool, blue-forward neutrals in two appearances with the same restraint, and Vortex's blue
+(`#2F6FE0`, with `#74A8FF` for text and rings).
 Every text colour passes WCAG AA (4.5:1) on every background it is used on; the tests in
 `horizon-theme` check each pair in both palettes.
 
@@ -50,8 +51,8 @@ Every text colour passes WCAG AA (4.5:1) on every background it is used on; the 
 | `ink`        | `#16181f` | `#ecedf3` | text, selection, slider fill, the inverted segment |
 | `ink_soft`   | `#3b3e49` | `#c5c7d1` | secondary text, values |
 | `muted`      | `#646875` | `#8b8f9c` | labels, descriptions, mono indices and details |
-| `accent`     | `#5b3fd6` | `#9a86ff` | the main action, links, focus, progress |
-| `on_accent`  | `#ffffff` | `#0d0e13` | text on the accent |
+| `accent`     | `#1b52b8` | `#2f6fe0` | the main action, links, focus, progress |
+| `on_accent`  | `#ffffff` | `#ffffff` | text on the accent |
 | `danger`     | `#b4372a` | `#f07a68` | errors, the crash notice's dot |
 | `success`    | `#1d7a48` | `#45c27a` | "Matches vanilla", "Ready" |
 
@@ -116,10 +117,14 @@ Geist (400, 500, 600) and Geist Mono (400), bundled under the SIL Open Font Lice
   `move`.
 - **Slider**: a 2 px `rule` track, the filled part `ink`, a 14 px `ink` knob. The value is
   written in mono beside the label, not on the track.
-- **Segmented control / tabs**: a `plate_soft` pill; the selected segment is an `ink` pill with
-  `page` text that slides over `move`.
-- **Navigation**: text only. Launcher: a top bar with the mark and "Horizon" on the left and
-  the pages on the right, `label` size, `muted`, the current one `ink` on a soft pill. Game
+- **Segmented control / tabs**: one capsule track in `plate_soft` with a 1 px `rule` edge; the
+  selected segment is an accent pill inset on every side, so it reads as a switch, and the
+  other cells are quiet text in `muted` separated by hairlines.
+- **Navigation**: the launcher's pages run down the right edge as one glass plate with an accent
+  spine, a pill that slides to the open page, an accent icon chip on that pill and quiet chips
+  on the rest, at `label` size. The page's own title and its accent rule sit above the sheet,
+  and a page opens with no note of its own: the status toast shows a message once, when it is
+  raised, and leaves after four seconds. Game
   menus keep their sidebar layout (it suits a controller), but as a plain column of text items
   under the mark, with no panel tint and no border: the current one `ink` on a soft pill that
   slides to it.
@@ -164,7 +169,7 @@ of the main action. The game's menus keep `LIGHT` and `DARK`.
   weight's cap height, and the Latin I's glyph, so a Russian or Ukrainian heading stays in the
   pixel face.
 - **Blocks, not rounded cards.** Every surface is square: a 2 px dark outline, a 2 px light bevel
-  along the top and a darker lip along the bottom. The main action is the violet face with its own
+  along the top and a darker lip along the bottom. The main action is the blue face with its own
   bevel and a 4 px lip; it sinks a pixel when pressed. Code and fields are sunk wells.
 - **Inventory tabs** switch the kinds in Mods: the open tab joins the panel under it.
 - **Slots** hold pictures: a mod's or pack's own icon and gallery images from its source,
@@ -194,8 +199,8 @@ of the main action. The game's menus keep `LIGHT` and `DARK`.
 
 ## Night
 
-The launcher's look from 0.3: a pixel night sky that turns to a sunset at the horizon, with the
-content on top. Its tokens are `horizon_theme::night` (`NIGHT`, and `DAWN` for players who pick
+The launcher's look from 0.3: a pixel night sky that lifts to Vortex's blue at the horizon, with
+the content on top. Its tokens are `horizon_theme::night` (`NIGHT`, and `DAWN` for players who pick
 Light); `tokens.css` carries them as `--night-*`. The game's menus don't use it.
 
 - **The sky is the brand, the content is the UI.** The sky, the stepped sun, the banded clouds and
@@ -204,7 +209,7 @@ Light); `tokens.css` carries them as `--night-*`. The game's menus don't use it.
   icons, their skin's head, mods and counts. No ornaments, no empty cards.
 - **Plates only where text needs them.** A plate is `card` at its opacity with a 1 px `stroke`;
   `card_hi` for a selected or raised one. Text sits on the bare sky only over its upper stops
-  (`UNCARDED_STOPS`): the sunset is too bright for light text. A plate cuts each corner in two 4 px
+  (`UNCARDED_STOPS`): the horizon is too bright for light text. A plate cuts each corner in two 4 px
   steps (`PIXEL_CORNER`), like the art, and its stroke follows the steps. The main action cuts one
   step; other controls round at 8 (at 1x a step vanishes on a pale fill and looks notched on a thin
   ring: compared in the specimen).
@@ -230,16 +235,16 @@ Light); `tokens.css` carries them as `--night-*`. The game's menus don't use it.
 
 | Token       | Night     | Dawn      | Use |
 |-------------|-----------|-----------|-----|
-| `sky-0…5`   | `#07061a` `#140f38` `#2a1656` `#5b2a78` `#b0477d` `#f08a5d` | `#c9d3f2` `#dcd8f3` `#ead5ec` `#f5d3d8` `#f9d6bd` `#fbe4c6` | the sky, top to horizon |
-| `card`      | `#15112e` at 84 % | `#fdfcff` at 86 % | plates |
-| `card-hi`   | `#231c4a` at 90 % | `#ffffff` at 94 % | a selected or raised plate |
-| `stroke`, `rule` | `#b9acff` at 12 %, 10 % | `#3b2f78` at 12 %, 10 % | a plate's inner stroke, rules between rows |
-| `ink`       | `#f4f2ff` | `#1b1530` | text |
-| `ink-soft`  | `#cfc9ea` | `#3b3354` | secondary text |
-| `muted`     | `#a59fc6` | `#585071` | labels, details |
-| `accent`    | `#7656fa` | `#5b3fd6` | the main action, progress |
-| `accent-hi` | `#a08cff` | `#5333c9` | accent text, focus ring |
-| `success`, `warn`, `danger` | `#5fd39a` `#f5b45a` `#ff8a78` | `#136336` `#7a4f00` `#a3301d` | Ready, updates, errors |
+| `sky-0…5`  | `#060519` `#0b1230` `#10224e` `#173a78` `#1f57a8` `#2f6fe0` | `#c7d8f6` `#d5e1f8` `#e1eaf9` `#ecf1fa` `#f4f1ee` `#fbe7d2` | the sky, top to horizon |
+| `card`      | `#0d1430` at 84 % | `#fdfeff` at 88 % | plates |
+| `card-hi`   | `#16224b` at 90 % | `#ffffff` at 95 % | a selected or raised plate |
+| `stroke`, `rule` | `#9dbeff` at 16 %, 12 % | `#123a78` at 14 %, 10 % | a plate's inner stroke, rules between rows |
+| `ink`       | `#f2f6ff` | `#0b1730` | text |
+| `ink-soft`  | `#c9d6f2` | `#24395c` | secondary text |
+| `muted`     | `#9aaacb` | `#405875` | labels, details |
+| `accent`    | `#2f6fe0` | `#1b52b8` | the main action, progress |
+| `accent-hi` | `#74a8ff` | `#15448f` | accent text, focus ring |
+| `success`, `warn`, `danger` | `#5fd39a` `#f5b45a` `#ff8a78` | `#0f5f35` `#7a4f00` `#a3301d` | Ready, updates, errors |
 
 - **Motion that means something**: the sky drifts slowly and stops when the window is hidden or
   unfocused; the interface moves only to show cause and effect (a row arrives where it was added,

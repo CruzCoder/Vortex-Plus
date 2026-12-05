@@ -306,15 +306,15 @@ pub fn load_or_fetch_preview(
         let stem = item.filename.strip_suffix(".mp4").unwrap_or(item.filename);
         let urls = [
             format!(
-                "https://raw.githubusercontent.com/decreased890-del/volt-plus/Volt-plus/wallpapers/previews/{stem}.jpg"
+                "https://raw.githubusercontent.com/CruzCoder/Vortex-Plus/arena/fb376e26-vortex-plus/wallpapers/previews/{stem}.jpg"
             ),
             format!(
-                "https://cdn.jsdelivr.net/gh/decreased890-del/volt-plus@Volt-plus/wallpapers/previews/{stem}.jpg"
+                "https://cdn.jsdelivr.net/gh/CruzCoder/Vortex-Plus@arena/fb376e26-vortex-plus/wallpapers/previews/{stem}.jpg"
             ),
         ];
         let agent = ureq::AgentBuilder::new()
             .resolver(PreferIpv4Resolver)
-            .user_agent("VoltPlus-Android/1.0")
+            .user_agent("VortexPlus-Android/1.0")
             .timeout_connect(Duration::from_secs(6))
             .timeout_read(Duration::from_secs(10))
             .build();
@@ -394,21 +394,21 @@ pub fn download(home: &Path, index: usize) -> Result<String, String> {
     let tmp = target.with_extension("mp4.part");
     let urls = [
         format!(
-            "https://raw.githubusercontent.com/decreased890-del/volt-plus/Volt-plus/wallpapers/{}",
+            "https://raw.githubusercontent.com/CruzCoder/Vortex-Plus/arena/fb376e26-vortex-plus/wallpapers/{}",
             item.filename
         ),
         format!(
-            "https://cdn.jsdelivr.net/gh/decreased890-del/volt-plus@Volt-plus/wallpapers/{}",
+            "https://cdn.jsdelivr.net/gh/CruzCoder/Vortex-Plus@arena/fb376e26-vortex-plus/wallpapers/{}",
             item.filename
         ),
         format!(
-            "https://github.com/decreased890-del/volt-plus/raw/Volt-plus/wallpapers/{}",
+            "https://github.com/CruzCoder/Vortex-Plus/raw/arena/fb376e26-vortex-plus/wallpapers/{}",
             item.filename
         ),
     ];
     let agent = ureq::AgentBuilder::new()
         .resolver(PreferIpv4Resolver)
-        .user_agent("VoltPlus-Android/1.0")
+        .user_agent("VortexPlus-Android/1.0")
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(45))
         .build();

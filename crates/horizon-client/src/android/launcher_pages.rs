@@ -80,6 +80,11 @@ fn my3_muted() -> u32 {
 
 /// Smooth 60fps UI animation state across navigation, pages, accordions, theme previews, progress bars, and modals.
 /// Automatically respects `motion::reduced_motion()` on low-end Android hardware.
+/// Width of the brand pill in the top left: the V mark, the name and the build line.
+const BRAND_W: f32 = 178.0;
+/// Width of a section pill in the right-hand dock.
+const DOCK_W: f32 = 150.0;
+
 pub(crate) struct AnimState {
     pub last_tick: std::time::Instant,
     pub last_page: Page,
@@ -92,6 +97,14 @@ pub(crate) struct AnimState {
     pub page_slide: f32,
     pub sub_tab_t: f32,
     pub toast_anim: f32,
+    /// The status line the toast is showing, and how long it has been up. A note stays a few
+    /// seconds and then leaves, so one page's message cannot sit over the next.
+    pub toast_text: String,
+    pub toast_hold: f32,
+    /// The status line already raised, so a note is shown once when it is set rather than for as
+    /// long as the page keeps it.
+    pub status_seen: String,
+    pub suppress_status_once: bool,
     pub progress_smooth: f32,
     pub modal_anim: f32,
     pub shimmer_phase: f32,
@@ -120,6 +133,10 @@ impl Default for AnimState {
             page_slide: 0.0,
             sub_tab_t: 1.0,
             toast_anim: 1.0,
+            toast_text: String::new(),
+            toast_hold: 0.0,
+            status_seen: String::new(),
+            suppress_status_once: false,
             progress_smooth: 0.0,
             modal_anim: 0.0,
             shimmer_phase: 0.0,
@@ -181,6 +198,9 @@ impl AnimState {
             self.last_category = category;
             self.page_fade = 0.0;
             self.page_slide = 18.0;
+            self.toast_hold = 0.0;
+            self.toast_anim = 0.0;
+            self.suppress_status_once = true;
         }
         if modal_changed && has_modal {
             self.modal_anim = 0.0;
@@ -206,7 +226,12 @@ impl AnimState {
         self.page_fade = (self.page_fade + dt * 7.5).min(1.0);
         self.page_slide *= (1.0 - speed).max(0.0);
         self.sub_tab_t = (self.sub_tab_t + dt * 7.0).min(1.0);
-        self.toast_anim = (self.toast_anim + dt * 6.5).min(1.0);
+        if self.toast_hold > 0.0 {
+            self.toast_hold -= dt;
+            self.toast_anim = (self.toast_anim + dt * 6.5).min(1.0);
+        } else {
+            self.toast_anim = (self.toast_anim - dt * 3.2).max(0.0);
+        }
         let modal_target = if has_modal { 1.0 } else { 0.0 };
         self.modal_anim += (modal_target - self.modal_anim) * (dt * 14.0).min(1.0);
         self.theme_pulse = (self.theme_pulse + dt * 6.5).min(1.0);
@@ -215,6 +240,19 @@ impl AnimState {
             self.section_expand[i] += (target - self.section_expand[i]) * (dt * 14.0).min(1.0);
         }
         self.shimmer_phase = (self.shimmer_phase + dt * 0.95) % 1.0;
+    }
+
+    /// Raises the status toast for `text` and keeps it up for four seconds.
+    pub fn toast(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if self.toast_text != text {
+            self.toast_text.clear();
+            self.toast_text.push_str(text);
+            self.toast_anim = 0.0;
+        }
+        self.toast_hold = 4.0;
     }
 
     pub fn trigger_page_transition(&mut self) {
@@ -387,6 +425,30 @@ pub(super) enum Action {
     RoadMove(i8, i8),
     RestartRoadGame,
     PauseCatalogDownload,
+    /// Close the card an install leaves behind.
+    DismissInstallReceipt,
+    /// Show `shaderpacks` / `resourcepacks` / `horizon-mods` in the system file manager. A
+    /// `&'static str` from `receipt.folder_name`, so `Action` stays `Copy` for every other target.
+    OpenInstalledFolder(&'static str),
+    /// Open Vortex Settings, from the row in Settings.
+    OpenVortexSettings,
+    /// Press one of its cards, by index into `vortex_page::ROWS`.
+    VortexCard(u8),
+    /// The Minecraft Helper page: open it, and what was pressed on it.
+    OpenHelper,
+    /// Leave the Helper for the page it was opened from.
+    CloseHelper,
+    HelperAsk,
+    HelperSend,
+    HelperSuggestion(u8),
+    HelperClear,
+    /// The conversation's two page keys: `-1` one screen up, `1` one screen down.
+    HelperScrollPage(i8),
+    /// The theme shelf: open it, and one card on it.
+    OpenThemeShelf,
+    ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
+    /// The three Helper fields, in the shape every other text field in the launcher uses.
+    HelperField(&'static str),
     CancelCatalogDownload,
     Search,
     ShaderSource(crate::shader_catalog::Origin),
@@ -652,6 +714,7 @@ pub(super) enum Action {
     SkinOnlineSearch,
     SkinOnlineRefresh,
     SkinOnlinePage(isize),
+    SkinOnlineShowcase(usize),
     SkinOnlineEquip(usize),
     SkinOnlineToggleWavey,
     SkinOnlineCycleFps,
@@ -683,20 +746,13 @@ pub(super) fn button(
     accent: bool,
 ) {
     let [x, y, w, h] = rect;
-    let radius = (h * 0.22).clamp(6.0, 10.0);
-    ui.rounded(
-        x,
-        y,
-        w,
-        h,
-        radius,
-        if accent {
-            my3_accent()
-        } else {
-            my3_surface_high()
-        },
-    );
-    if !accent {
+    // One shape for every button: a pill. The accent variant is the primary action and gets the
+    // lit top edge; the plain one is a quiet outline that never competes with it.
+    let radius = (h * 0.5).min(14.0);
+    if accent {
+        ui.primary_pill(rect, radius);
+    } else {
+        ui.rounded(x, y, w, h, radius, color::with_alpha(my3_text(), 0.06));
         ui.border(x, y, w, h, radius, my3_border());
     }
     let padding = (w * 0.055).clamp(4.0, 9.0);
@@ -773,10 +829,9 @@ fn draw_setting_card(
     right_control: SettingControl<'_>,
 ) {
     if let SettingControl::SectionHeader(badge, icon) = right_control {
-        ui.rounded(x, y + 6.0, w, h - 10.0, 10.0, my3_surface());
-        ui.border(x, y + 6.0, w, h - 10.0, 10.0, my3_border());
-        ui.rounded(x + 12.0, y + 13.0, 34.0, 34.0, 8.0, my3_accent_soft());
-        ui.icon(icon, x + 20.0, y + 21.0, 18.0, my3_accent());
+        ui.glass([x, y + 6.0, w, h - 10.0], 14.0, 0.4);
+        ui.rounded(x + 12.0, y + 13.0, 34.0, 34.0, 11.0, my3_accent());
+        ui.icon(icon, x + 20.0, y + 21.0, 18.0, my3_on_accent());
         let text_max = (w - 170.0).max(90.0);
         let fitted_title = ui.fit_text(Face::SemiBold, 13.5, title, text_max);
         ui.text(
@@ -799,15 +854,7 @@ fn draw_setting_card(
         let chip_w = (ui.measure(Face::SemiBold, 10.5, badge) + 22.0).clamp(64.0, 124.0);
         let chip_x = x + w - chip_w - 14.0;
         let chip_y = y + (h - 24.0) * 0.5 + 1.0;
-        ui.rounded(chip_x, chip_y, chip_w, 24.0, 6.0, my3_accent_soft());
-        ui.border(chip_x, chip_y, chip_w, 24.0, 6.0, my3_accent());
-        ui.centered_fit(
-            Face::SemiBold,
-            10.0,
-            [chip_x + 4.0, chip_y, chip_w - 8.0, 24.0],
-            my3_accent(),
-            badge,
-        );
+        ui.chip([chip_x, chip_y, chip_w, 24.0], badge, false);
         return;
     }
 
@@ -817,39 +864,13 @@ fn draw_setting_card(
             | SettingControl::Button(_, _, true)
             | SettingControl::TextField { active: true, .. }
     );
-    ui.rounded(
-        x,
-        y + 1.0,
-        w,
-        (h - 2.0).max(24.0),
-        10.0,
-        if is_active_card {
-            my3_surface_high()
-        } else {
-            my3_card_bg()
-        },
-    );
-    ui.border(
-        x,
-        y + 1.0,
-        w,
-        (h - 2.0).max(24.0),
-        10.0,
-        if is_active_card {
-            my3_accent()
-        } else {
-            my3_card_border()
-        },
-    );
+    let row = [x, y + 1.0, w, (h - 2.0).max(24.0)];
+    ui.rounded(row[0], row[1], row[2], row[3], 14.0,
+        color::with_alpha(my3_text(), if is_active_card { 0.10 } else { 0.045 }));
+    ui.border(row[0], row[1], row[2], row[3], 14.0,
+        if is_active_card { color::with_alpha(my3_accent(), 0.75) } else { my3_card_border() });
     if is_active_card {
-        ui.rounded(
-            x + 4.0,
-            y + 12.0,
-            3.5,
-            (h - 24.0).max(12.0),
-            1.8,
-            my3_accent(),
-        );
+        ui.rounded(x + 1.0, y + 12.0, 3.0, (h - 24.0).max(12.0), 1.5, my3_accent());
     }
 
     let text_max = (w - 236.0).max(90.0);
@@ -1034,6 +1055,9 @@ fn page_icon(page: Page) -> Icon {
         Page::Skins => Icon::Skins,
         Page::Music => Icon::Music,
         Page::SkinOnline => Icon::Skins,
+        Page::Vortex => Icon::Settings,
+        Page::Helper => Icon::Terminal,
+        Page::ThemeShelf => Icon::Monitor,
     }
 }
 
@@ -1137,130 +1161,310 @@ fn icon_action_button(
     targets.push((rect, action));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_my3_progress_view(
+/// What the install view needs to draw itself, gathered from the catalog in one place so the
+/// view itself is pure drawing.
+pub(crate) struct InstallView<'a> {
+    /// "BSL Shaders": what is being installed.
+    pub title: &'a str,
+    /// The folder it lands in: `shaderpacks`, `resourcepacks`, `horizon-mods`.
+    pub folder: &'a str,
+    /// "Shader pack", "Resource pack", "Mod".
+    pub kind_label: &'a str,
+    /// Where it comes from: "Modrinth", "Horizon".
+    pub source_label: &'a str,
+    /// "Profile 1 · Minecraft 26.3".
+    pub target_label: &'a str,
+    /// The live line: "Downloading BSL.zip", "Porting to .hmod", ...
+    pub stage: &'a str,
+    pub fraction: f32,
+    /// Real bytes, or `None` when the source has not reported a size yet.
+    pub bytes: Option<(u64, u64)>,
+    pub speed: Option<f64>,
+    pub eta_secs: Option<u64>,
+    /// True while the job is copying or converting, not only downloading: the bar goes striped
+    /// and the numbers hide, because a byte count of a conversion would be a lie.
+    pub transferring: bool,
+    pub paused: bool,
+    pub step: usize,
+    /// The steps in the row: four for an add-on, six for the game's own resources.
+    pub steps: &'a [&'a str],
+    /// The glyph on the header tile.
+    pub icon: Icon,
+    /// A failed install's message, shown instead of the progress.
+    pub error: Option<&'a str>,
+}
+
+/// The install view: a page, not a modal. A big icon tile says what the file is, the title and
+/// the folder say where it goes, one wide bar carries the work, and the footer holds the two
+/// actions a thumb needs — pause and cancel — with Play beside them once the file has landed.
+fn draw_install_view(
     ui: &mut Ui,
     targets: &mut Vec<([f32; 4], Action)>,
     content_x: f32,
     content_w: f32,
     h: f32,
-    title: &str,
-    subtitle_left: &str,
-    subtitle_right: &str,
-    speed_label: &str,
-    eta_label: &str,
-    step_index: usize,
-    steps: &[&str],
-    fraction: f32,
-    shimmer_phase: f32,
-    stage_text: &str,
-    paused: bool,
+    view: &InstallView<'_>,
     pause_action: Action,
     cancel_action: Action,
 ) {
-    use horizon_client::ui_theme::GradientDirection;
-    let progress = fraction.clamp(0.0, 1.0);
-    let cyan = color::hex(0x4cdefa, 255);
-    let violet = color::hex(0xaa67f8, 255);
-    let dim = color::hex(0x0c1829, 205);
-    let line = color::hex(0x96b5d4, 140);
-    let y = (h * 0.12).clamp(54.0, 76.0);
-    let card_h = (h - y - 10.0).max(125.0).min(300.0);
-    let k = (card_h / 250.0).min(1.0);
-    let pad = 16.0 * k;
-    let x = content_x;
+    let theme = horizon_client::ui_theme::active_theme();
     let w = content_w;
+    let x = content_x;
+    let frac = if view.error.is_some() { 0.0 } else { view.fraction.clamp(0.0, 1.0) };
+    let top = 58.0;
+    let bottom = h - 14.0;
+    let card_h = (bottom - top).max(180.0);
+
+    ui.glass([x, top, w, card_h], 22.0, 0.55);
+
+    // ---- Header: the file's own tile, its name, and where it is going.
+    let pad = (w * 0.045).clamp(14.0, 22.0);
     let ix = x + pad;
     let iw = (w - pad * 2.0).max(80.0);
-    // Layered translucent glass, with the background still visible through it.
-    ui.rounded(x - 2.0, y - 2.0, w + 4.0, card_h + 4.0, 20.0 * k, color::hex(0x6da4ed, 32));
-    ui.rounded(x, y, w, card_h, 18.0 * k, color::hex(0x111c30, 215));
-    ui.stroke_rounded(x, y, w, card_h, 18.0 * k, 1.2, line);
-    ui.fill(x + 22.0 * k, y + 1.0, (w - 44.0 * k).max(0.0), 1.0, color::hex(0xd6eafa, 110));
+    let tile = (card_h * 0.19).clamp(46.0, 66.0);
+    let tile_y = top + pad;
+    ui.rounded(ix, tile_y, tile, tile, tile * 0.3, color::with_alpha(theme.accent, 0.18));
+    ui.stroke_rounded(ix, tile_y, tile, tile, tile * 0.3, 1.0,
+        color::with_alpha(theme.accent, 0.55));
+    ui.icon(view.icon, ix + tile * 0.27, tile_y + tile * 0.27, tile * 0.46, theme.accent_text);
 
-    let badge = 43.0 * k;
-    let top = y + pad;
-    ui.rounded(ix, top, badge, badge, 10.0 * k, dim);
-    ui.stroke_rounded(ix, top, badge, badge, 10.0 * k, 1.3, cyan);
-    ui.icon(if paused { Icon::Pause } else { Icon::Packs }, ix + 10.0*k, top + 10.0*k, 23.0*k, my3_text());
-    let pct_w = 60.0*k;
-    let pct_x = x + w - pad - pct_w;
-    ui.rounded(pct_x, top + 4.0*k, pct_w, 33.0*k, 15.0*k, dim);
-    ui.stroke_rounded(pct_x, top + 4.0*k, pct_w, 33.0*k, 15.0*k, 1.5, violet);
-    ui.centered_fit(Face::SemiBold, 15.0*k, [pct_x, top + 4.0*k, pct_w, 33.0*k], my3_text(), &format!("{:.0}%", progress * 100.0));
-    let tx = ix + badge + 13.0*k;
-    let tw = (pct_x - tx - 8.0*k).max(10.0);
-    let heading = ui.fit_text(Face::SemiBold, 20.0*k, title, tw);
-    ui.text(Face::SemiBold, 20.0*k, tx, top + 2.0*k, my3_text(), &heading);
-    let sub = ui.fit_text(Face::Regular, 12.5*k, subtitle_left, tw);
-    ui.text(Face::Regular, 12.5*k, tx, top + 27.0*k, my3_muted(), &sub);
+    let text_x = ix + tile + 14.0;
+    let pct_w = (w * 0.12).clamp(58.0, 88.0);
+    let text_w = (x + w - pad - pct_w - 10.0 - text_x).max(60.0);
+    let title_size = (card_h * 0.075).clamp(17.0, 25.0);
+    let title = ui.fit_text(Face::SemiBold, title_size, view.title, text_w);
+    ui.text(Face::SemiBold, title_size, text_x, tile_y + 2.0, theme.text_primary, &title);
+    let subtitle = [view.kind_label, view.source_label, view.target_label]
+        .iter()
+        .filter(|part| !part.trim().is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let subtitle = ui.fit_text(Face::Regular, (title_size * 0.56).clamp(10.5, 13.0), &subtitle, text_w);
+    ui.text(Face::Regular, (title_size * 0.56).clamp(10.5, 13.0), text_x,
+        tile_y + title_size + 8.0, theme.text_muted, &subtitle);
+    // The destination is the thing people ask about: name the folder, in the accent.
+    let dest = ui.fit_text(Face::Medium, (title_size * 0.5).clamp(10.0, 12.0),
+        &format!("Installs into {}", view.folder), text_w);
+    ui.text(Face::Medium, (title_size * 0.5).clamp(10.0, 12.0), text_x,
+        tile_y + title_size + 24.0, color::with_alpha(theme.accent_text, 0.9), &dest);
 
-    let bar_y = top + 53.0*k;
-    let bar_h = 11.0*k;
-    let value_w = (ui.measure(Face::Medium, 10.5*k, subtitle_right) + 10.0*k).min(iw * 0.38);
-    let bar_w = (iw - value_w - 6.0*k).max(20.0);
-    ui.rounded(ix, bar_y, bar_w, bar_h, bar_h * 0.5, dim);
-    ui.stroke_rounded(ix, bar_y, bar_w, bar_h, bar_h * 0.5, 1.0, line);
-    let fill_w = (bar_w - 2.0).max(0.0) * progress;
-    if fill_w > 1.0 {
-        ui.fill_gradient(ix + 1.0, bar_y + 1.0, fill_w, (bar_h - 2.0).max(1.0), GradientDirection::Horizontal, violet, cyan, None, 24);
+    // The percentage, in a capsule on the right of the header.
+    let pct_h = (tile * 0.62).clamp(30.0, 44.0);
+    let pct_rect = [x + w - pad - pct_w, tile_y + (tile - pct_h) * 0.5, pct_w, pct_h];
+    if view.error.is_some() {
+        ui.chip(pct_rect, "FAILED", true);
+    } else {
+        ui.rounded(pct_rect[0], pct_rect[1], pct_rect[2], pct_rect[3], pct_h * 0.5,
+            color::with_alpha(theme.surface_bright, 0.9));
+        ui.centered_fit(Face::SemiBold, (pct_h * 0.44).clamp(12.0, 17.0), pct_rect,
+            theme.text_primary, &format!("{:.0}%", frac * 100.0));
     }
-    let right = ui.fit_text(Face::Medium, 10.5*k, subtitle_right, value_w);
-    ui.text(Face::Medium, 10.5*k, ix + bar_w + 7.0*k, bar_y, my3_text(), &right);
-    let details_y = bar_y + 17.0*k;
-    let detail = if paused { format!("Paused  •  {stage_text}") }
-        else { format!("{stage_text}  •  {speed_label}  •  {eta_label}") };
-    let detail = ui.fit_text(Face::Regular, 11.0*k, &detail, iw);
-    ui.text(Face::Regular, 11.0*k, ix, details_y, my3_muted(), &detail);
 
-    // A linked timeline with true completed/current/future step states.
-    let timeline_y = details_y + 20.0*k;
-    let timeline_h = 64.0*k;
-    ui.rounded(ix, timeline_y, iw, timeline_h, 12.0*k, dim);
-    ui.border(ix, timeline_y, iw, timeline_h, 12.0*k, line);
-    if !steps.is_empty() {
-        let step_w = iw / steps.len() as f32;
-        let cy = timeline_y + 21.0*k;
-        for (i, name) in steps.iter().enumerate() {
-            let cx = ix + step_w * (i as f32 + 0.5);
-            if i > 0 {
-                ui.fill(cx - step_w + 11.0*k, cy - 1.0*k, (step_w - 22.0*k).max(0.0), 2.0*k,
-                    if i <= step_index { violet } else { line });
-            }
-            let active = i == step_index;
-            let complete = i < step_index;
-            ui.rounded(cx - 11.0*k, cy - 11.0*k, 22.0*k, 22.0*k, 11.0*k, dim);
-            ui.stroke_rounded(cx - 11.0*k, cy - 11.0*k, 22.0*k, 22.0*k, 11.0*k, 1.6, if active { cyan } else if complete { violet } else { line });
-            let icon = if complete { Icon::Check } else { match *name {
-                "Manifest" | "Resolve" => Icon::FileText,
-                "Metadata" => Icon::Terminal,
-                "Client JAR" | "Download" => Icon::Packs,
-                "Verify" => Icon::Search,
-                "Extract" | "Install" => Icon::Folder,
-                _ => Icon::Play,
-            }};
-            ui.icon(icon, cx - 6.0*k, cy - 6.0*k, 12.0*k, if active || complete { my3_text() } else { my3_muted() });
-            ui.centered_fit(Face::Medium, 10.0*k, [ix + i as f32*step_w + 2.0*k, timeline_y + 40.0*k, (step_w - 4.0*k).max(1.0), 17.0*k], my3_text(), name);
+    // ---- The bar: one wide track, the work filled in the accent, a moving sheen while it runs.
+    let bar_y = tile_y + tile + (pad * 0.7);
+    let bar_h = (card_h * 0.035).clamp(8.0, 12.0);
+    let bar_w = iw;
+    ui.rounded(ix, bar_y, bar_w, bar_h, bar_h * 0.5,
+        color::with_alpha(theme.text_primary, 0.08));
+    let fill_w = ((bar_w - 3.0) * if view.transferring && frac <= 0.0 { 0.12 } else { frac })
+        .max(if frac > 0.0 { bar_h } else { 0.0 });
+    if fill_w > 1.0 {
+        ui.rounded(ix + 1.5, bar_y + 1.5, fill_w, bar_h - 3.0, (bar_h - 3.0) * 0.5,
+            theme.accent);
+        // A lighter cap on the leading edge reads as motion without a shader.
+        let cap = (bar_h - 3.0).max(2.0);
+        if fill_w > cap {
+            ui.rounded(ix + 1.5 + fill_w - cap, bar_y + 1.5, cap, cap, cap * 0.5,
+                color::with_alpha(0xffffff, 0.55));
         }
     }
-    let by = y + card_h - 45.0*k;
-    let bh = 32.0*k;
-    let cw = 92.0*k;
-    let pw = 104.0*k;
-    let cx = ix + iw - cw;
-    let px = cx - pw - 9.0*k;
-    for (rect, label, icon, fill, border, action) in [
-        ([px, by, pw, bh], if paused { "Resume" } else { "Pause" }, if paused { Icon::Play } else { Icon::Pause }, color::hex(0x373b92, 225), cyan, pause_action),
-        ([cx, by, cw, bh], "Cancel", Icon::Close, color::hex(0x792b5b, 225), color::hex(0xf47fb8, 255), cancel_action),
-    ] {
-        ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0*k, fill);
-        ui.stroke_rounded(rect[0], rect[1], rect[2], rect[3], 10.0*k, 1.2, border);
-        ui.icon(icon, rect[0] + 12.0*k, rect[1] + 9.0*k, 14.0*k, my3_text());
-        ui.text(Face::SemiBold, 12.0*k, rect[0] + 32.0*k, rect[1] + 8.0*k, my3_text(), label);
-        targets.push((rect, action));
-    }
-    let _ = shimmer_phase;
 
+    // ---- The live line and the real numbers under it.
+    let info_y = bar_y + bar_h + 9.0;
+    let stage = ui.fit_text(Face::Medium, (card_h * 0.048).clamp(11.5, 13.5), view.stage, iw);
+    ui.text(Face::Medium, (card_h * 0.048).clamp(11.5, 13.5), ix, info_y, theme.text_primary, &stage);
+    let mut stats: Vec<String> = Vec::new();
+    if let Some((done, total)) = view.bytes {
+        stats.push(format!("{} / {}", mib(done), mib(total)));
+    }
+    if view.transferring && view.bytes.is_none() {
+        stats.push("Working on the file".into());
+    }
+    if let Some(speed) = view.speed.filter(|s| *s > 0.01) {
+        stats.push(format!("{speed:.1} MiB/s"));
+    }
+    if let Some(secs) = view.eta_secs {
+        stats.push(if secs >= 60 {
+            format!("{}m {:02}s left", secs / 60, secs % 60)
+        } else {
+            format!("{secs}s left")
+        });
+    }
+    if view.paused {
+        stats.insert(0, "Paused".into());
+    }
+    let stat_line = if view.error.is_some() {
+        view.error.unwrap_or_default().to_owned()
+    } else if stats.is_empty() {
+        "Starting…".to_owned()
+    } else {
+        stats.join("  ·  ")
+    };
+    let stat_size = (card_h * 0.040).clamp(10.0, 12.0);
+    let stat_line = ui.fit_text(Face::Regular, stat_size, &stat_line, iw);
+    ui.text(Face::Regular, stat_size, ix, info_y + stat_size + 7.0,
+        if view.error.is_some() { theme.danger } else { theme.text_muted }, &stat_line);
+
+    // ---- The four steps, as a row of labelled pills.
+    let steps_y = info_y + stat_size * 2.0 + 22.0;
+    let count = view.steps.len().max(1) as f32;
+    let step_gap = 8.0;
+    let step_w = ((iw - step_gap * (count - 1.0)) / count).max(44.0);
+    for (i, name) in view.steps.iter().enumerate() {
+        let sx = ix + i as f32 * (step_w + step_gap);
+        let done = i < view.step;
+        let active = i == view.step && view.error.is_none();
+        let sh = (card_h * 0.062).clamp(26.0, 34.0);
+        let fill = if done {
+            color::with_alpha(theme.accent, 0.85)
+        } else if active {
+            color::with_alpha(theme.accent, 0.22)
+        } else {
+            color::with_alpha(theme.text_primary, 0.05)
+        };
+        ui.rounded(sx, steps_y, step_w, sh, sh * 0.5, fill);
+        if active {
+            ui.stroke_rounded(sx, steps_y, step_w, sh, sh * 0.5, 1.0,
+                color::with_alpha(theme.accent, 0.9));
+        }
+        let fg = if done || active { theme.text_primary } else { theme.text_muted };
+        if done {
+            ui.icon(Icon::Check, sx + 9.0, steps_y + (sh - 12.0) * 0.5, 12.0, theme.on_accent);
+        } else if active {
+            // A dot, not a glyph: this step is the one happening, not an action to press.
+            let d = (sh * 0.22).clamp(5.0, 7.0);
+            ui.rounded(sx + 9.0 + (12.0 - d) * 0.5, steps_y + (sh - d) * 0.5, d, d, d * 0.5,
+                theme.accent_text);
+        }
+        let label_x = sx + if done || active { 25.0 } else { 9.0 };
+        let label = ui.fit_text(Face::Medium, (sh * 0.40).clamp(9.5, 11.5), name,
+            (step_w - (label_x - sx) - 8.0).max(20.0));
+        ui.text(Face::Medium, (sh * 0.40).clamp(9.5, 11.5), label_x,
+            steps_y + (sh - (sh * 0.40) * 1.45) * 0.5, fg, &label);
+    }
+
+    // ---- Footer: the two actions, right-aligned, and Play when the install is done.
+    let bh = (card_h * 0.105).clamp(34.0, 44.0);
+    let by = top + card_h - pad - bh;
+    let cancel_w = (w * 0.22).clamp(96.0, 150.0);
+    let pause_w = (w * 0.24).clamp(104.0, 168.0);
+    let cx = x + w - pad - cancel_w;
+    let px = cx - pause_w - 10.0;
+    let cancel_rect = ui.button_pill([cx, by, cancel_w, bh], Some(Icon::Close), "Cancel", 0.0, 1.0);
+    let pause_rect = ui.button_pill([px, by, pause_w, bh],
+        Some(if view.paused { Icon::Play } else { Icon::Pause }),
+        if view.paused { "Resume" } else { "Pause" }, 1.0, 1.0);
+    targets.push((pause_rect, pause_action));
+    targets.push((cancel_rect, cancel_action));
+    // The left of the row answers the question the buttons raise: what cancelling does to the
+    // file, said plainly, in the space beside the two buttons.
+    let note = ui.fit_text(Face::Regular, 11.0,
+        "Pause keeps the download; Cancel removes the unfinished file.",
+        (px - ix - 14.0).max(40.0));
+    ui.text(Face::Regular, 11.0, ix, by + (bh - 16.0) * 0.5, theme.text_muted, &note);
+}
+
+/// "Shader pack", "Resource pack", "Mod": the word the install view puts beside the title.
+pub(crate) fn install_kind_label(kind: horizon_client::content_files::Kind) -> &'static str {
+    match kind {
+        horizon_client::content_files::Kind::Shaders => "Shader pack",
+        horizon_client::content_files::Kind::Packs => "Resource pack",
+        horizon_client::content_files::Kind::Mods => "Mod",
+    }
+}
+
+/// The card after an install: it says what landed and where, and puts the two things a player
+/// wants — Play, and the folder — one tap away instead of dropping them on another page.
+fn draw_install_done(
+    ui: &mut Ui,
+    targets: &mut Vec<([f32; 4], Action)>,
+    content_x: f32,
+    content_w: f32,
+    h: f32,
+    receipt: &crate::catalog::InstallReceipt,
+    verdict: Option<&crate::catalog::Verdict>,
+) {
+    let theme = horizon_client::ui_theme::active_theme();
+    let w = content_w;
+    let x = content_x;
+    let pad = (w * 0.045).clamp(14.0, 22.0);
+    let card_h = (h - 58.0 - 14.0).max(180.0);
+    ui.glass([x, 58.0, w, card_h], 22.0, 0.55);
+    let ix = x + pad;
+    let iw = (w - pad * 2.0).max(80.0);
+    let tile = (card_h * 0.22).clamp(54.0, 78.0);
+    let tile_y = 58.0 + pad;
+    // A green tick for a file the game will read, the accent for one it will read with a caveat,
+    // danger for one it cannot read: the icon is the verdict before the text is read.
+    let good = verdict.is_none_or(crate::catalog::Verdict::is_ready);
+    let strict_ready = verdict == Some(&crate::catalog::Verdict::Ready);
+    let tint = if !good { theme.danger } else { theme.accent };
+    ui.rounded(ix, tile_y, tile, tile, tile * 0.3, color::with_alpha(tint, 0.18));
+    ui.stroke_rounded(ix, tile_y, tile, tile, tile * 0.3, 1.0, color::with_alpha(tint, 0.55));
+    ui.icon(
+        if good { Icon::Check } else { Icon::Close },
+        ix + tile * 0.28, tile_y + tile * 0.28, tile * 0.44,
+        if strict_ready { theme.accent_text } else { tint },
+    );
+
+    let title_size = (card_h * 0.075).clamp(18.0, 26.0);
+    let title = ui.fit_text(Face::SemiBold, title_size, &receipt.title, iw);
+    // Two columns: the icon and the verdict of the file; the words and the buttons to its right.
+    let col_x = ix + tile + 16.0;
+    let col_w = (x + w - pad - col_x).max(90.0);
+    ui.text(Face::SemiBold, title_size, col_x, tile_y + 2.0, theme.text_primary, &title);
+    let sub = format!("{} · installed", receipt.detail());
+    let sub_size = (card_h * 0.042).clamp(10.5, 13.0);
+    let sub = ui.fit_text(Face::Regular, sub_size, &sub, col_w);
+    ui.text(Face::Regular, sub_size, col_x, tile_y + title_size + 8.0, theme.text_muted, &sub);
+    // The verdict is the honest line: whether the game will actually read the file, and if not,
+    // what is wrong with it. Then the one action left.
+    let mut line_y = tile_y + title_size + sub_size + 16.0;
+    if let Some(verdict) = verdict {
+        let v_size = (card_h * 0.040).clamp(10.5, 12.5);
+        let line = ui.fit_text(Face::Medium, v_size, verdict.line(), col_w);
+        ui.text(Face::Medium, v_size, col_x, line_y,
+            if verdict.is_ready() { theme.accent_text } else { theme.danger }, &line);
+        line_y += v_size + 10.0;
+    }
+    let next = ui.fit_text(Face::Regular, 11.0, receipt.next_step(), col_w);
+    ui.text(Face::Regular, 11.0, col_x, line_y, theme.text_muted, &next);
+
+    let bh = (card_h * 0.10).clamp(34.0, 44.0);
+    let by = 58.0 + card_h - pad - bh;
+    let play_w = (w * 0.26).clamp(120.0, 180.0);
+    let open_w = (w * 0.24).clamp(110.0, 170.0);
+    let done_w = (w * 0.16).clamp(80.0, 120.0);
+    let dx = x + w - pad - done_w;
+    let ox = dx - open_w - 10.0;
+    let px = ox - play_w - 10.0;
+    let play_rect = ui.button_pill([px, by, play_w, bh], Some(Icon::Play), "Play", 1.0, 1.0);
+    let open_rect = ui.button_pill([ox, by, open_w, bh], Some(Icon::Folder), "Open folder", 0.0, 1.0);
+    let done_rect = ui.button_pill([dx, by, done_w, bh], None, "Done", 0.0, 1.0);
+    targets.push((play_rect, Action::Play));
+    targets.push((open_rect, Action::OpenInstalledFolder(receipt.folder_name())));
+    targets.push((done_rect, Action::DismissInstallReceipt));
+}
+
+/// Bytes as "12.4 MiB" or "640 KiB": a download's own units, never a rounded guess.
+fn mib(bytes: u64) -> String {
+    let mib = bytes as f64 / 1_048_576.0;
+    if mib >= 1.0 {
+        format!("{mib:.1} MiB")
+    } else {
+        format!("{:.0} KiB", bytes as f64 / 1024.0)
+    }
 }
 
 /// Original geometric art: a lane-crossing game, not Crossy Road assets.
@@ -1801,6 +2005,12 @@ impl Launcher {
         if r.suspended {
             return Ok(());
         }
+        // The power saver works while the launcher is in front: it keeps a static page from
+        // waking the GPU sixty times a second and dims the wallpaper's animation. It writes only
+        // the hidden saver file; no page, layout or control of the launcher changes.
+        // The same game home the Settings row saves to, so both sides read one file.
+        let home = self.catalog.config.game_home(&self.home);
+        crate::launcher_power_tick(&home, self.focused, self.bg_poster.is_some());
         // Essential launcher controls must not depend on receiving enough redraws
         // to finish a startup animation. Slow devices can otherwise remain with
         // a partially visible navigation bar and no Play button.
@@ -1862,12 +2072,17 @@ impl Launcher {
             None
         };
         let (w, full_h) = (ui.w, ui.h);
-        // Leave room for the navigation dock in all page layouts and scroll calculations.
-        let h = (full_h - 54.0).max(210.0);
+        // The dock is a column on the right, not a bar at the foot, so the whole height is the
+        // page's: the old 54 dp reserve left a blank strip under every page and pushed the
+        // home band up off the bottom.
+        let h = full_h;
         ui.h = h;
         self.draw_scene_background(&mut ui, w, full_h);
-        let top_compact = w < 596.0;
-        let hide_ui_rect = [w - 68.0, 52.0, 56.0, 24.0];
+        let header_right = w - DOCK_W - 16.0;
+        // The top row's four pills need this much line before the dock starts; narrower than
+        // that they shorten (Music / Items / Theme) and Discord drops under the brand pill.
+        let top_compact = header_right < 620.0;
+        let hide_ui_rect = [w - DOCK_W - 8.0, 10.0, 72.0, 30.0];
 
         if self.hide_ui {
             button(
@@ -1880,7 +2095,44 @@ impl Launcher {
             );
         } else if self.catalog.page == Page::Music {
             ui.h = full_h;
-            self.draw_music_fullscreen(&mut ui, w, full_h, ime_top_dp);
+            // The music page is full-bleed by design (its sheet is the whole surface), so it keeps
+            // the screen; the dock's own column is drawn over it afterwards.
+            self.draw_music_stage(&mut ui, w, full_h, ime_top_dp);
+            // Sort, downloads and save-to-playlist are the page's own modals: the stage does not
+            // draw them, so they are asked for separately (they clear `targets` when they open).
+            self.draw_music_modals(&mut ui, w, full_h, ime_top_dp);
+        } else if self.catalog.page == Page::Vortex {
+            // Vortex Settings' own page, inside the same content rectangle every page gets, so
+            // the dock, the header and the sheet stay the launcher's.
+            let settings = crate::vortex_launcher_settings(&self.home);
+            let line = crate::vortex_page::status_line(&settings);
+            // The same content column every page opens in (the dock owns the right edge).
+            let content_x = (w * 0.34).max(260.0);
+            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
+            // The page reports where it drew each card; `Action` itself stays in this file and
+            // stays `Copy`, so the page hands back an index and the click is looked up here.
+            let mut cards = Vec::new();
+            crate::vortex_page::draw(
+                &mut ui,
+                content_x,
+                content_w,
+                h,
+                &settings,
+                &line,
+                &mut cards,
+            );
+            self.targets
+                .extend(cards.into_iter().map(|(rect, index)| (rect, Action::VortexCard(index))));
+        } else if self.catalog.page == Page::Helper {
+            // The Helper's own page, drawn by `vortex_pages::chat`, with its Ask box in the
+            // launcher's own text-field idiom.
+            let content_x = (w * 0.34).max(260.0);
+            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
+            self.draw_helper_page(&mut ui, content_x, content_w, h);
+        } else if self.catalog.page == Page::ThemeShelf {
+            let content_x = (w * 0.34).max(260.0);
+            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
+            self.draw_theme_shelf(&mut ui, content_x, content_w, h);
         } else if self.catalog.page == Page::SkinOnline {
             ui.h = full_h;
             self.skin_online.draw(
@@ -1897,32 +2149,45 @@ impl Launcher {
         let account_name = self.login.profile.clone().unwrap_or_else(|| self.catalog.config.name.clone());
         // Brand and account enter first, followed by the avatar and navigation.
         ui.set_stagger_transition((reveal * 3.0).min(1.0), 0.0, 0.0);
-        ui.rounded(12.0, 8.0, 198.0, 40.0, 20.0, my3_surface());
-        ui.border(12.0, 8.0, 198.0, 40.0, 20.0, my3_border());
-        ui.text(Face::SemiBold, 19.0, 24.0, 14.0, my3_text(), "V+");
-        ui.text(Face::SemiBold, 12.5, 55.0, 11.0, my3_text(), "Volt launcher plus");
-        ui.text(Face::Regular, 9.0, 55.0, 28.0, my3_muted(), &format!("Android {}", crate::backend::VERSION));
-        let account_rect = [12.0, 54.0, 100.0, 36.0];
-        ui.rounded(account_rect[0], account_rect[1], account_rect[2], account_rect[3], 18.0, my3_surface());
-        ui.border(account_rect[0], account_rect[1], account_rect[2], account_rect[3], 18.0, my3_border());
+        // The brand pill carries the V itself (the intro's mark, not a "V+" glyph pair) beside
+        // the launcher's name; the account pill below it keeps the avatar and the player name.
+        ui.glass([12.0, 8.0, BRAND_W, 40.0], 20.0, 0.6);
+        // The brand pill carries the varsity V on its own lit tile (the intro's mark), the name in
+        // the design's weight, and the build line under it.
+        ui.rounded(19.0, 15.0, 26.0, 26.0, 9.0, my3_accent());
+        ui.vortex_logo(20.0, 16.0, 24.0, 1.0);
+        ui.text(Face::SemiBold, 15.5, 52.0, 12.0, my3_text(), "Vortex+");
+        ui.text(Face::Regular, 8.6, 52.5, 30.0,
+            color::with_alpha(my3_muted(), 0.92), &format!("ANDROID {}", crate::backend::VERSION));
+        let account_rect = [12.0, 52.0, 128.0, 36.0];
+        ui.glass(account_rect, 18.0, 0.25);
         self.wardrobe.draw_head(&mut ui, 18.0, 57.0, 30.0);
-        let label = ui.fit_text(Face::Medium, 11.0, &account_name, 45.0);
+        let label = ui.fit_text(Face::Medium, 11.0, &account_name, 72.0);
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
         self.targets.push((account_rect, Action::Account));
-        let discord_space = w - 378.0 - 8.0 - 218.0;
+        // The header's right cluster stops where the dock begins.
+        let discord_space = header_right - 378.0 - 8.0;
         let discord_rect = if discord_space >= 104.0 {
             [218.0, 11.0, discord_space.min(148.0), 34.0]
         } else {
-            let max_disc = (w - 234.0).clamp(84.0, 136.0);
+            let max_disc = (header_right - 234.0).clamp(84.0, 136.0);
             [118.0, 55.0, max_disc, 34.0]
         };
-        button(&mut ui, &mut self.targets, discord_rect,
-            if top_compact { "Discord" } else { "Join our Discord" }, Action::Discord, false);
+        // Header pills share one height and one shape; the width is whatever the line leaves,
+        // so on a narrow screen they read as short pills rather than stubs.
+        let pill_h = 34.0;
+        ui.glass([discord_rect[0], discord_rect[1], discord_rect[2], pill_h], pill_h * 0.5, 0.25);
+        if discord_rect[2] > 0.0 {
+            self.targets.push((discord_rect, Action::Discord));
+        }
+        let discord_face = if discord_rect[2] < 118.0 { 10.5 } else { 12.0 };
+        ui.centered_fit(Face::Medium, discord_face, discord_rect, my3_text(),
+            if top_compact { "Discord" } else { "Join our Discord" });
         if top_compact {
             let bg_w = 72.0;
             let inv_w = 72.0;
             let mus_w = 62.0;
-            let rx0 = (w - 12.0 - bg_w).max(216.0);
+            let rx0 = (header_right - bg_w).max(216.0);
             let rx1 = (rx0 - 6.0 - inv_w).max(140.0);
             let rx2 = (rx1 - 6.0 - mus_w).max(74.0);
             button(&mut ui, &mut self.targets, [rx2, 12.0, mus_w, 34.0],
@@ -1932,11 +2197,11 @@ impl Launcher {
             button(&mut ui, &mut self.targets, [rx0, 12.0, bg_w, 34.0],
                 "Theme", Action::OpenWallpapers, false);
         } else {
-            button(&mut ui, &mut self.targets, [w - 378.0, 12.0, 88.0, 34.0],
+            button(&mut ui, &mut self.targets, [header_right - 366.0, 12.0, 88.0, 34.0],
                 "Musics", Action::OpenMusic, false);
-            button(&mut ui, &mut self.targets, [w - 282.0, 12.0, 100.0, 34.0],
+            button(&mut ui, &mut self.targets, [header_right - 270.0, 12.0, 100.0, 34.0],
                 "Inventory", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
-            button(&mut ui, &mut self.targets, [w - 174.0, 12.0, 162.0, 34.0],
+            button(&mut ui, &mut self.targets, [header_right - 162.0, 12.0, 162.0, 34.0],
                 "Background images", Action::OpenWallpapers, false);
         }
 
@@ -1951,17 +2216,14 @@ impl Launcher {
                 Action::ToggleHideUi,
                 false,
             );
-            let so_rect = if discord_space >= 104.0 {
-                [118.0, 55.0, 106.0, 34.0]
-            } else {
+            // Skin Online follows Discord: beside it when Discord is on the first line, and
+            // under the brand pill (here) when the header had to wrap Discord down.
+            let so_rect = if discord_rect[1] > 40.0 || discord_space < 104.0 {
                 let x0 = discord_rect[0] + discord_rect[2] + 6.0;
-                let max_right = if top_compact {
-                    hide_ui_rect[0] - 6.0
-                } else {
-                    w - 12.0
-                };
-                let avail = (max_right - x0).max(74.0);
-                [x0.min(max_right - avail), 55.0, avail.min(106.0), 34.0]
+                let avail = (header_right - x0).max(74.0);
+                [x0.min(header_right - avail), 55.0, avail.min(106.0), 34.0]
+            } else {
+                [BRAND_W + 20.0, 54.0, 106.0, 34.0]
             };
             button(
                 &mut ui,
@@ -1979,10 +2241,30 @@ impl Launcher {
             let dt = self.anim.last_tick.elapsed().as_secs_f32().clamp(0.001, 0.05);
             self.anim.scene_shift += (target_shift - self.anim.scene_shift) * (dt * 10.0).min(1.0);
         }
+        // Home keeps the middle clear for the character; the dock owns the right edge, and a
+        // page's content opens in the column left of it.
+        let content_x = (w * 0.34).max(260.0);
+        let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
         let t = self.anim.scene_shift;
-        // The marked left corner, below the account badge and above controls.
-        let from = [12.0, 98.0, (w * 0.19).clamp(100.0, 200.0), (h - 180.0).max(90.0)];
-        let to = [12.0, 98.0, (w * 0.23 - 18.0).clamp(100.0, 210.0), (h - 114.0).max(90.0)];
+        // The character stands in the middle of Home, between the brand pill and the dock; a
+        // page slides it into the left column and keeps the middle for its content. Only the
+        // centre moves, the height stays, and the scene reads its aspect from the rect.
+        // One scale for the whole scene: the character is drawn 160 x 200 units, so a column
+        // that leaves room for it under the header and above the band sets the size. Bigger UI
+        // scales (a wider dock, a taller band) shrink the column and the skin with it, which is
+        // what keeps the home readable on a phone instead of the model swallowing the screen.
+        // The band at the foot is three rows and their gutters tall (the Play card is taller than
+        // the pills), and the character stops above it: no overlap at any density.
+        let band_scale = (h / 460.0).clamp(0.82, 1.18);
+        let band_h = (30.0 * band_scale).round() * 2.0 + (40.0 * band_scale).round() + 12.0 + 10.0;
+        let scene_y = 84.0;
+        let scene_h = (h - scene_y - band_h - 8.0).max(120.0);
+        let scene_from_w = (w * 0.36).clamp(150.0, (w - DOCK_W - 40.0).max(150.0)).min(420.0);
+        let scene_to_w = (w * 0.2).clamp(120.0, 250.0);
+        let scene_mid = w * 0.5;
+        let scene_left = (content_x - 12.0) * 0.5;
+        let from = [scene_mid - scene_from_w * 0.5, scene_y, scene_from_w, scene_h];
+        let to = [scene_left - scene_to_w * 0.5, scene_y, scene_to_w, scene_h];
         let scene_rect = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
         if reveal >= 0.14 {
             self.wardrobe.draw_scene(&mut ui, scene_rect);
@@ -1999,51 +2281,91 @@ impl Launcher {
             Page::Replays,
             Page::Skins,
             Page::Settings,
+            // The Helper is a place of its own, not a Settings sub-page: it is one tap away.
+            Page::Helper,
         ];
-        let nav_w = (w - 24.0).min(760.0);
-        let nav_x = (w - nav_w) * 0.5;
-        let nav_y = full_h - 49.0;
-        let nav_h = 42.0;
-        let nav_step = nav_w / nav_pages.len() as f32;
+        // Every section runs down the right edge as one column of pills, in a line: the scene
+        // keeps the middle of the screen and the pages open in the column beside the scene.
+        // The pill's own height is the step, so the column is a single unbroken line.
+        // Start right under the Hide UI pill so the two never meet; the dock then only grows
+        // to its top, never over the header.
+        let nav_x = w - DOCK_W - 8.0;
+        let nav_y = 52.0;
+        let nav_w = DOCK_W;
+        let dock_avail = (h - nav_y - 6.0).max(140.0);
+        let nav_step = (dock_avail / nav_pages.len() as f32).clamp(19.0, 40.0);
+        let nav_h = nav_step;
+        // The label and the icon grow with the pill; older builds shrank them until the dock
+        // read as one long strip of tiny text.
+        let nav_scale = (nav_step / 40.0).clamp(0.62, 1.0);
+        let nav_label = |page: Page| -> &'static str {
+            match page {
+                Page::Packs => "Packs",
+                Page::ControlsStudio => "Studio",
+                Page::Installed => "Installs",
+                Page::Settings => "Settings",
+                other => other.name(),
+            }
+        };
         let selected_idx = nav_pages.iter().position(|p| *p == page).unwrap_or(0);
         let has_any_modal = self.catalog.project_modal.is_some() || self.catalog.fm_modal.is_some()
             || self.chooser.is_some() || self.login.visible || self.exit_confirmation;
         self.anim.step(page, self.catalog.settings_category,
-            nav_x + selected_idx as f32 * nav_step, has_any_modal, self.catalog.sections);
+            nav_y + selected_idx as f32 * nav_step, has_any_modal, self.catalog.sections);
         ui.set_stagger_transition(((reveal - 0.16) * 4.0).clamp(0.0, 1.0), 0.0, 0.0);
-        ui.rounded(nav_x, nav_y, nav_w, nav_h, 21.0, my3_surface());
-        ui.stroke_rounded(nav_x, nav_y, nav_w, nav_h, 21.0, 1.0, my3_border());
-        ui.rounded(self.anim.nav_pill_y + 3.0, nav_y + 3.0, nav_step - 6.0, nav_h - 6.0,
-            18.0, my3_nav_active());
+        // The rail: one glass column with a hairline accent spine. The open section is a filled
+        // pill that slides between rows, and its icon chip takes the accent; the others keep a
+        // quiet chip so the column still reads as one line of places rather than a list of text.
+        let dock_pad = 5.0;
+        let plate = [nav_x - dock_pad, nav_y - dock_pad, nav_w + dock_pad * 2.0,
+            nav_step * nav_pages.len() as f32 + dock_pad * 2.0];
+        ui.glass(plate, 22.0, 0.0);
+        ui.fill(plate[0] + 6.0, nav_y + 6.0, 2.0, (plate[3] - 12.0).max(4.0),
+            color::with_alpha(my3_accent(), 0.30));
+        let pill_h = (nav_h - 4.0).max(12.0);
+        ui.rounded(nav_x + 1.0, self.anim.nav_pill_y + 2.0, nav_w - 2.0, pill_h, pill_h * 0.5,
+            my3_nav_active());
+        ui.stroke_rounded(nav_x + 1.0, self.anim.nav_pill_y + 2.0, nav_w - 2.0, pill_h,
+            pill_h * 0.5, 1.0, color::with_alpha(my3_accent(), 0.55));
+        // A soft lit edge on the pill's left, so the open row reads as the raised one.
+        ui.fill(nav_x + 2.0, self.anim.nav_pill_y + 2.0 + pill_h * 0.28, 2.0, pill_h * 0.44,
+            color::with_alpha(my3_accent(), 0.90));
+        let nav_face_size = (13.5 * nav_scale).clamp(9.4, 13.5);
+        let nav_chip = (nav_h * 0.62).clamp(17.0, 26.0);
+        let nav_icon = (nav_chip * 0.70).clamp(12.0, 18.0);
         for (i, item) in nav_pages.iter().enumerate() {
-            let x = nav_x + i as f32 * nav_step;
+            let y = nav_y + i as f32 * nav_step;
             let item_progress = ((reveal - 0.24 - i as f32 * 0.045) * 5.0).clamp(0.0, 1.0);
             if item_progress <= 0.0 { continue; }
-            ui.set_stagger_transition(item_progress, x, nav_y);
+            ui.set_stagger_transition(item_progress, 0.0, y);
             let selected = *item == page;
-            let label = match item {
-                Page::Packs => "Packs",
-                Page::ControlsStudio => "Studio",
-                _ => item.name(),
-            };
-            let icon_x = x + if nav_step < 62.0 { (nav_step - 15.0) * 0.5 } else { 10.0 };
-            ui.icon(page_icon(*item), icon_x, nav_y + 13.0, 15.0, my3_text());
-            if nav_step >= 62.0 {
-                let text = ui.fit_text(if selected { Face::SemiBold } else { Face::Medium }, 11.5, label, nav_step - 31.0);
-                ui.text(if selected { Face::SemiBold } else { Face::Medium }, 11.5,
-                    x + 29.0, nav_y + 12.0, my3_text(), &text);
-            }
-            self.targets.push(([x, nav_y, nav_step, nav_h], Action::Page(*item)));
+            let face = if selected { Face::SemiBold } else { Face::Medium };
+            let chip_x = nav_x + 7.0;
+            let chip_y = y + (nav_h - nav_chip) * 0.5;
+            ui.rounded(chip_x, chip_y, nav_chip, nav_chip, nav_chip * 0.34,
+                if selected {
+                    my3_accent()
+                } else {
+                    color::with_alpha(my3_text(), 0.07)
+                });
+            ui.icon(page_icon(*item), chip_x + (nav_chip - nav_icon) * 0.5,
+                chip_y + (nav_chip - nav_icon) * 0.5, nav_icon,
+                if selected { my3_on_accent() } else { my3_muted() });
+            let text = ui.fit_text(face, nav_face_size, nav_label(*item), nav_w - nav_chip - 26.0);
+            ui.text(face, nav_face_size, chip_x + nav_chip + 9.0,
+                y + (nav_h - nav_face_size) * 0.5,
+                if selected { my3_text() } else { my3_muted() }, &text);
+            self.targets.push(([nav_x, y, nav_w, nav_h], Action::Page(*item)));
         }
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
-        let content_x = (w * 0.25).max(176.0);
-        let content_w = (w - content_x - 22.0).max(160.0);
         let compact = content_w < 430.0;
         let slide_y = self.anim.page_slide * 0.35;
+        // A page's column is one sheet with a hairline and a top edge light; the section's name
+        // and its accent rule sit above it, on the scene, so the title is never boxed in.
         if page != Page::Play {
-            ui.rounded(content_x - 12.0, 54.0, content_w + 22.0, (h - 58.0).max(100.0), 20.0, my3_surface());
-            ui.stroke_rounded(content_x - 12.0, 54.0, content_w + 22.0, (h - 58.0).max(100.0), 20.0, 1.0, my3_border());
+            let panel = [content_x - 12.0, 52.0, content_w + 22.0, (h - 56.0).max(100.0)];
+            ui.glass(panel, 22.0, 0.25);
         }
         let content_reveal = ((reveal - 0.25) / 0.75).clamp(0.0, 1.0);
         ui.set_stagger_transition(self.anim.page_fade.min(content_reveal), 0.0, 52.0);
@@ -2058,47 +2380,105 @@ impl Launcher {
         {
             let frac = self.catalog.progress_fraction().clamp(0.0, 1.0);
             self.anim.progress_smooth += (frac - self.anim.progress_smooth) * 0.25;
-            let smooth_frac = self.anim.progress_smooth.clamp(0.04, 1.0);
-            let title = if self.catalog.downloading_title.is_empty() {
-                "Downloading add-on...".to_owned()
-            } else {
-                format!("Installing {}", self.catalog.downloading_title)
-            };
-            let sub_left = format!(
-                "Minecraft 26.3 • {} • Profile {}",
-                source_id.label(),
-                self.catalog.config.profile + 1
-            );
-            let sub_right = format!("{:.0}%", frac * 100.0);
+            let smooth_frac = self.anim.progress_smooth.clamp(0.0, 1.0).max(0.01);
+            let kind = self.catalog.downloading_kind
+                .unwrap_or(horizon_client::content_files::Kind::Mods);
+            let total = self.catalog.downloading_total_bytes.load(Ordering::Relaxed);
+            let done = self.catalog.downloading_done_bytes.load(Ordering::Relaxed);
             let stage = self.catalog.progress_stage();
-            let step_idx = if frac < 0.15 {
-                0
-            } else if frac < 0.72 {
-                1
-            } else if frac < 0.92 {
-                2
-            } else {
+            // Which step is live, from the stage text the job writes. A byte count only exists
+            // while the file is being copied; conversion reads as work with no numbers.
+            let lower = stage.to_ascii_lowercase();
+            let step = if lower.contains("install")
+                || lower.contains("select")
+                || lower.contains("enable")
+                || frac >= 0.9
+            {
                 3
+            } else if lower.contains("check")
+                || lower.contains("validat")
+                || lower.contains("verif")
+                || frac >= 0.72
+            {
+                2
+            } else if lower.contains("download")
+                || lower.contains("fetch")
+                || lower.contains("porting")
+                || lower.contains("compil")
+                || frac >= 0.12
+            {
+                1
+            } else {
+                0
             };
-            draw_my3_progress_view(
+            let transferring = !(lower.contains("download") || lower.contains("fetch"))
+                && step >= 1
+                && step <= 3;
+            let speed = if transferring || self.catalog.is_paused() {
+                None
+            } else {
+                let s = self.catalog.transfer.speed_mib_s;
+                (s > 0.01).then_some(s)
+            };
+            let eta = match (speed, total > 0) {
+                (Some(s), true) if s > 0.01 => {
+                    let rem = total.saturating_sub(done) as f64 / 1_048_576.0;
+                    Some((rem / s).ceil() as u64)
+                }
+                _ => None,
+            };
+            let source_label = source_id.label();
+            let kind_label = install_kind_label(kind);
+            let target = format!("Profile {} · Minecraft 26.3", self.catalog.config.profile + 1);
+            let title = if self.catalog.downloading_title.is_empty() {
+                "Add-on".to_owned()
+            } else {
+                self.catalog.downloading_title.clone()
+            };
+            let view = InstallView {
+                title: &title,
+                folder: kind.folder(),
+                kind_label,
+                source_label,
+                target_label: &target,
+                stage: &stage,
+                fraction: smooth_frac,
+                bytes: (total > 0).then_some((done.min(total), total)),
+                speed,
+                eta_secs: eta,
+                transferring,
+                paused: self.catalog.is_paused(),
+                step,
+                steps: &["Get", "Download", "Check", "Install"],
+                icon: match kind {
+                    horizon_client::content_files::Kind::Shaders => Icon::Shaders,
+                    horizon_client::content_files::Kind::Packs => Icon::Packs,
+                    horizon_client::content_files::Kind::Mods => Icon::Mods,
+                },
+                error: None,
+            };
+            draw_install_view(
                 &mut ui,
                 &mut self.targets,
                 content_x,
                 content_w,
                 h,
-                &title,
-                &sub_left,
-                &sub_right,
-                "Speed unavailable",
-                "ETA unavailable",
-                step_idx,
-                &["Resolve", "Download", "Verify", "Install"],
-                smooth_frac,
-                self.anim.shimmer_phase,
-                &stage,
-                self.catalog.is_paused(),
+                &view,
                 Action::PauseCatalogDownload,
                 Action::CancelCatalogDownload,
+            );
+        } else if self.catalog.page.is_catalog() && self.catalog.install_receipt.is_some() {
+            let receipt = self.catalog.install_receipt.clone().unwrap_or_default();
+            let game = self.catalog.config.game_home(&self.home);
+            let verdict = receipt.verdict(&game);
+            draw_install_done(
+                &mut ui,
+                &mut self.targets,
+                content_x,
+                content_w,
+                h,
+                &receipt,
+                verdict.as_ref(),
             );
         } else if page == Page::Play {
             use horizon_client::official_install::InstallStage;
@@ -2140,19 +2520,27 @@ impl Launcher {
                     InstallStage::Download => "Downloading game resources and sound",
                     other => other.label(),
                 };
-                draw_my3_progress_view(
-                    &mut ui,
-                    &mut self.targets,
-                    content_x,
-                    content_w,
-                    h,
-                    "Getting your game ready",
-                    &sub_left,
-                    &sub_right,
-                    &if total_mib > 0.0 { self.install_transfer.speed_label() } else { "Speed unavailable".into() },
-                    &if total_mib > 0.0 { self.install_transfer.eta_label(done_mib, total_mib) } else { "ETA unavailable".into() },
-                    current,
-                    &[
+                let speed = (total_mib > 0.0).then(|| self.install_transfer.speed_mib_s);
+                let eta = (total_mib > 0.0)
+                    .then(|| self.install_transfer.eta_secs(done_mib, total_mib))
+                    .flatten();
+                let view = InstallView {
+                    title: "Getting your game ready",
+                    folder: "Vortex+ game data",
+                    kind_label: "Game resources",
+                    source_label: "",
+                    target_label: &sub_left,
+                    stage: stage_text,
+                    fraction: smooth_overall,
+                    bytes: (total_mib > 0.0).then(|| {
+                        (progress.done, progress.total)
+                    }),
+                    speed: speed.filter(|s| *s > 0.01),
+                    eta_secs: eta,
+                    transferring: progress.stage != InstallStage::Download,
+                    paused,
+                    step: current,
+                    steps: &[
                         "Metadata",
                         "Download",
                         "Extract",
@@ -2160,10 +2548,16 @@ impl Launcher {
                         "Controls",
                         "Finalize",
                     ],
-                    smooth_overall,
-                    self.anim.shimmer_phase,
-                    stage_text,
-                    paused,
+                    icon: Icon::HorizonLogo,
+                    error: None,
+                };
+                draw_install_view(
+                    &mut ui,
+                    &mut self.targets,
+                    content_x,
+                    content_w,
+                    h,
+                    &view,
                     Action::PauseInstall,
                     Action::CancelInstall,
                 );
@@ -2174,69 +2568,80 @@ impl Launcher {
                 let label = if is_launching { "Launching..." } else if installed {
                     "Play Minecraft 26.3"
                 } else if self.error.is_some() { "Retry installation" } else { "Download Minecraft 26.3" };
+                // Home's band: one row of small controls, then Play, then the bottom line, in one
+                // scaled grid. The gutters are the gaps between the rows, so the three rows fill
+                // the screen's foot exactly instead of leaving a strip under the last one.
+                // The band's three columns end where the dock's own grid starts, so nothing of
+                // the band sits under a dock pill (the two overlapped on a phone).
+                let band_x = 12.0;
+                let band_w = (w - DOCK_W - 24.0).max(280.0);
+                let gap = 6.0;
+                let band_s = (h / 460.0).clamp(0.82, 1.18);
+                let btn_h = (30.0 * band_s).round();
+                let play_h = (40.0 * band_s).round();
+                let step_w = (band_w - gap * 2.0) / 3.0;
+                let row1_y = h - 10.0 - btn_h * 2.0 - play_h - gap * 2.0;
+                let play_y = row1_y + btn_h + gap;
+                let row3_y = play_y + play_h + gap;
                 let play_w = (w * 0.34).clamp(210.0, 310.0);
-                let play_rect = [(w - play_w) * 0.5, h - 46.0, play_w, 40.0];
+                let play_rect = if page == Page::Play {
+                    let pw = play_w.min((w - DOCK_W - 40.0).max(180.0)).max(step_w);
+                    [band_x + (band_w - pw) * 0.5, play_y, pw, play_h]
+                } else {
+                    [(w - play_w).max(content_x + 16.0), h - 46.0, play_w.min(w - content_x - 22.0).max(120.0), 40.0]
+                };
                 ui.rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, my3_surface_high());
                 ui.stroke_rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, 1.2, my3_border());
-                ui.icon(Icon::Play, play_rect[0] + 16.0, play_rect[1] + 12.0, 16.0, my3_text());
-                ui.centered_fit(Face::SemiBold, 14.0, [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
+                let play_icon = (play_rect[3] * 0.4).clamp(14.0, 19.0);
+                ui.icon(Icon::Play, play_rect[0] + 16.0,
+                    play_rect[1] + (play_rect[3] - play_icon) * 0.5, play_icon, my3_text());
+                ui.centered_fit(Face::SemiBold, (play_rect[3] * 0.35).clamp(12.5, 16.0),
+                    [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
-                button(&mut ui, &mut self.targets, [12.0, h - 82.0, 118.0, 32.0], "Touch layout", Action::OpenControlEditor, false);
-                button(&mut ui, &mut self.targets, [136.0, h - 82.0, 108.0, 32.0],
+                // Everything under the character is one tidy band across the bottom of the
+                // screen: a row of three small controls (Touch layout, Profile, gyroscope),
+                // then the Play card right under it, then Renderer, Keep screen on and Discord
+                // as the bottom line, divided into three equal columns.
+                let percent = if self.catalog.config.scene_gyro_sensitivity == 0 {
+                    "Gyro off".to_owned()
+                } else {
+                    format!("Gyro {}%", self.catalog.config.scene_gyro_sensitivity)
+                };
+                let col = |i: f32| band_x + i * (step_w + gap);
+                button(&mut ui, &mut self.targets, [col(0.0), row1_y, step_w, btn_h],
+                    "Touch layout", Action::OpenControlEditor, false);
+                button(&mut ui, &mut self.targets, [col(1.0), row1_y, step_w, btn_h],
                     &format!("Profile {}", self.catalog.config.profile + 1), Action::Profile, false);
-                button(&mut ui, &mut self.targets, [12.0, h - 44.0, 232.0, 32.0],
-                    &format!("Renderer: {}", self.catalog.config.renderer.label()), Action::Renderer, false);
-                // A compact control within the open lower-right portion of the home scene.
-                let gyro_w = 218.0_f32.min((w * 0.26).max(150.0));
-                let gx = w - gyro_w - 12.0;
-                let gy = h - 44.0;
-                ui.rounded(gx, gy, gyro_w, 32.0, 10.0, my3_surface());
-                ui.border(gx, gy, gyro_w, 32.0, 10.0, my3_border());
-                button(&mut ui, &mut self.targets, [gx + 4.0, gy + 3.0, 30.0, 26.0], "−", Action::SceneGyro(-1), false);
-                button(&mut ui, &mut self.targets, [gx + gyro_w - 34.0, gy + 3.0, 30.0, 26.0], "+", Action::SceneGyro(1), false);
-                let value = if self.catalog.config.scene_gyro_sensitivity == 0 { "Off".to_owned() }
-                    else { format!("{}%", self.catalog.config.scene_gyro_sensitivity) };
-                ui.centered_fit(Face::Medium, 11.0, [gx + 35.0, gy, gyro_w - 70.0, 32.0], my3_text(), &format!("Gyroscope {value}"));
-                let nav_right = (w + nav_w) * 0.5;
-                let right_space = w - nav_right - 20.0;
+                ui.rounded(col(2.0), row1_y, step_w, btn_h, 10.0, my3_surface());
+                ui.border(col(2.0), row1_y, step_w, btn_h, 10.0, my3_border());
+                let gyro_x = col(2.0);
+                let pad = 2.0;
+                button(&mut ui, &mut self.targets, [gyro_x + 3.0, row1_y + pad, 28.0, btn_h - 4.0],
+                    "−", Action::SceneGyro(-1), false);
+                button(&mut ui, &mut self.targets, [gyro_x + step_w - 31.0, row1_y + pad, 28.0, btn_h - 4.0],
+                    "+", Action::SceneGyro(1), false);
+                ui.centered_fit(Face::Medium, 10.5,
+                    [gyro_x + 32.0, row1_y, step_w - 64.0, btn_h], my3_text(), &percent);
+
+                button(&mut ui, &mut self.targets, [col(1.0), row3_y, step_w, btn_h],
+                    &format!("Renderer: {}", self.catalog.config.renderer.label()),
+                    Action::Renderer, false);
                 let keep_on = self.catalog.config.screen.keep_screen_on;
                 let keep_label = if keep_on {
                     "Keep screen on: ON"
                 } else {
                     "Keep screen on"
                 };
-                let keep_rect = if right_space >= 92.0 {
-                    [nav_right + 8.0, full_h - 45.0, right_space.min(180.0), 34.0]
-                } else {
-                    [gx, h - 82.0, gyro_w, 32.0]
-                };
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    keep_rect,
-                    keep_label,
-                    Action::KeepScreenOn,
-                    keep_on,
-                );
+                button(&mut ui, &mut self.targets, [col(0.0), row3_y, step_w, btn_h],
+                    keep_label, Action::KeepScreenOn, keep_on);
                 let dp_on = self.discord_presence_enabled;
                 let dp_label = if dp_on {
                     "Discord Rich Presence: ON"
                 } else {
                     "Enable Discord Rich Presence"
                 };
-                let dp_rect = if right_space >= 92.0 {
-                    [gx, h - 82.0, gyro_w, 32.0]
-                } else {
-                    [gx, h - 120.0, gyro_w, 32.0]
-                };
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    dp_rect,
-                    dp_label,
-                    Action::ToggleDiscordPresence,
-                    dp_on,
-                );
+                button(&mut ui, &mut self.targets, [col(2.0), row3_y, step_w, btn_h],
+                    dp_label, Action::ToggleDiscordPresence, dp_on);
             }
         } else if page == Page::Skins {
             self.wardrobe.draw(
@@ -2265,19 +2670,21 @@ impl Launcher {
                     "Resource Packs"
                 },
             );
+            ui.accent_rule(content_x, header_y + 24.0, 30.0);
             if page == Page::Mods {
                 let bx = content_x + 72.0;
                 let bw = (content_w - 72.0).max(120.0);
                 let by = header_y - 4.0;
-                ui.rounded(bx, by, bw, 32.0, 9.0, horizon_client::hud::rgba(28, 22, 14, 195));
-                ui.border(bx, by, bw, 32.0, 9.0, horizon_client::hud::rgba(242, 184, 75, 130));
+                let shell = horizon_client::ui_theme::active_theme();
+                ui.rounded(bx, by, bw, 32.0, 10.0, color::with_alpha(shell.danger, 0.14));
+                ui.border(bx, by, bw, 32.0, 10.0, color::with_alpha(shell.danger, 0.42));
                 ui.text_clipped(
                     Face::SemiBold,
                     10.2,
                     bx + 10.0,
                     by + 3.0,
                     bw - 20.0,
-                    horizon_client::hud::rgba(255, 220, 140, 255),
+                    shell.text_primary,
                     "Not all mods are working and supported",
                 );
                 ui.text_clipped(
@@ -2286,16 +2693,15 @@ impl Launcher {
                     bx + 10.0,
                     by + 16.5,
                     bw - 20.0,
-                    horizon_client::hud::rgba(224, 214, 196, 235),
-                    "These are community mods and need heavy work on",
+                    shell.text_muted,
+                    "Community mods may need extra work to load",
                 );
             } else if page == Page::Shaders {
                 use crate::shader_catalog::Origin;
                 let seg_w = 104.0;
-                let group_x = content_x + content_w - seg_w * 2.0 - 3.0;
+                let group = [content_x + content_w - seg_w * 2.0, header_y - 2.0, seg_w * 2.0, 30.0];
                 for (i, origin) in [Origin::Horizon, Origin::Modrinth].into_iter().enumerate() {
-                    let rx = group_x + i as f32 * (seg_w + 3.0);
-                    let rect = [rx, header_y - 2.0, seg_w, 30.0];
+                    let rect = group;
                     let active = self.catalog.config.shader_source == origin;
                     ui.m3_connected_segment(
                         rect,
@@ -2305,7 +2711,9 @@ impl Launcher {
                         active,
                         Some(Icon::Shaders),
                     );
-                    self.targets.push((rect, Action::ShaderSource(origin)));
+                    let seg_w = group[2] * 0.5;
+                    let cell = [group[0] + i as f32 * seg_w, group[1], seg_w, group[3]];
+                    self.targets.push((cell, Action::ShaderSource(origin)));
                 }
             }
 
@@ -2477,8 +2885,8 @@ impl Launcher {
                 if y + 64.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 64.0, 14.0, my3_card_bg());
-                ui.border(content_x, y, content_w, 64.0, 14.0, my3_card_border());
+                ui.rounded(content_x, y, content_w, 64.0, 16.0, color::with_alpha(my3_text(), 0.045));
+                ui.border(content_x, y, content_w, 64.0, 16.0, my3_card_border());
 
                 // Project icon: fetched Modrinth PFP if available, else MY3 vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(*id) {
@@ -2564,8 +2972,8 @@ impl Launcher {
                 if y + 64.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 64.0, 14.0, my3_card_bg());
-                ui.border(content_x, y, content_w, 64.0, 14.0, my3_card_border());
+                ui.rounded(content_x, y, content_w, 64.0, 16.0, color::with_alpha(my3_text(), 0.045));
+                ui.border(content_x, y, content_w, 64.0, 16.0, my3_card_border());
 
                 // Project icon: fetched RGBA icon if ready, else MY3 vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(&p.id) {
@@ -2765,18 +3173,36 @@ impl Launcher {
         if !in_progress_dialog {
             let show_corner_links = page == Page::Settings
                 && self.catalog.settings_category == SettingsCategory::Overview;
-            let status = self.error.as_deref().unwrap_or(&self.catalog.status);
-            if !status.is_empty() && !page.is_catalog() && (page != Page::Play || self.error.is_some()) {
+            if page.is_catalog() {
+                self.anim.toast_hold = 0.0;
+            } else {
+                let status = self.error.as_deref().unwrap_or(&self.catalog.status);
+                if self.anim.suppress_status_once {
+                    // A page opens quiet: whatever note the last page left behind is acknowledged
+                    // here and never raised.
+                    self.anim.suppress_status_once = false;
+                    self.anim.status_seen.clear();
+                    self.anim.status_seen.push_str(status);
+                } else if status != self.anim.status_seen {
+                    self.anim.status_seen.clear();
+                    self.anim.status_seen.push_str(status);
+                    self.anim.toast(status);
+                }
+            }
+            // The toast shows the last note, not whatever the current page happens to hold, so a
+            // page that never raised one stays clean.
+            if self.anim.toast_hold > 0.0 || self.anim.toast_anim > 0.02 {
                 let max_snack_w = if show_corner_links {
                     (content_w - 224.0).max(120.0)
                 } else {
                     content_w.max(160.0)
                 };
+                let text = self.anim.toast_text.clone();
                 ui.m3_snackbar_toast(
                     content_x,
                     h - 38.0,
                     max_snack_w,
-                    status,
+                    &text,
                     self.error.is_some(),
                     self.anim.toast_anim,
                 );
@@ -3405,7 +3831,7 @@ impl Launcher {
                 x + 22.0,
                 y + 24.0,
                 my3_text(),
-                "Exit volt plus?",
+                "Exit Vortex+?",
             );
             let bw = (width - 52.0) * 0.5;
             button(
@@ -3581,10 +4007,10 @@ impl Launcher {
         // Top-right 4-segment Material 2026 Connected Button Group for CompilerMode
         let mode_count = CompilerMode::ALL.len();
         let seg_w = if compact { 76.0 } else { 98.0 };
-        let group_x = content_x + content_w - seg_w * (mode_count as f32) - (mode_count as f32 - 1.0) * 3.0;
+        let group = [content_x + content_w - seg_w * (mode_count as f32), header_y - 1.0,
+            seg_w * (mode_count as f32), 30.0];
         for (i, mode) in CompilerMode::ALL.into_iter().enumerate() {
-            let rx = group_x + i as f32 * (seg_w + 3.0);
-            let rect = [rx, header_y - 1.0, seg_w, 30.0];
+            let rect = group;
             let active = self.catalog.compiler_mode == mode;
             ui.m3_connected_segment(
                 rect,
@@ -3594,7 +4020,9 @@ impl Launcher {
                 active,
                 Some(Icon::Terminal),
             );
-            self.targets.push((rect, Action::SetCompilerMode(mode)));
+            let cell_w = group[2] / mode_count as f32;
+            let cell = [group[0] + i as f32 * cell_w, group[1], cell_w, group[3]];
+            self.targets.push((cell, Action::SetCompilerMode(mode)));
         }
 
         // Row 1: Modrinth Slug / URL / File Path Input + "Port & Compile" / "Build Native .so" CTA + "+ Pick .jar"
@@ -3828,9 +4256,9 @@ impl Launcher {
             Action::RefreshReplays,
             false,
         );
-        let seg_start = refresh_r[0] - seg_w * 2.0 - 10.0;
+        let group = [refresh_r[0] - seg_w * 2.0 - 10.0, header_y, seg_w * 2.0, 30.0];
         for (i, (tab, lbl)) in tabs.into_iter().enumerate() {
-            let r = [seg_start + i as f32 * (seg_w + 3.0), header_y, seg_w, 30.0];
+            let r = group;
             ui.m3_connected_segment(
                 r,
                 i,
@@ -3839,7 +4267,9 @@ impl Launcher {
                 self.catalog.replays_sub_tab == tab,
                 None,
             );
-            self.targets.push((r, Action::SetReplaysSubTab(tab)));
+            let cell_w = group[2] * 0.5;
+            let cell = [group[0] + i as f32 * cell_w, group[1], cell_w, group[3]];
+            self.targets.push((cell, Action::SetReplaysSubTab(tab)));
         }
 
         match self.catalog.replays_sub_tab {
@@ -4073,7 +4503,7 @@ impl Launcher {
                     Face::Regular,
                     10.4,
                     &format!(
-                        "{} rendered MP4(s)  •  replays/rendered/ & Movies/VoltPlus Replays",
+                        "{} rendered MP4(s)  •  replays/rendered/ & Movies/VortexPlus Replays",
                         self.catalog.rendered_replays.len()
                     ),
                     content_w - 116.0,
@@ -4583,9 +5013,9 @@ impl Launcher {
             (InventorySubTab::Server, "Server"),
             (InventorySubTab::Screenshot, "Screenshot"),
         ];
-        let seg_start = content_x + content_w - seg_w * 3.0 - 6.0;
+        let group = [content_x + content_w - seg_w * 3.0, header_y - 1.0, seg_w * 3.0, 30.0];
         for (i, (tab, lbl)) in tabs.into_iter().enumerate() {
-            let r = [seg_start + i as f32 * (seg_w + 3.0), header_y - 1.0, seg_w, 30.0];
+            let r = group;
             ui.m3_connected_segment(
                 r,
                 i,
@@ -4594,7 +5024,9 @@ impl Launcher {
                 self.catalog.inventory_sub_tab == tab,
                 None,
             );
-            self.targets.push((r, Action::SetInventorySubTab(tab)));
+            let cell_w = group[2] / 3.0;
+            let cell = [group[0] + i as f32 * cell_w, group[1], cell_w, group[3]];
+            self.targets.push((cell, Action::SetInventorySubTab(tab)));
         }
 
         match self.catalog.inventory_sub_tab {
@@ -4946,13 +5378,9 @@ impl Launcher {
 
         // Top right Material 2026 Connected Button Group (Library vs File Manager)
         let tab_w = if compact { 106.0 } else { 128.0 };
-        let lib_rect = [
-            content_x + content_w - tab_w * 2.0 - 3.0,
-            header_y - 1.0,
-            tab_w,
-            32.0,
-        ];
-        let fm_rect = [content_x + content_w - tab_w, header_y - 1.0, tab_w, 32.0];
+        let group = [content_x + content_w - tab_w * 2.0, header_y - 1.0, tab_w * 2.0, 32.0];
+        let lib_rect = group;
+        let fm_rect = group;
         ui.m3_connected_segment(
             lib_rect,
             0,
@@ -4962,7 +5390,8 @@ impl Launcher {
             Some(Icon::Installed),
         );
         self.targets
-            .push((lib_rect, Action::SetInstalledSubTab(InstalledSubTab::Library)));
+            .push(([group[0], group[1], group[2] * 0.5, group[3]],
+                Action::SetInstalledSubTab(InstalledSubTab::Library)));
         ui.m3_connected_segment(
             fm_rect,
             1,
@@ -4972,7 +5401,8 @@ impl Launcher {
             Some(Icon::Folder),
         );
         self.targets
-            .push((fm_rect, Action::SetInstalledSubTab(InstalledSubTab::FileManager)));
+            .push(([group[0] + group[2] * 0.5, group[1], group[2] * 0.5, group[3]],
+                Action::SetInstalledSubTab(InstalledSubTab::FileManager)));
 
         if self.catalog.installed_sub_tab == InstalledSubTab::Library {
             // Row 1: Search filter input + Sort selector + Quick Import CTA
@@ -5170,19 +5600,13 @@ impl Launcher {
                 if y + card_h < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, card_h, 14.0, my3_card_bg());
-                ui.border(
-                    content_x,
-                    y,
-                    content_w,
-                    card_h,
-                    14.0,
-                    if item.enabled {
-                        my3_accent()
-                    } else {
-                        my3_card_border()
-                    },
-                );
+                ui.rounded(content_x, y, content_w, card_h, 16.0,
+                    color::with_alpha(my3_text(), if item.enabled { 0.075 } else { 0.045 }));
+                ui.border(content_x, y, content_w, card_h, 16.0,
+                    if item.enabled { color::with_alpha(my3_accent(), 0.60) } else { my3_card_border() });
+                if item.enabled {
+                    ui.rounded(content_x + 1.0, y + 14.0, 3.0, card_h - 28.0, 1.5, my3_accent());
+                }
 
                 // Left project/mod icon or centered vector icon inside 44x44dp box
                 let kind_icon = match item.kind {
@@ -5234,9 +5658,9 @@ impl Launcher {
                         44.0,
                         12.0,
                         if item.enabled {
-                            my3_accent_soft()
+                            color::with_alpha(my3_accent(), 0.20)
                         } else {
-                            my3_surface_high()
+                            color::with_alpha(my3_text(), 0.07)
                         },
                     );
                     ui.icon(
@@ -5254,7 +5678,7 @@ impl Launcher {
 
                 // Status badge pill ("ACTIVE" vs "OFF")
                 let status_str = if item.enabled { "ACTIVE" } else { "OFF" };
-                let status_w = if item.enabled { 48.0 } else { 34.0 };
+                let status_w = if item.enabled { 58.0 } else { 40.0 };
                 let text_x = content_x + 64.0;
                 let max_title_w = (content_w - 280.0 - status_w).max(60.0);
                 let fitted_title = ui.fit_text(Face::SemiBold, 14.5, &item.title, max_title_w);
@@ -5267,29 +5691,7 @@ impl Launcher {
                     &fitted_title,
                 );
                 let badge_x = text_x + title_w + 8.0;
-                ui.rounded(
-                    badge_x,
-                    y + 11.0,
-                    status_w,
-                    18.0,
-                    9.0,
-                    if item.enabled {
-                        my3_accent_soft()
-                    } else {
-                        my3_surface_high()
-                    },
-                );
-                ui.centered_fit(
-                    Face::SemiBold,
-                    8.5,
-                    [badge_x, y + 11.0, status_w, 18.0],
-                    if item.enabled {
-                        my3_accent()
-                    } else {
-                        my3_muted()
-                    },
-                    status_str,
-                );
+                ui.chip([badge_x, y + 11.0, status_w, 18.0], status_str, item.enabled);
 
                 ui.text_clipped(
                     Face::Regular,
@@ -5745,6 +6147,10 @@ impl Launcher {
         ui.set_clip(None);
     }
 
+    /// The page the new stage replaced. It stays as the reference for what the stage must keep
+    /// doing (search, tabs, paging, downloads); nothing draws it now, so it is allowed to sit
+    /// unused until the two have been compared side by side and it can be deleted.
+    #[allow(dead_code)]
     fn draw_music_fullscreen(
         &mut self,
         ui: &mut Ui,
@@ -6531,254 +6937,6 @@ impl Launcher {
             Action::MusicStepVolume(0.15),
             false,
         );
-
-        // Sort By Modal
-        if self.catalog.music_sort_modal {
-            self.targets.clear();
-            self.list_targets.clear();
-            self.list_view = None;
-            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
-            let mw = (w - 36.0).clamp(280.0, 360.0);
-            let mh = 278.0;
-            let mx = (w - mw) * 0.5;
-            let my = ((full_h - mh) * 0.5).max(12.0);
-            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-            ui.border(mx, my, mw, mh, 20.0, my3_accent());
-            ui.text(Face::SemiBold, 16.5, mx + 18.0, my + 16.0, my3_text(), "Sort Songs By");
-            button(
-                ui,
-                &mut self.targets,
-                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
-                "Close",
-                Action::MusicCloseSort,
-                false,
-            );
-            for (si, sort_opt) in MusicSort::ALL.iter().enumerate() {
-                let ry = my + 58.0 + si as f32 * 48.0;
-                let selected = self.catalog.music_sort == *sort_opt;
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + 18.0, ry, mw - 36.0, 40.0],
-                    sort_opt.label(),
-                    Action::MusicSetSort(*sort_opt),
-                    selected,
-                );
-            }
-        } else if self.catalog.music_downloads_modal {
-            // Concurrent Song Downloads Progress Modal
-            self.targets.clear();
-            self.list_targets.clear();
-            self.list_view = None;
-            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
-            let mw = (w - 36.0).clamp(320.0, 480.0);
-            let mh = (full_h - 36.0).clamp(240.0, 390.0);
-            let mx = (w - mw) * 0.5;
-            let my = ((full_h - mh) * 0.5).max(12.0);
-            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-            ui.border(mx, my, mw, mh, 20.0, my3_accent());
-            ui.text(
-                Face::SemiBold,
-                16.5,
-                mx + 18.0,
-                my + 16.0,
-                my3_text(),
-                "Song Downloads",
-            );
-            button(
-                ui,
-                &mut self.targets,
-                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
-                "Close",
-                Action::MusicCloseDownloads,
-                false,
-            );
-            if downloads.iter().any(|d| d.done) {
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + mw - 196.0, my + 12.0, 102.0, 30.0],
-                    "Clear Done",
-                    Action::MusicClearFinishedDownloads,
-                    false,
-                );
-            }
-            if downloads.is_empty() {
-                ui.text(
-                    Face::Regular,
-                    12.5,
-                    mx + 18.0,
-                    my + 68.0,
-                    my3_muted(),
-                    "No active or recent song downloads. Tap the Download icon on any song!",
-                );
-            } else {
-                let mut dy = my + 56.0;
-                for dl in downloads.iter().rev() {
-                    if dy + 54.0 > my + mh - 14.0 {
-                        break;
-                    }
-                    ui.rounded(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_bg());
-                    ui.border(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_border());
-                    let title_fit = ui.fit_text(Face::SemiBold, 12.5, &dl.title, mw - 160.0);
-                    ui.text(Face::SemiBold, 12.5, mx + 26.0, dy + 6.0, my3_text(), &title_fit);
-                    let status_txt = if let Some(err) = &dl.error {
-                        format!("Failed: {err}")
-                    } else if dl.done {
-                        format!("Saved ({})", format_bytes(dl.downloaded_bytes))
-                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
-                        format!(
-                            "{} / {}",
-                            format_bytes(dl.downloaded_bytes),
-                            format_bytes(tot)
-                        )
-                    } else {
-                        format!("{}...", format_bytes(dl.downloaded_bytes))
-                    };
-                    let st_fit = ui.fit_text(Face::Regular, 10.5, &status_txt, 140.0);
-                    ui.text(
-                        Face::Regular,
-                        10.5,
-                        mx + mw - 156.0,
-                        dy + 7.0,
-                        my3_muted(),
-                        &st_fit,
-                    );
-                    let prog_w = mw - 52.0;
-                    let frac = if dl.done && dl.error.is_none() {
-                        1.0
-                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
-                        (dl.downloaded_bytes as f32 / tot as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.35
-                    };
-                    ui.rounded(mx + 26.0, dy + 31.0, prog_w, 6.0, 3.0, my3_surface());
-                    ui.rounded(
-                        mx + 26.0,
-                        dy + 31.0,
-                        (prog_w * frac).max(6.0),
-                        6.0,
-                        3.0,
-                        my3_accent(),
-                    );
-                    dy += 54.0;
-                }
-            }
-        } else if let Some(track) = self.catalog.music_save_modal.clone() {
-            // Save-to-Playlist Modal Window (opened by tapping "+" beside a song's icon)
-            self.targets.clear();
-            self.list_targets.clear();
-            self.list_view = None;
-            ui.rounded(
-                0.0,
-                0.0,
-                w,
-                full_h,
-                0.0,
-                horizon_client::hud::rgba(6, 5, 12, 195),
-            );
-            let mw = (w - 36.0).clamp(320.0, 480.0);
-            let mh = (full_h - 32.0).clamp(260.0, 390.0);
-            let mx = (w - mw) * 0.5;
-            let max_my = ime_top_dp.map_or(full_h - mh - 12.0, |t| (t - mh - 10.0).max(10.0));
-            let my = ((full_h - mh) * 0.5).min(max_my).max(10.0);
-            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-            ui.border(mx, my, mw, mh, 20.0, my3_accent());
-
-            ui.text(
-                Face::SemiBold,
-                16.5,
-                mx + 18.0,
-                my + 16.0,
-                my3_text(),
-                "Save Song to Playlist",
-            );
-            button(
-                ui,
-                &mut self.targets,
-                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
-                "Close",
-                Action::MusicCloseSave,
-                false,
-            );
-
-            let t_fit = ui.fit_text(Face::Medium, 13.0, &track.title, mw - 36.0);
-            let a_fit = ui.fit_text(
-                Face::Regular,
-                11.0,
-                &format!("{} • {}", track.artist, format_duration(track.duration_secs)),
-                mw - 36.0,
-            );
-            ui.text(Face::Medium, 13.0, mx + 18.0, my + 46.0, my3_accent(), &t_fit);
-            ui.text(Face::Regular, 11.0, mx + 18.0, my + 64.0, my3_muted(), &a_fit);
-
-            // User playlist choices (exclude virtual Downloaded / Exported Music's)
-            let list_y = my + 90.0;
-            let list_h = (mh - 196.0).max(76.0);
-            let row_step = 42.0;
-            let mut row_idx = 0usize;
-            for (pi, pl) in playlists.iter().enumerate() {
-                if internet_music::is_virtual_playlist(&pl.name) {
-                    continue;
-                }
-                let ry = list_y + row_idx as f32 * row_step;
-                if ry + 36.0 > list_y + list_h {
-                    break;
-                }
-                row_idx += 1;
-                let already = pl
-                    .tracks
-                    .iter()
-                    .any(|t| t.id == track.id || t.stream_url == track.stream_url);
-                let label = if already {
-                    format!("{} ({}) • Saved", pl.name, pl.tracks.len())
-                } else {
-                    format!("{} ({})", pl.name, pl.tracks.len())
-                };
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + 18.0, ry, mw - 36.0, 36.0],
-                    &label,
-                    Action::MusicAddToPlaylist(pi),
-                    already,
-                );
-            }
-
-            // Create New Playlist + Add
-            let create_label_y = my + mh - 94.0;
-            ui.text(
-                Face::Medium,
-                12.0,
-                mx + 18.0,
-                create_label_y,
-                my3_text(),
-                "Or create a new playlist:",
-            );
-            let input_y = my + mh - 70.0;
-            let btn_w = 122.0;
-            let inp_w = (mw - 44.0 - btn_w).max(120.0);
-            let new_pl_rect = ui.text_field(
-                mx + 18.0,
-                input_y,
-                inp_w,
-                36.0,
-                "",
-                &self.catalog.music_new_playlist_name,
-                "Playlist name...",
-                self.catalog.editing == Some("music_new_playlist"),
-            );
-            self.targets
-                .push((new_pl_rect, Action::Field("music_new_playlist")));
-            button(
-                ui,
-                &mut self.targets,
-                [mx + 24.0 + inp_w, input_y, btn_w, 36.0],
-                "Create & Save",
-                Action::MusicCreateAndAdd,
-                true,
-            );
-        }
     }
 
     /// Modal dialogs for the Integrated Mini File Manager:
@@ -7182,7 +7340,7 @@ impl Launcher {
             title_x,
             head_y + 2.0,
             my3_text(),
-            "Volt Plus Update",
+            "Vortex+ Update",
         );
         let badge_text = format!(
             "v{}  →  v{}",
@@ -7381,6 +7539,9 @@ impl Launcher {
         }) else {
             return;
         };
+        // Read before the modal is borrowed mutably: `busy` takes the whole catalog, and the
+        // body below holds `&mut self.catalog.project_modal` for its whole length.
+        let catalog_busy = self.catalog.busy();
         let Some(modal) = &mut self.catalog.project_modal else {
             return;
         };
@@ -7645,6 +7806,44 @@ impl Launcher {
         ui.set_clip(None);
         // Modal Bottom Action Bar
         ui.rounded(mx + 16.0, my + mh - 56.0, mw - 32.0, 1.0, 0.0, my3_border());
+
+        let busy_here = catalog_busy
+            && self.catalog.downloading.as_ref().is_some_and(|(_, id)| *id == modal.project.id);
+        if busy_here {
+            // The dialog does not close under the player: it turns into the install, with the
+            // same bar, the same step and the same real numbers as the full-page view.
+            let frac = self.catalog.progress_fraction().clamp(0.0, 1.0);
+            let stage = self.catalog.progress_stage();
+            let total = self.catalog.downloading_total_bytes.load(Ordering::Relaxed);
+            let done = self.catalog.downloading_done_bytes.load(Ordering::Relaxed);
+            let bar_y = my + mh - 96.0;
+            let bar_x = mx + 18.0;
+            let bar_w = mw - 36.0;
+            ui.rounded(bar_x, bar_y, bar_w, 7.0, 3.5, my3_surface_high());
+            if frac > 0.0 {
+                ui.rounded(bar_x, bar_y, (bar_w * frac).max(7.0), 7.0, 3.5, my3_accent());
+            }
+            let stats = if total > 0 {
+                format!("{} / {}  ·  {:.0}%", mib(done.min(total)), mib(total), frac * 100.0)
+            } else {
+                format!("{:.0}%", frac * 100.0)
+            };
+            let line = ui.fit_text(Face::Regular, 11.5, &stage, bar_w - 90.0);
+            ui.text(Face::Regular, 11.5, bar_x, bar_y - 17.0, my3_muted(), &line);
+            let stats = ui.fit_text(Face::Medium, 11.5, &stats, 90.0);
+            ui.text(Face::Medium, 11.5, bar_x + bar_w - 88.0, bar_y - 17.0, my3_text(), &stats);
+            let paused = self.catalog.is_paused();
+            let cancel_rect = ui.button_pill(
+                [mx + 18.0, my + mh - 48.0, 108.0, 38.0], Some(Icon::Close), "Cancel", 0.0, 1.0);
+            let pause_rect = ui.button_pill(
+                [mx + 136.0, my + mh - 48.0, mw - 154.0, 38.0],
+                Some(if paused { Icon::Play } else { Icon::Pause }),
+                if paused { "Resume install" } else { "Pause install" },
+                1.0, 1.0);
+            self.targets.push((cancel_rect, Action::CancelCatalogDownload));
+            self.targets.push((pause_rect, Action::PauseCatalogDownload));
+            return;
+        }
 
         button(
             ui,
@@ -7919,9 +8118,10 @@ impl Launcher {
         let touch_cfg = self.touch_settings();
         let active_style = touch_cfg.control_style;
 
-        // Mode selector strip (MCPE vs GoyControl)
+        // Mode selector: the one segmented control, full width, so the two styles read as a
+        // switch on this page rather than as two separate cards.
         let mode_y = header_y + 44.0;
-        let mode_w = (content_w - 10.0) * 0.5;
+        let group = [content_x, mode_y, content_w, 34.0];
         for (i, (label, style)) in [
             ("MCPE Classic", ControlStyle::Mcpe),
             ("GoyControl / Java", ControlStyle::GoyControl),
@@ -7929,33 +8129,10 @@ impl Launcher {
         .into_iter()
         .enumerate()
         {
-            let rx = content_x + i as f32 * (mode_w + 10.0);
-            let rect = [rx, mode_y, mode_w, 34.0];
             let selected = active_style == style;
-            ui.rounded(
-                rx,
-                mode_y,
-                mode_w,
-                34.0,
-                14.0,
-                if selected { my3_accent_soft() } else { my3_card_bg() },
-            );
-            ui.border(
-                rx,
-                mode_y,
-                mode_w,
-                34.0,
-                14.0,
-                if selected { my3_accent() } else { my3_card_border() },
-            );
-            ui.centered_fit(
-                Face::SemiBold,
-                12.0,
-                rect,
-                if selected { my3_text() } else { my3_muted() },
-                label,
-            );
-            self.targets.push((rect, Action::SelectControlMode(style)));
+            ui.m3_connected_segment(group, i, 2, label, selected, None);
+            let cell = [content_x + i as f32 * content_w * 0.5, mode_y, content_w * 0.5, 34.0];
+            self.targets.push((cell, Action::SelectControlMode(style)));
         }
 
         // Studio toolbar buttons
@@ -8059,27 +8236,28 @@ impl Launcher {
             if !meta.is_default {
                 let del_rect = [content_x + content_w - 178.0, ry + 13.0, 76.0, 30.0];
                 let del_action = Action::DeleteStudioPreset(style, idx as u32);
+                let theme = horizon_client::ui_theme::active_theme();
                 ui.rounded(
                     del_rect[0],
                     del_rect[1],
                     del_rect[2],
                     del_rect[3],
-                    15.0,
-                    0xff4a_2028,
+                    del_rect[3] * 0.5,
+                    color::with_alpha(theme.danger, 0.16),
                 );
                 ui.border(
                     del_rect[0],
                     del_rect[1],
                     del_rect[2],
                     del_rect[3],
-                    15.0,
-                    0xffb8_4a58,
+                    del_rect[3] * 0.5,
+                    color::with_alpha(theme.danger, 0.50),
                 );
                 ui.centered_fit(
                     Face::SemiBold,
                     11.0,
                     del_rect,
-                    0xffff_d7dc,
+                    theme.text_primary,
                     "Delete",
                 );
                 if let Some(clipped) = ui.clip_rect(del_rect) {
@@ -8087,19 +8265,19 @@ impl Launcher {
                 }
                 self.list_targets.push((del_rect, del_action));
             }
-            ui.rounded(
-                act_rect[0],
-                act_rect[1],
-                act_rect[2],
-                act_rect[3],
-                15.0,
-                if active { my3_accent() } else { my3_surface_high() },
-            );
+            if active {
+                ui.primary_pill(act_rect, act_rect[3] * 0.5);
+            } else {
+                ui.rounded(act_rect[0], act_rect[1], act_rect[2], act_rect[3],
+                    act_rect[3] * 0.5, color::with_alpha(my3_text(), 0.07));
+                ui.border(act_rect[0], act_rect[1], act_rect[2], act_rect[3],
+                    act_rect[3] * 0.5, my3_border());
+            }
             ui.centered_fit(
                 Face::SemiBold,
                 11.0,
                 act_rect,
-                if active { 0xff1b_1327 } else { my3_text() },
+                if active { my3_on_accent() } else { my3_text() },
                 if active { "Active" } else { "Use" },
             );
             let card_use_rect = if meta.is_default {
@@ -8143,6 +8321,7 @@ impl Launcher {
                 my3_text(),
                 "Settings",
             );
+            ui.accent_rule(content_x, 84.0 + slide_y, 34.0);
 
             let cards: [(Icon, &str, &str, Action); 9] = [
                 (
@@ -8196,12 +8375,12 @@ impl Launcher {
                 (
                     Icon::HorizonLogo,
                     "About",
-                    "Check for updates, launcher owner & GitHub",
+                    "Check for updates, and the launcher's owner",
                     Action::SettingsCat(SettingsCategory::About),
                 ),
             ];
 
-            let grid_top = 98.0 + slide_y;
+            let grid_top = 100.0 + slide_y;
             let list_bottom = h - 34.0;
             let gap_x = 14.0;
             let gap_y = 10.0;
@@ -8251,29 +8430,27 @@ impl Launcher {
                 }
                 let rect = [cx, cy, card_w, card_h];
 
-                ui.rounded(cx, cy, card_w, card_h, 16.0, my3_card_bg());
-                ui.border(cx, cy, card_w, card_h, 16.0, my3_card_border());
+                ui.rounded(cx, cy, card_w, card_h, 18.0, color::with_alpha(my3_text(), 0.05));
+                ui.border(cx, cy, card_w, card_h, 18.0, my3_card_border());
 
-                // Left vector icon + vertical divider line matching 45062.jpg
-                let icon_size = 20.0;
+                // The icon sits on its own tinted tile, so each row scans by shape before text.
+                let tile = (card_h - 20.0).clamp(28.0, 40.0);
+                ui.rounded(cx + 12.0, cy + (card_h - tile) * 0.5, tile, tile, tile * 0.34,
+                    color::with_alpha(my3_accent(), 0.16));
+                let icon_size = tile * 0.52;
                 ui.icon(
                     icon,
-                    cx + 20.0,
+                    cx + 12.0 + (tile - icon_size) * 0.5,
                     cy + (card_h - icon_size) * 0.5,
                     icon_size,
                     my3_accent(),
                 );
-                ui.rounded(
-                    cx + 54.0,
-                    cy + card_h * 0.26,
-                    1.5,
-                    card_h * 0.48,
-                    0.75,
-                    my3_border(),
-                );
+                // A chevron at the trailing edge marks the row as a door, not a label.
+                ui.icon(Icon::ArrowRight, cx + card_w - 22.0, cy + (card_h - 14.0) * 0.5, 14.0,
+                    color::with_alpha(my3_muted(), 0.8));
 
-                let text_x = cx + 68.0;
-                let text_max = (card_w - 82.0).max(60.0);
+                let text_x = cx + 22.0 + tile;
+                let text_max = (card_w - tile - 52.0).max(60.0);
                 let fitted_title = ui.fit_text(Face::SemiBold, 15.5, title, text_max);
                 let fitted_sub = ui.fit_text(Face::Regular, 12.5, subtitle, text_max);
                 let text_block_y = cy + (card_h - 40.0) * 0.5;
@@ -8437,7 +8614,7 @@ impl Launcher {
                     ),
                     (
                         "Keep screen from turning off",
-                        "Prevent the display from sleeping while Volt Plus is open",
+                        "Prevent the display from sleeping while Vortex+ is open",
                         SettingControl::Toggle(c.screen.keep_screen_on, Action::KeepScreenOn),
                     ),
                     (
@@ -8569,7 +8746,27 @@ impl Launcher {
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
                 let gesture_on = c.gesture_controls || touch_cfg.gesture_controls;
 
-                let rows: [(&str, &str, SettingControl<'_>); 14] = [
+                // Vortex Settings' own row: the way into the new page. It is one row, at the top of
+                // this list; every row below it is exactly as it was.
+                let vortex_summary = crate::vortex_page::summary(&crate::vortex_launcher_settings(
+                    &self.catalog.config.game_home(&self.home),
+                ));
+                let helper_summary = if self.chat.config.ready() {
+                    "Connected: ask about crafting, redstone, servers and mods".to_owned()
+                } else {
+                    "Ask about Minecraft; add an endpoint for full answers".to_owned()
+                };
+                let rows: [(&str, &str, SettingControl<'_>); 16] = [
+                    (
+                        "Vortex Settings",
+                        "Battery saver, health indicator, emotes and the armor HUD",
+                        SettingControl::Button(&vortex_summary, Action::OpenVortexSettings, true),
+                    ),
+                    (
+                        "Minecraft Helper",
+                        "A chat page that answers Minecraft questions, on the device or from your own endpoint",
+                        SettingControl::Button(&helper_summary, Action::OpenHelper, true),
+                    ),
                     (
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
@@ -8595,7 +8792,7 @@ impl Launcher {
                     ),
                     (
                         "Mobile Shader Compatibility",
-                        "Render shader packs with the safe built-in mobile shader instead of device GPU programs, so a pack can never close the game",
+                        "On: packs use the safe built-in mobile shader instead of their own GPU programs. Off by default, so a downloaded pack actually runs; if a pack closes the game, Vortex+ turns this back on by itself",
                         SettingControl::Toggle(
                             c.shader_compatibility,
                             Action::ToggleShaderCompatibility,
@@ -8603,7 +8800,7 @@ impl Launcher {
                     ),
                     (
                         "Enable Discord Rich Presence",
-                        "Show detailed Volt+ status on Discord (mode, server, dimension, players, biome & health)",
+                        "Show detailed Vortex+ status on Discord (mode, server, dimension, players, biome & health)",
                         SettingControl::Toggle(
                             opts.extras.discord_presence,
                             Action::ToggleDiscordPresence,
@@ -8958,6 +9155,14 @@ impl Launcher {
                     my3_accent(),
                     "PRESET THEMES",
                 );
+                // The shelf is the same presets with room to show them; the grid above is the
+                // quick row, this is the page.
+                let shelf_r = [content_x, cy - 6.0, content_w.min(200.0), 22.0];
+                if shelf_r[1] + shelf_r[3] >= list_top && shelf_r[1] <= list_bottom {
+                    ui.text(Face::Medium, 10.5, shelf_r[0], shelf_r[1] + 4.0, my3_muted(), "Open the shelf ›");
+                    self.targets.push((shelf_r, Action::OpenThemeShelf));
+                }
+                self.list_targets.push((shelf_r, Action::OpenThemeShelf));
                 cy += 22.0;
                 let p_cols = if compact { 2 } else { 4 };
                 let p_gap = 8.0;
@@ -10291,7 +10496,7 @@ impl Launcher {
 
                 let (sub_text, sub_color) = match &status {
                     crate::updater::UpdateStatus::Checking => (
-                        "Checking GitHub Releases for the latest Volt Plus update...".to_owned(),
+                        "Checking GitHub Releases for the latest Vortex+ update...".to_owned(),
                         my3_muted(),
                     ),
                     crate::updater::UpdateStatus::Available(info) => (
@@ -10323,7 +10528,7 @@ impl Launcher {
                         my3_accent(),
                     ),
                     crate::updater::UpdateStatus::Downloaded { version, .. } => (
-                        format!("Volt Plus v{version} downloaded — tap Install Now"),
+                        format!("Vortex+ v{version} downloaded — tap Install Now"),
                         my3_accent(),
                     ),
                     crate::updater::UpdateStatus::Error(err) => (
@@ -10562,8 +10767,54 @@ impl Launcher {
             Some(Action::PauseCatalogDownload) => {
                 self.catalog.toggle_pause();
             }
+            Some(Action::DismissInstallReceipt) => {
+                self.catalog.install_receipt = None;
+            }
+            Some(Action::OpenVortexSettings) => {
+                self.catalog.page = Page::Vortex;
+                self.catalog.scroll = 0.0;
+                self.anim.trigger_page_transition();
+            }
+            Some(Action::VortexCard(index)) => {
+                let Some(row) = crate::vortex_page::ROWS.get(index as usize).copied() else {
+                    return Ok(());
+                };
+                let home = self.catalog.config.game_home(&self.home);
+                let mut settings = crate::vortex_launcher_settings(&home);
+                row.apply(&mut settings);
+                // Saved at once, to the same file the game reads: the next Play sees it.
+                self.catalog.status = match settings.save(&home) {
+                    Ok(()) => format!("{}: {}", row.title(), row.value(&settings)),
+                    Err(error) => format!("Could not save Vortex Settings: {error}"),
+                };
+            }
+            Some(Action::OpenInstalledFolder(folder)) => {
+                // The system Files app shows the real folder, so what "installed" means is
+                // something the player can check rather than take on trust.
+                let home = self.catalog.config.game_home(&self.home);
+                // The receipt's own folder when it is one of the three, its literal name otherwise
+                // (a data pack and a world download keep the name they were installed under).
+                let dir = home.join(folder);
+                let doc = crate::document_store::folder_id(
+                    self.catalog.config.profile,
+                    match folder {
+                        "resourcepacks" => "packs",
+                        "shaderpacks" => "shaders",
+                        "horizon-mods" | "horizon-native-mods" => "mods",
+                        other => other,
+                    },
+                );
+                if !crate::platform::open_documents(&doc) {
+                    self.catalog.status = format!(
+                        "Open Files and choose Vortex+ › {} to see {}.",
+                        dir.file_name().and_then(|n| n.to_str()).unwrap_or(&folder),
+                        dir.display()
+                    );
+                }
+            }
             Some(Action::CancelCatalogDownload) => {
                 self.catalog.cancel_download();
+                self.catalog.install_receipt = None;
             }
             Some(Action::ConfirmExit) => {
                 events.exit();
@@ -10615,12 +10866,30 @@ impl Launcher {
                 }
             }
             Some(Action::InstallModalProject) => {
+                if let Some((project, idx)) = self.catalog.project_modal.as_ref().map(|m| {
+                    (m.project.clone(), m.catalog_index)
+                }) {
+                    if let Some(idx) = idx
+                        && self.catalog.results.get(idx).is_some()
+                    {
+                        self.catalog.install_receipt = None;
+                        self.catalog.install(&self.home, idx);
+                    } else if self.catalog.busy() {
+                        // Already working on something: say so instead of silently doing nothing.
+                        self.catalog.status =
+                            "Finish or cancel the install that is running first.".into();
+                        return Ok(());
+                    } else {
+                        // A project that came from a search on another page still installs: the
+                        // catalog keeps its own copy rather than requiring it to be in `results`.
+                        self.catalog.install_project(&self.home, project);
+                        self.catalog.install_receipt = None;
+                    }
+                }
                 if let Some(modal) = self.catalog.project_modal.take() {
                     self.catalog.modal_worker = None;
                     if let Some(id) = modal.bundled_id {
                         self.toggle_bundled_mod(id)?;
-                    } else if let Some(idx) = modal.catalog_index {
-                        self.catalog.install(&self.home, idx);
                     }
                 }
             }
@@ -11221,19 +11490,19 @@ impl Launcher {
             Some(Action::GameFiles) => {
                 self.catalog.status = if crate::platform::open_documents(crate::document_store::ROOT) {
                     "Game files opened. Worlds, mods, packs, shaders, screenshots and reports are available here."
-                } else { "Open system Files > Volt Plus." }.into();
+                } else { "Open system Files > Vortex+." }.into();
             }
             Some(Action::ScreenshotFiles) => {
                 let id = crate::document_store::folder_id(self.catalog.config.profile, "screenshots");
                 self.catalog.status = if crate::platform::open_documents(&id) {
                     "Screenshots directory opened in Android Files."
-                } else { "Open system Files > Volt Plus > Screenshots." }.into();
+                } else { "Open system Files > Vortex+ > Screenshots." }.into();
             }
             Some(Action::WorldFiles) => {
                 let id = crate::document_store::folder_id(self.catalog.config.profile, "worlds");
                 self.catalog.status = if crate::platform::open_documents(&id) {
                     "Copy a complete world folder to back up or import. Finish copying before Play; never replace an existing world silently."
-                } else { "Open system Files > Volt Plus > Worlds. Copy complete world folders while the game is closed." }.into();
+                } else { "Open system Files > Vortex+ > Worlds. Copy complete world folders while the game is closed." }.into();
             }
             Some(Action::WorkerLimit) => self.open_chooser(chooser::Kind::WorkerLimit),
             Some(Action::ChooseWorkerLimit(limit)) => {
@@ -11479,6 +11748,14 @@ impl Launcher {
                 }
                 if page == Page::Settings && self.catalog.page == Page::Settings {
                     self.catalog.settings_category = SettingsCategory::Overview;
+                }
+                if page == Page::Helper {
+                    // Opening the Helper from the dock is the same visit as from Settings: the
+                    // conversation starts at its newest bubble and the page's own keys are live.
+                    self.chat_scroll = 0.0;
+                    if self.catalog.page != Page::Helper {
+                        self.catalog.chat_return_page = self.catalog.page;
+                    }
                 }
                 self.catalog.page = page;
                 self.catalog.scroll = 0.0;
@@ -11827,7 +12104,12 @@ impl Launcher {
                 };
                 crate::platform::show(initial);
             }
-            Some(Action::Install(i)) => self.catalog.install(&self.home, i),
+            Some(Action::Install(i)) => {
+                // A fresh install replaces the last one's card; the page then shows this job.
+                self.catalog.install_receipt = None;
+                self.anim.progress_smooth = 0.0;
+                self.catalog.install(&self.home, i);
+            }
             Some(Action::Next) => {
                 let is_horizon_paged = self.catalog.page == Page::Mods
                     || (self.catalog.page == Page::Shaders
@@ -12083,7 +12365,7 @@ impl Launcher {
                 self.catalog.status = if crate::platform::open_documents("reports") {
                     "Opened Reports folder in system Files.".into()
                 } else {
-                    "Reports are saved under Volt Plus > Reports.".into()
+                    "Reports are saved under Vortex+ > Reports.".into()
                 };
             }
             Some(Action::ToggleLauncherAnimations) => {
@@ -12210,7 +12492,7 @@ impl Launcher {
                     && appearance == horizon_client::ui_theme::ThemeAppearance::Dark
                 {
                     self.catalog.config.theme.preset =
-                        horizon_client::ui_theme::ThemePreset::EmeraldForest;
+                        horizon_client::ui_theme::ThemePreset::VortexNight;
                 }
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
@@ -12763,6 +13045,78 @@ impl Launcher {
                     self.catalog.status = "Could not open GitHub link on this device.".into();
                 }
             }
+            Some(Action::OpenHelper) => {
+                if self.catalog.page != Page::Helper {
+                    self.catalog.chat_return_page = self.catalog.page;
+                }
+                self.catalog.page = Page::Helper;
+                self.catalog.scroll = 0.0;
+                self.chat_scroll = 0.0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+            }
+            Some(Action::CloseHelper) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.page = self.catalog.chat_return_page;
+                self.catalog.scroll = 0.0;
+                self.chat_scroll = 0.0;
+                self.anim.trigger_page_transition();
+            }
+            Some(Action::HelperAsk) => {
+                self.catalog.editing = Some("helper_ask");
+                crate::platform::show(&self.chat.typed);
+            }
+            Some(Action::HelperSend) => self.ask_helper(None),
+            Some(Action::HelperSuggestion(i)) => {
+                if let Some(question) = crate::vortex_pages::chat::SUGGESTIONS.get(i as usize) {
+                    let question = (*question).to_owned();
+                    self.ask_helper(Some(question));
+                }
+            }
+            Some(Action::HelperClear) => {
+                self.chat.clear(&self.home);
+                self.chat_scroll = 0.0;
+                self.catalog.status = "Cleared the Helper's conversation.".into();
+            }
+            Some(Action::HelperScrollPage(d)) => {
+                // One screenful of conversation per press; `draw_helper_page` clamps the result to
+                // the conversation's real height, so a press can never scroll past the last bubble.
+                self.chat_scroll = (self.chat_scroll - d as f32 * 240.0).max(0.0);
+            }
+            Some(Action::HelperField(name)) => {
+                self.catalog.editing = Some(name);
+                let initial = match name {
+                    "helper_url" => self.chat.config.base_url.clone(),
+                    "helper_model" => self.chat.config.model.clone(),
+                    _ => self.chat.config.api_key.clone(),
+                };
+                if name == "helper_key" {
+                    crate::platform::show_secret(&initial);
+                } else {
+                    crate::platform::show(&initial);
+                }
+            }
+            Some(Action::OpenThemeShelf) => {
+                if self.catalog.page != Page::ThemeShelf {
+                    self.catalog.theme_shelf_return_page = self.catalog.page;
+                }
+                self.catalog.page = Page::ThemeShelf;
+                self.catalog.scroll = 0.0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+            }
+            Some(Action::ThemeShelfPick(preset)) => {
+                // The same path the Settings theme row takes: one preset, applied everywhere.
+                self.catalog.config.theme.apply_preset(preset);
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
+                horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
+                self.anim.trigger_theme_pulse();
+                self.mark_config_dirty();
+                self.catalog.status = format!("Applied '{}' theme.", preset.label());
+            }
             Some(Action::FmCloseModal) => {
                 self.catalog.fm_modal = None;
                 self.catalog.editing = None;
@@ -12854,6 +13208,10 @@ impl Launcher {
             }
             Some(Action::SkinOnlinePage(delta)) => {
                 self.skin_online.next_page(delta, &self.catalog.skin_online_query);
+            }
+            Some(Action::SkinOnlineShowcase(index)) => {
+                // Look, do not wear: the model turns this skin until another is chosen.
+                self.skin_online.showcase = index;
             }
             Some(Action::SkinOnlineEquip(index)) => {
                 let client_id = self.catalog.config.microsoft_client_id.clone();
@@ -13699,7 +14057,7 @@ impl Launcher {
         match step {
             0 => (
                 Icon::HorizonLogo,
-                "Welcome to Volt Launcher Plus",
+                "Welcome to Vortex+",
                 "Here is a quick interactive tour of every tab and option on your dashboard. Tap anywhere to continue, or tap Skip anytime.",
                 [8.0, 4.0, 206.0, 48.0],
             ),
@@ -13754,7 +14112,7 @@ impl Launcher {
             9 => (
                 Icon::Installed,
                 "Installed & File Manager",
-                "Toggle installed mods, packs, shaders, and bundled Volt+ extras, or manage files directly in the built-in File Manager.",
+                "Toggle installed mods, packs, shaders, and bundled Vortex+ extras, or manage files directly in the built-in File Manager.",
                 content_rect,
             ),
             10 => (
@@ -13786,7 +14144,7 @@ impl Launcher {
                 (
                     Icon::Check,
                     "You Are Ready to Play!",
-                    "That covers every tab and option on your Volt+ dashboard. Tap anywhere to close this guide and jump into Minecraft 26.3.",
+                    "That covers every tab and option on your Vortex+ dashboard. Tap anywhere to close this guide and jump into Minecraft 26.3.",
                     [
                         play_rect[0] - 6.0,
                         play_rect[1] - 6.0,
@@ -14231,5 +14589,587 @@ fn decode_custom_gif(
         rows: ROWS,
         frames,
         delays_ms,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vortex pages: the Helper, the theme shelf and the new music stage
+//
+// One impl block for the three, so the new pages are all in one place to read and none of them
+// had to be threaded through the 13 000 lines above.
+// ---------------------------------------------------------------------------------------------
+
+impl Launcher {
+    /// The Helper's page: a bubble conversation with an Ask box, plus its own three settings
+    /// fields (base URL, model, key) in one quiet row above the conversation so the page is a chat
+    /// and not a settings form.
+    ///
+    /// The page draws from its own `(0, 0)` and is told where its column starts, so the targets it
+    /// reports and the bubbles it draws are the same rectangles by construction.
+    fn draw_helper_page(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
+        // The page's own coordinates start at its column; `chat::draw` is told where that column
+        // is and places everything itself, so the targets below are the drawn ones exactly.
+        let size = (content_w.max(160.0), h - 20.0);
+        let origin = [content_x, 52.0];
+        crate::vortex_pages::chat::draw(
+            ui,
+            origin,
+            &self.chat.messages,
+            &self.chat.typed,
+            self.chat.thinking,
+            self.chat_scroll,
+            size,
+        );
+        let placed = |rect: [f32; 4]| [rect[0] + origin[0], rect[1] + origin[1], rect[2], rect[3]];
+        for (rect, press) in
+            crate::vortex_pages::chat::controls(size, crate::vortex_pages::chat::SUGGESTIONS.len())
+        {
+            let action = helper_press_action(press);
+            self.targets.push((placed(rect), action));
+        }
+        // The conversation scrolls with the launcher's own drag path: its maximum is the whole
+        // conversation less one screenful, measured with the same wrap budget the page draws with.
+        let max_scroll = crate::vortex_pages::chat::scroll_view(
+            &self.chat.messages,
+            size,
+            &mut |text, width| {
+                let per_line = (width / 6.2).max(8.0) as usize;
+                let chars: Vec<char> = text.chars().collect();
+                if chars.is_empty() {
+                    vec![String::new()]
+                } else {
+                    chars.chunks(per_line).map(|c| c.iter().collect()).collect()
+                }
+            },
+        )[2];
+        let column = crate::vortex_pages::chat::column(size);
+        self.chat_scroll = self.chat_scroll.clamp(0.0, max_scroll);
+        self.list_view = Some([
+            column[1] + origin[1],
+            column[1] + origin[1] + column[3],
+            max_scroll,
+        ]);
+
+        // The settings row: one pill per field, showing whether the Helper is connected, with the
+        // key never in the clear. Tapping one edits it through the same OSK as every other field.
+        let connected = self.chat.config.ready();
+        let skin = crate::vortex_pages::Skin::from_theme(horizon_client::ui_theme::active_theme());
+        let [_, row_y, _, _] = crate::vortex_pages::chat::settings_row(size);
+        let row_y = row_y + origin[1];
+        let pill_w = ((size.0 - 28.0) / 3.0).max(70.0);
+        // The settings row is the launcher's (it owns the OSK and the fields); it sits in the
+        // page's column, so its origin is added here exactly as `chat::draw`'s is.
+        let unset = |value: &str| {
+            if value.trim().is_empty() {
+                "not set".to_owned()
+            } else {
+                value.to_owned()
+            }
+        };
+        // The row is drawn first and its rectangles kept, then pushed: a closure that borrowed
+        // `self.targets` would have to borrow all of `self`, and the pills read `self.chat`.
+        let mut pills = Vec::with_capacity(3);
+        let mut field = |i: usize, label: &str, value: &str, action: Action| {
+            let rect = [origin[0] + 14.0 + i as f32 * (pill_w + 4.0), row_y, pill_w - 4.0, 34.0];
+            ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, color::with_alpha(skin.text, 0.05));
+            ui.border(rect[0], rect[1], rect[2], rect[3], 10.0, skin.line);
+            ui.text(Face::Medium, 9.5, rect[0] + 8.0, row_y + 4.0, skin.muted, label);
+            let value = ui.fit_text(Face::Regular, 10.5, value, rect[2] - 16.0);
+            ui.text(Face::Regular, 10.5, rect[0] + 8.0, row_y + 20.0, skin.text, &value);
+            pills.push((rect, action));
+        };
+        let endpoint = unset(&self.chat.config.base_url);
+        let model = unset(&self.chat.config.model);
+        let key = if self.chat.config.api_key.trim().is_empty() {
+            "not set".to_owned()
+        } else {
+            "set, hidden".to_owned()
+        };
+        field(0, "Endpoint", &endpoint, Action::HelperField("helper_url"));
+        field(1, "Model", &model, Action::HelperField("helper_model"));
+        field(2, "Key", &key, Action::HelperField("helper_key"));
+        self.targets.extend(pills);
+        if connected {
+            ui.icon(Icon::Check, origin[0] + size.0 - 20.0, row_y - 16.0, 12.0, skin.accent);
+        }
+    }
+
+    /// The theme shelf: every preset as a live swatch, one tap to apply.
+    fn draw_theme_shelf(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
+        // Back to whichever page opened the shelf (Settings, usually).
+        ui.icon(Icon::ArrowLeft, content_x, 15.0, 18.0, my3_text());
+        ui.text(Face::Medium, 13.5, content_x + 24.0, 15.0, my3_text(), "Back");
+        self.targets.push((
+            [content_x, 8.0, 76.0, 30.0],
+            Action::Page(self.catalog.theme_shelf_return_page),
+        ));
+        ui.text(Face::SemiBold, 20.0, content_x + 92.0, 12.0, my3_text(), "Themes");
+        ui.text(
+            Face::Regular,
+            10.5,
+            content_x,
+            72.0,
+            my3_muted(),
+            "Tap a card: the whole launcher takes its colours at once.",
+        );
+        let columns = if content_w >= 420.0 { 3 } else { 2 };
+        let card_h = 72.0;
+        let shelf_top = 92.0;
+        let rects = crate::vortex_launcher_kit::theme_gallery::layout(
+            content_x,
+            shelf_top,
+            content_w,
+            columns,
+            card_h,
+            10.0,
+        );
+        let active = self.catalog.config.theme.preset;
+        for ([x, y, w, ch], preset) in &rects {
+            let swatch = crate::vortex_launcher_kit::theme_gallery::Swatch::of(*preset);
+            // The card is the swatch: its own background, a strip of its surface and its accent,
+            // so a player sees the theme rather than reading its name.
+            ui.rounded(*x, *y, *w, *ch, 14.0, swatch.bg);
+            ui.rounded(*x + 8.0, *y + 8.0, *w - 16.0, 22.0, 8.0, swatch.surface);
+            ui.rounded(*x + 8.0, *y + 36.0, (*w * 0.42).max(24.0), 8.0, 4.0, swatch.accent);
+            ui.border(
+                *x,
+                *y,
+                *w,
+                *ch,
+                14.0,
+                if *preset == active { swatch.accent } else { color::with_alpha(swatch.text, 0.16) },
+            );
+            let label = ui.fit_text(Face::Medium, 11.0, preset.label(), *w - 20.0);
+            ui.text(Face::Medium, 11.0, *x + 10.0, *y + 48.0, swatch.text, &label);
+            if *preset == active {
+                ui.icon(Icon::Check, *x + *w - 22.0, *y + 10.0, 13.0, swatch.accent);
+            }
+            self.targets.push(([*x, *y, *w, *ch], Action::ThemeShelfPick(*preset)));
+        }
+        // Every card is laid out inside `content_w`, so none of them reaches the dock.
+        let used = crate::vortex_launcher_kit::theme_gallery::height(columns, card_h, 10.0);
+        let note_y = shelf_top + used + 14.0;
+        if note_y + 30.0 < h {
+            let note = if active == horizon_client::ui_theme::ThemePreset::Custom {
+                "Custom is on: Settings › Theme sets its three colours."
+            } else {
+                "Solid, gradient and live backgrounds are in Settings › Theme."
+            };
+            ui.text(Face::Regular, 10.0, content_x, note_y, my3_muted(), note);
+        }
+    }
+
+    /// The music page's three modals (sort, downloads, save-to-playlist). The old page drew them
+    /// inline; the new stage is drawn first and these are laid over it, so they are asked for by
+    /// name and never inherited by accident. Each clears `targets` when it opens, so the page's own
+    /// controls cannot be pressed through it.
+    fn draw_music_modals(&mut self, ui: &mut Ui, w: f32, full_h: f32, ime_top_dp: Option<f32>) {
+        use horizon_client::internet_music::{self, format_bytes, format_duration, MusicSort};
+        // Every value the modals read, because the old page's whole preamble lived in the stage
+        // this was split out of.
+        let playlists = internet_music::playlists();
+        let downloads = internet_music::active_downloads();
+        // Sort By Modal
+        if self.catalog.music_sort_modal {
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
+            let mw = (w - 36.0).clamp(280.0, 360.0);
+            let mh = 278.0;
+            let mx = (w - mw) * 0.5;
+            let my = ((full_h - mh) * 0.5).max(12.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+            ui.text(Face::SemiBold, 16.5, mx + 18.0, my + 16.0, my3_text(), "Sort Songs By");
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseSort,
+                false,
+            );
+            for (si, sort_opt) in MusicSort::ALL.iter().enumerate() {
+                let ry = my + 58.0 + si as f32 * 48.0;
+                let selected = self.catalog.music_sort == *sort_opt;
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + 18.0, ry, mw - 36.0, 40.0],
+                    sort_opt.label(),
+                    Action::MusicSetSort(*sort_opt),
+                    selected,
+                );
+            }
+        } else if self.catalog.music_downloads_modal {
+            // Concurrent Song Downloads Progress Modal
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
+            let mw = (w - 36.0).clamp(320.0, 480.0);
+            let mh = (full_h - 36.0).clamp(240.0, 390.0);
+            let mx = (w - mw) * 0.5;
+            let my = ((full_h - mh) * 0.5).max(12.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+            ui.text(
+                Face::SemiBold,
+                16.5,
+                mx + 18.0,
+                my + 16.0,
+                my3_text(),
+                "Song Downloads",
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseDownloads,
+                false,
+            );
+            if downloads.iter().any(|d| d.done) {
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + mw - 196.0, my + 12.0, 102.0, 30.0],
+                    "Clear Done",
+                    Action::MusicClearFinishedDownloads,
+                    false,
+                );
+            }
+            if downloads.is_empty() {
+                ui.text(
+                    Face::Regular,
+                    12.5,
+                    mx + 18.0,
+                    my + 68.0,
+                    my3_muted(),
+                    "No active or recent song downloads. Tap the Download icon on any song!",
+                );
+            } else {
+                let mut dy = my + 56.0;
+                for dl in downloads.iter().rev() {
+                    if dy + 54.0 > my + mh - 14.0 {
+                        break;
+                    }
+                    ui.rounded(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_bg());
+                    ui.border(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_border());
+                    let title_fit = ui.fit_text(Face::SemiBold, 12.5, &dl.title, mw - 160.0);
+                    ui.text(Face::SemiBold, 12.5, mx + 26.0, dy + 6.0, my3_text(), &title_fit);
+                    let status_txt = if let Some(err) = &dl.error {
+                        format!("Failed: {err}")
+                    } else if dl.done {
+                        format!("Saved ({})", format_bytes(dl.downloaded_bytes))
+                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
+                        format!(
+                            "{} / {}",
+                            format_bytes(dl.downloaded_bytes),
+                            format_bytes(tot)
+                        )
+                    } else {
+                        format!("{}...", format_bytes(dl.downloaded_bytes))
+                    };
+                    let st_fit = ui.fit_text(Face::Regular, 10.5, &status_txt, 140.0);
+                    ui.text(
+                        Face::Regular,
+                        10.5,
+                        mx + mw - 156.0,
+                        dy + 7.0,
+                        my3_muted(),
+                        &st_fit,
+                    );
+                    let prog_w = mw - 52.0;
+                    let frac = if dl.done && dl.error.is_none() {
+                        1.0
+                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
+                        (dl.downloaded_bytes as f32 / tot as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.35
+                    };
+                    ui.rounded(mx + 26.0, dy + 31.0, prog_w, 6.0, 3.0, my3_surface());
+                    ui.rounded(
+                        mx + 26.0,
+                        dy + 31.0,
+                        (prog_w * frac).max(6.0),
+                        6.0,
+                        3.0,
+                        my3_accent(),
+                    );
+                    dy += 54.0;
+                }
+            }
+        } else if let Some(track) = self.catalog.music_save_modal.clone() {
+            // Save-to-Playlist Modal Window (opened by tapping "+" beside a song's icon)
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(
+                0.0,
+                0.0,
+                w,
+                full_h,
+                0.0,
+                horizon_client::hud::rgba(6, 5, 12, 195),
+            );
+            let mw = (w - 36.0).clamp(320.0, 480.0);
+            let mh = (full_h - 32.0).clamp(260.0, 390.0);
+            let mx = (w - mw) * 0.5;
+            let max_my = ime_top_dp.map_or(full_h - mh - 12.0, |t| (t - mh - 10.0).max(10.0));
+            let my = ((full_h - mh) * 0.5).min(max_my).max(10.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+
+            ui.text(
+                Face::SemiBold,
+                16.5,
+                mx + 18.0,
+                my + 16.0,
+                my3_text(),
+                "Save Song to Playlist",
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseSave,
+                false,
+            );
+
+            let t_fit = ui.fit_text(Face::Medium, 13.0, &track.title, mw - 36.0);
+            let a_fit = ui.fit_text(
+                Face::Regular,
+                11.0,
+                &format!("{} • {}", track.artist, format_duration(track.duration_secs)),
+                mw - 36.0,
+            );
+            ui.text(Face::Medium, 13.0, mx + 18.0, my + 46.0, my3_accent(), &t_fit);
+            ui.text(Face::Regular, 11.0, mx + 18.0, my + 64.0, my3_muted(), &a_fit);
+
+            // User playlist choices (exclude virtual Downloaded / Exported Music's)
+            let list_y = my + 90.0;
+            let list_h = (mh - 196.0).max(76.0);
+            let row_step = 42.0;
+            let mut row_idx = 0usize;
+            for (pi, pl) in playlists.iter().enumerate() {
+                if internet_music::is_virtual_playlist(&pl.name) {
+                    continue;
+                }
+                let ry = list_y + row_idx as f32 * row_step;
+                if ry + 36.0 > list_y + list_h {
+                    break;
+                }
+                row_idx += 1;
+                let already = pl
+                    .tracks
+                    .iter()
+                    .any(|t| t.id == track.id || t.stream_url == track.stream_url);
+                let label = if already {
+                    format!("{} ({}) • Saved", pl.name, pl.tracks.len())
+                } else {
+                    format!("{} ({})", pl.name, pl.tracks.len())
+                };
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + 18.0, ry, mw - 36.0, 36.0],
+                    &label,
+                    Action::MusicAddToPlaylist(pi),
+                    already,
+                );
+            }
+
+            // Create New Playlist + Add
+            let create_label_y = my + mh - 94.0;
+            ui.text(
+                Face::Medium,
+                12.0,
+                mx + 18.0,
+                create_label_y,
+                my3_text(),
+                "Or create a new playlist:",
+            );
+            let input_y = my + mh - 70.0;
+            let btn_w = 122.0;
+            let inp_w = (mw - 44.0 - btn_w).max(120.0);
+            let new_pl_rect = ui.text_field(
+                mx + 18.0,
+                input_y,
+                inp_w,
+                36.0,
+                "",
+                &self.catalog.music_new_playlist_name,
+                "Playlist name...",
+                self.catalog.editing == Some("music_new_playlist"),
+            );
+            self.targets
+                .push((new_pl_rect, Action::Field("music_new_playlist")));
+            button(
+                ui,
+                &mut self.targets,
+                [mx + 24.0 + inp_w, input_y, btn_w, 36.0],
+                "Create & Save",
+                Action::MusicCreateAndAdd,
+                true,
+            );
+        }
+    }
+
+    /// The music page's new stage: a now-playing card over a shelf of the results, with one control
+    /// bar. It reads the same catalogue fields the old page did and reports the same actions, so
+    /// playback, downloads and playlists are unchanged.
+    fn draw_music_stage(&mut self, ui: &mut Ui, w: f32, h: f32, ime_top_dp: Option<f32>) {
+        use horizon_client::internet_music;
+        if !self.catalog.music_fetched_initial
+            && !self.catalog.music_searching
+            && self.catalog.music_results.is_empty()
+        {
+            self.catalog.search_music(&self.home);
+        }
+        let snap = internet_music::snapshot();
+        // The badge counts what is still coming down, not what has finished.
+        let downloads = internet_music::active_downloads()
+            .iter()
+            .filter(|job| !job.done)
+            .count();
+        let rows: Vec<crate::vortex_pages::music::Row> = self
+            .catalog
+            .music_results
+            .iter()
+            .map(|track| crate::vortex_pages::music::Row {
+                id: track.id.clone(),
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                duration_secs: track.duration_secs,
+                // Saved means on disk, not merely previewed: the catalogue's icon cache holds
+                // artwork for results that were never downloaded.
+                downloaded: horizon_client::internet_music::is_track_downloaded(track),
+                playing: snap.current_title == track.title && snap.current_artist == track.artist,
+            })
+            .collect();
+        let view = crate::vortex_pages::music::View {
+            rows: &rows,
+            tab_discover: !self.catalog.music_tab_playlists,
+            query: &self.catalog.music_query,
+            status: &self.catalog.music_status,
+            page: self.catalog.music_page,
+            has_next: self.catalog.music_has_next,
+            now_title: &snap.current_title,
+            now_artist: &snap.current_artist,
+            position_ms: snap.position_ms,
+            duration_ms: snap.duration_ms,
+            playing: snap.playing,
+            muted: snap.muted,
+            volume: snap.volume,
+            buffering: snap.buffering,
+            downloads,
+            scroll: self.catalog.music_scroll,
+        };
+        // The page is drawn only above the keyboard, so the Ask/Search field it opens stays
+        // visible while it is typed into.
+        let h = ime_top_dp.map_or(h, |top| h.min(top));
+        let size = (w, h);
+        let rows_len = rows.len();
+        // The artwork the catalogue already decoded, keyed by track id.
+        let icons = &self.catalog.music_icons;
+        let mut art = |ui: &mut Ui, key: &str, x: f32, y: f32, side: f32| -> bool {
+            match icons.get(key) {
+                Some((iw, ih, rgba)) => ui.image(key, *iw, *ih, rgba, x, y, side, side),
+                None => false,
+            }
+        };
+        // The music page is full-bleed: it owns the whole screen and the dock is drawn over it.
+        crate::vortex_pages::music::draw(ui, [0.0, 0.0], &view, size, &mut art);
+        // The page module draws the controls; their rects are recorded here so the launcher's own
+        // hit testing (and the keyboard focus) sees them exactly as drawn.
+        for (rect, press) in crate::vortex_pages::music::controls(size) {
+            if let Some(action) = music_press_action(press) {
+                self.targets.push((rect, action));
+            }
+        }
+        // The seek bar is positional: it is cut into segments, one target each, so a press
+        // anywhere on it seeks to that point rather than only to the bar's left edge.
+        for (rect, press) in crate::vortex_pages::music::seek_targets(size) {
+            if let Some(action) = music_press_action(press) {
+                self.targets.push((rect, action));
+            }
+        }
+        // Only the cards on screen register, so a press can never hit a row that is scrolled away.
+        for (rect, press) in
+            crate::vortex_pages::music::row_targets(rows_len, size, self.catalog.music_scroll)
+        {
+            if let Some(action) = music_press_action(press) {
+                self.targets.push((rect, action));
+            }
+        }
+        // The shelf scrolls with the same drag and keyboard path as every other list.
+        self.list_view = Some(crate::vortex_pages::music::scroll_view(rows_len, size));
+    }
+}
+
+impl Launcher {
+    /// Asks the Helper a question: the page's typed one, or `question` for a suggestion pill. The
+    /// request runs on a worker (`vortex_chat::spawn_ask`) and `poll_helper_reply` turns the answer
+    /// into a bubble, so the draw thread never waits on the network.
+    pub(super) fn ask_helper(&mut self, question: Option<String>) {
+        if let Some(question) = question {
+            self.chat.typed = question;
+        }
+        self.catalog.editing = None;
+        crate::platform::hide();
+        let Some((config, history)) = self.chat.send_question(&self.home) else {
+            return;
+        };
+        let asked = self
+            .chat
+            .messages
+            .last()
+            .map(|message| message.text.clone())
+            .unwrap_or_default();
+        self.chat.reply = Some(crate::vortex_chat::spawn_ask(config, history, asked));
+        self.chat_scroll = 0.0;
+    }
+}
+
+/// Turns the chat page's own press into the launcher's action. The page module owns what a press
+/// means; the launcher owns what the press does.
+fn helper_press_action(press: crate::vortex_pages::chat::Press) -> Action {
+    use crate::vortex_pages::chat::Press;
+    match press {
+        Press::Ask => Action::HelperAsk,
+        Press::Send => Action::HelperSend,
+        Press::Suggestion(i) => Action::HelperSuggestion(i as u8),
+        Press::Clear => Action::HelperClear,
+        Press::ScrollPage(d) => Action::HelperScrollPage(d),
+        Press::Close => Action::CloseHelper,
+    }
+}
+
+/// Turns the music page's own press into the launcher's action: the same one the old page used, so
+/// the queue, the downloads and the playlists behave identically.
+fn music_press_action(press: crate::vortex_pages::music::Press) -> Option<Action> {
+    use crate::vortex_pages::music::Press;
+    Some(match press {
+        Press::Play(i) => Action::MusicPlayResult(i),
+        Press::Download(i) => Action::MusicDownloadResult(i),
+        Press::Save(i) => Action::MusicOpenSaveResult(i),
+        Press::Prev => Action::MusicPrev,
+        Press::Next => Action::MusicNext,
+        Press::TogglePause => Action::MusicTogglePause,
+        Press::Mute => Action::MusicToggleMute,
+        Press::Volume(d) => Action::MusicStepVolume(d as f32 * 0.15),
+        Press::Seek(frac) => Action::MusicSeekFrac(frac),
+        Press::Search => Action::MusicSearch,
+        Press::TypeQuery => Action::Field("music_query"),
+        Press::TabDiscover => Action::MusicTab(false),
+        Press::TabPlaylists => Action::MusicTab(true),
+        Press::OpenDownloads => Action::MusicOpenDownloads,
+        Press::Sort => Action::MusicOpenSort,
+        Press::Page(d) if d < 0 => Action::MusicPrevPage,
+        Press::Page(_) => Action::MusicNextPage,
+        Press::Close => Action::CloseMusic,
     })
 }

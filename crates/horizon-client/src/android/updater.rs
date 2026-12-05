@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 
-pub const CURRENT_VERSION: &str = "1.1.2";
-pub const REPO: &str = "decreased890-del/volt-plus";
-pub const OWNER_GITHUB_URL: &str = "https://github.com/decreased890-del";
-pub const WEBSITE_DOWNLOADS_URL: &str = "https://decreased890-del.github.io/volt-plus/#downloads";
-pub const WEBSITE_MANIFEST_URL: &str = "https://decreased890-del.github.io/volt-plus/latest-release.json";
+pub const CURRENT_VERSION: &str = "1.2.0";
+pub const REPO: &str = "CruzCoder/Vortex-Plus";
+pub const OWNER_GITHUB_URL: &str = "https://github.com/CruzCoder";
+pub const WEBSITE_DOWNLOADS_URL: &str = "https://cruzcoder.github.io/Vortex-Plus/#downloads";
+pub const WEBSITE_MANIFEST_URL: &str = "https://cruzcoder.github.io/Vortex-Plus/latest-release.json";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleaseInfo {
@@ -471,7 +471,7 @@ fn parse_pages_manifest_json(
 
 /// Fetches the latest published GitHub Release (never drafts or prereleases) and selects
 /// the best ABI-compatible APK asset for the currently installed package identity.
-/// Falls back to the Volt Plus Pages release manifest if GitHub API is rate-limited.
+/// Falls back to the Vortex+ Pages release manifest if GitHub API is rate-limited.
 pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
     let installed_ver = installed_version_name();
     let is_debug_pkg = installed_package_name().ends_with(".debug");
@@ -484,7 +484,7 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
         .build();
     match agent
         .get(&url)
-        .set("User-Agent", &format!("VoltPlus-Android/{installed_ver}"))
+        .set("User-Agent", &format!("VortexPlus-Android/{installed_ver}"))
         .set("Accept", "application/vnd.github.v3+json")
         .call()
     {
@@ -497,7 +497,7 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
         Err(api_err) => {
             if let Ok(pages_resp) = agent
                 .get(WEBSITE_MANIFEST_URL)
-                .set("User-Agent", &format!("VoltPlus-Android/{installed_ver}"))
+                .set("User-Agent", &format!("VortexPlus-Android/{installed_ver}"))
                 .call()
                 && let Ok(val) = pages_resp.into_json::<Value>()
             {
@@ -555,7 +555,7 @@ fn run_check(auto_prompt: bool) {
                     set_status(UpdateStatus::Available(info));
                 }
                 Ok(None) => {
-                    log::info!("Volt Plus is up to date ({})", installed_version_name());
+                    log::info!("Vortex+ is up to date ({})", installed_version_name());
                     *LAST_INFO.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     AUTO_PROMPT_ACTIVE.store(false, Ordering::Relaxed);
                     if !auto_prompt {
@@ -602,7 +602,7 @@ fn open_trusted_update_url(url: &str) -> bool {
 }
 
 /// Hands off the update to the user's browser on the official GitHub Release or
-/// Volt Plus website so the app itself never requests `REQUEST_INSTALL_PACKAGES`.
+/// Vortex+ website so the app itself never requests `REQUEST_INSTALL_PACKAGES`.
 pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
     init_home(&home);
     persist_seen_version(&info.version);
@@ -612,7 +612,7 @@ pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
         .clone()
         .filter(|u| {
             u.starts_with(&format!("https://github.com/{REPO}/"))
-                || u.starts_with("https://decreased890-del.github.io/volt-plus/")
+                || u.starts_with("https://cruzcoder.github.io/Vortex-Plus/")
         })
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
@@ -622,7 +622,7 @@ pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
         set_status(UpdateStatus::Dismissed);
     } else {
         set_status(UpdateStatus::Error(
-            "Could not open browser for update. Visit decreased890-del.github.io/volt-plus".into(),
+            "Could not open browser for update. Visit cruzcoder.github.io/Vortex-Plus".into(),
         ));
     }
 }
@@ -633,7 +633,7 @@ pub fn trigger_install(_apk_path: &Path) {
         .and_then(|info| info.download_url)
         .filter(|u| {
             u.starts_with(&format!("https://github.com/{REPO}/"))
-                || u.starts_with("https://decreased890-del.github.io/volt-plus/")
+                || u.starts_with("https://cruzcoder.github.io/Vortex-Plus/")
         })
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
@@ -642,7 +642,7 @@ pub fn trigger_install(_apk_path: &Path) {
         set_status(UpdateStatus::Dismissed);
     } else {
         set_status(UpdateStatus::Error(
-            "Could not open browser for update. Visit decreased890-del.github.io/volt-plus".into(),
+            "Could not open browser for update. Visit cruzcoder.github.io/Vortex-Plus".into(),
         ));
     }
 }
@@ -670,10 +670,10 @@ mod tests {
     #[test]
     fn abi_and_package_matching_rejects_mismatched_builds() {
         let abis = vec!["arm64-v8a".to_owned(), "armeabi-v7a".to_owned()];
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus.245.abc-arm64-v8a.apk", &abis, false), 100);
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus-Debug.66.abc-arm64-v8a.apk", &abis, false), 0);
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus-Debug.66.abc-arm64-v8a.apk", &abis, true), 100);
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus.245.abc-arm64-v8a.apk", &abis, true), 0);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus.245.abc-arm64-v8a.apk", &abis, false), 100);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus-Debug.66.abc-arm64-v8a.apk", &abis, false), 0);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus-Debug.66.abc-arm64-v8a.apk", &abis, true), 100);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus.245.abc-arm64-v8a.apk", &abis, true), 0);
     }
 
     #[test]
@@ -683,20 +683,20 @@ mod tests {
             "status": "ready",
             "tag_name": "v1.2",
             "version": "1.2",
-            "name": "Volt Launcher Plus 1.2",
+            "name": "Vortex+ 1.2",
             "notes": "Bug fixes",
             "assets": {
-                "arm64": { "filename": "Volt-Plus-arm64-v8a.apk", "size_bytes": 59_000_000 },
-                "armv7": { "filename": "Volt-Plus-armeabi-v7a.apk", "size_bytes": 54_000_000 },
-                "universal": { "filename": "Volt-Plus-universal.apk", "size_bytes": 99_000_000 }
+                "arm64": { "filename": "Vortex-Plus-arm64-v8a.apk", "size_bytes": 59_000_000 },
+                "armv7": { "filename": "Vortex-Plus-armeabi-v7a.apk", "size_bytes": 54_000_000 },
+                "universal": { "filename": "Vortex-Plus-universal.apk", "size_bytes": 99_000_000 }
             }
         });
         let info = parse_pages_manifest_json(&val, "1.0", &abis, false).expect("release parsed");
         assert_eq!(info.version, "1.2");
-        assert_eq!(info.asset_name, "Volt-Plus-arm64-v8a.apk");
+        assert_eq!(info.asset_name, "Vortex-Plus-arm64-v8a.apk");
         assert_eq!(
             info.download_url.as_deref(),
-            Some("https://github.com/decreased890-del/volt-plus/releases/download/v1.2/Volt-Plus-arm64-v8a.apk")
+            Some("https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2/Vortex-Plus-arm64-v8a.apk")
         );
         assert!(parse_pages_manifest_json(&val, "1.2", &abis, false).is_none());
         assert!(parse_pages_manifest_json(&val, "1.0", &abis, true).is_none());

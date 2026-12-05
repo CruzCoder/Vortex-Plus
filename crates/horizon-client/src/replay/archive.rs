@@ -32,7 +32,7 @@ pub const RENDERED_REPLAYS_SUBDIR: &str = "rendered";
 pub const MCPR_EXT: &str = "mcpr";
 pub const FILE_FORMAT: &str = "MCPR";
 pub const FILE_FORMAT_VERSION: u32 = 14;
-pub const GENERATOR_NAME: &str = "VoltPlusReplayMod";
+pub const GENERATOR_NAME: &str = "VortexPlusReplayMod";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PacketState {

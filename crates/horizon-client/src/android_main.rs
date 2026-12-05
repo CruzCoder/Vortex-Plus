@@ -26,6 +26,14 @@ pub(crate) mod android;
 mod android_dns;
 #[path = "android/wallpapers.rs"]
 mod wallpapers;
+#[path = "android/vortex_page.rs"]
+mod vortex_page;
+#[path = "android/vortex_launcher_kit.rs"]
+mod vortex_launcher_kit;
+#[path = "android/vortex_pages.rs"]
+mod vortex_pages;
+#[path = "android/vortex_chat.rs"]
+mod vortex_chat;
 #[path = "android/catalog.rs"]
 mod catalog;
 #[path = "android/device_preferences.rs"]
@@ -56,6 +64,38 @@ mod native_ime;
 mod performance;
 #[path = "android/platform.rs"]
 mod platform;
+/// The launcher's half of the battery saver (a file of its own; see `docs/vortex-suite.md`).
+#[path = "android/launcher_power.rs"]
+mod launcher_power;
+
+/// The data folder the client was started with: the game home, where `vortex-suite.json` lives.
+static DATA_HOME: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Records the data folder at startup, for the launcher's power tick.
+pub(crate) fn set_data_home(home: std::path::PathBuf) {
+    if let Ok(mut slot) = DATA_HOME.lock() {
+        *slot = Some(home);
+    }
+}
+
+/// The folder the shared Vortex Settings file lives in, or `None` before Android has said.
+pub(crate) fn power_store() -> Option<std::path::PathBuf> {
+    DATA_HOME.lock().ok().and_then(|slot| slot.clone())
+}
+
+pub(crate) use launcher_power::{launcher_power_tick, launcher_wait};
+
+/// Vortex Settings as the launcher's page reads it, from the game home the launcher is using.
+/// A missing file is the defaults, which is also what a fresh install has.
+pub(crate) fn vortex_launcher_settings(
+    game_home: &std::path::Path,
+) -> horizon_client::vortex_suite::SuiteSettings {
+    horizon_client::vortex_suite::SuiteSettings::load(game_home)
+}
+/// The battery and thermal state for the power saver (a file of its own; see
+/// `docs/vortex-suite.md`).
+#[path = "android/power_saver.rs"]
+pub(crate) mod power_saver;
 #[path = "android/discord.rs"]
 mod discord_presence_android;
 #[path = "android/recorder.rs"]
@@ -78,7 +118,7 @@ mod updater;
 mod skins;
 // The shared account protocol needs only the launcher's version and data path.
 mod backend {
-    pub const VERSION: &str = "1.1.2";
+    pub const VERSION: &str = "1.2.0";
     static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     pub fn initialize(home: std::path::PathBuf) {
         let _ = HOME.set(home);
@@ -227,6 +267,7 @@ fn android_main(app: AndroidApp) {
         log::error!("Android supplied no application data directory");
         return;
     };
+    set_data_home(home.clone());
     backend::initialize(home.clone());
     horizon_client::internet_music::initialize(&home);
     native_ime::music_install_backend();

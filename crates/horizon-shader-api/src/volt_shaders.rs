@@ -1,4 +1,4 @@
-//! Built-in mobile-first native WGSL "Volt Shaders" engine (BSL + Complementary class).
+//! Built-in mobile-first native WGSL "Vortex Shaders" engine (BSL + Complementary class).
 //!
 //! Designed specifically for tile-based mobile Vulkan GPUs (Arm Mali-G57,
 //! Adreno, Xclipse):
@@ -13,7 +13,7 @@
 //!   resource packs required.
 //! - When post-space effects (`Bloom`, `Sun Rays`, `Depth Haze`, `Underwater
 //!   Refraction`, `Vignette`) are all off — including the `Potato`, `Low`, and
-//!   `Medium` profiles — Volt Shaders omits the `[[post]]` stage entirely so
+//!   `Medium` profiles — Vortex Shaders omits the `[[post]]` stage entirely so
 //!   the renderer stays in single-pass TBDR mode (`StoreOp::Discard` depth,
 //!   zero off-screen render target bandwidth) and runs color grading inline.
 
@@ -24,7 +24,7 @@ use crate::check::{Report, prepare_trusted};
 use crate::manifest::MANIFEST;
 use crate::package::Pack;
 
-/// Built-in Volt Shaders performance/quality profiles, plus `Custom`.
+/// Built-in Vortex Shaders performance/quality profiles, plus `Custom`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VoltShaderProfile {
     Potato,
@@ -114,7 +114,7 @@ impl ShaderVisualStyle {
         match self {
             Self::BslSoftCinema => "BSL Soft",
             Self::ComplementaryCrisp => "Complementary",
-            Self::VoltBalanced => "Volt Balanced",
+            Self::VoltBalanced => "Vortex Balanced",
             Self::PastelDream => "Pastel Dream",
         }
     }
@@ -523,7 +523,7 @@ impl VignetteMode {
     }
 }
 
-/// Full configuration for Built-In Volt Shaders (`enabled` is `false` by default).
+/// Full configuration for Built-In Vortex Shaders (`enabled` is `false` by default).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VoltShadersConfig {
     /// Master toggle (OFF by default). When false, all customization options are hidden.
@@ -874,7 +874,7 @@ impl VoltShadersConfig {
     }
 
     /// Whether any screen-space / depth-buffer effect requires the `[[post]]`
-    /// pass. When false, Volt Shaders omits `[[post]]` so mobile TBDR GPUs keep
+    /// pass. When false, Vortex Shaders omits `[[post]]` so mobile TBDR GPUs keep
     /// `StoreOp::Discard` on the depth buffer and avoid off-screen render targets.
     pub fn needs_post_pass(&self) -> bool {
         self.bloom != BloomMode::Off
@@ -981,7 +981,7 @@ impl VoltShadersConfig {
 pub const LAYER_KINDS_VECS: usize = 256;
 
 /// Classifies a block sprite name (e.g. `"minecraft:block/short_grass"`) into
-/// its 4-bit Volt Shaders wind & Integrated Auto-PBR material class:
+/// its 4-bit Vortex Shaders wind & Integrated Auto-PBR material class:
 /// - `0`: static matte block
 /// - `1`: canopy / leaves / vines / multi-block stems (3D sway, foliage SSS)
 /// - `2`: grounded plant single/lower (root-anchored sway, foliage SSS)
@@ -1245,7 +1245,7 @@ pub fn pack_sprite_layer_kinds<'a>(
     table
 }
 
-/// Builds the in-memory `Pack` for Volt Shaders (`with_post == false` omits `[[post]]`).
+/// Builds the in-memory `Pack` for Vortex Shaders (`with_post == false` omits `[[post]]`).
 pub fn build_pack(with_post: bool) -> Result<Pack, String> {
     let mut manifest = String::from(MANIFEST_HEADER);
     if with_post {
@@ -1266,11 +1266,11 @@ pub fn build_pack(with_post: bool) -> Result<Pack, String> {
 
 const MANIFEST_HEADER: &str = r#"schema = 1
 id = "volt_shaders"
-name = "Volt Shaders"
+name = "Vortex Shaders"
 version = "2.0.0"
 api = "0.1"
 description = "BSL & Complementary-class mobile-first native WGSL shader engine with 3D clouds, glowing ores, auto-PBR, water foam & zero-lag TBDR performance."
-authors = ["Volt"]
+authors = ["Vortex"]
 shared = ["common.wgsl"]
 
 [budget]
@@ -1278,17 +1278,17 @@ gpu_ms = 1.5
 
 [sky]
 file = "sky.wgsl"
-name = "Volt Sky"
+name = "Vortex Sky"
 
 [material]
 file = "material.wgsl"
-name = "Volt Terrain"
+name = "Vortex Terrain"
 "#;
 
 const MANIFEST_POST_STAGE: &str = r#"
 [[post]]
 file = "post.wgsl"
-name = "Volt Post"
+name = "Vortex Post"
 "#;
 
 const MANIFEST_OPTIONS: &str = r#"
@@ -2243,10 +2243,10 @@ mod tests {
 
     #[test]
     fn zero_post_tbdr_pack_passes_full_multi_backend_shader_check() {
-        let pack = build_pack(false).expect("zero-post Volt Shaders pack builds");
+        let pack = build_pack(false).expect("zero-post Vortex Shaders pack builds");
         let report = check(&pack).unwrap_or_else(|problems| {
             panic!(
-                "zero-post Volt Shaders pack failed check: {}",
+                "zero-post Vortex Shaders pack failed check: {}",
                 problems
                     .iter()
                     .map(ToString::to_string)
@@ -2259,10 +2259,10 @@ mod tests {
 
     #[test]
     fn single_pass_post_pack_passes_full_multi_backend_shader_check() {
-        let pack = build_pack(true).expect("post Volt Shaders pack builds");
+        let pack = build_pack(true).expect("post Vortex Shaders pack builds");
         let report = check(&pack).unwrap_or_else(|problems| {
             panic!(
-                "post Volt Shaders pack failed check: {}",
+                "post Vortex Shaders pack failed check: {}",
                 problems
                     .iter()
                     .map(ToString::to_string)

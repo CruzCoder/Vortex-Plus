@@ -18,9 +18,9 @@ DISALLOWED = re.compile(
     re.I,
 )
 TARGET_NAMES = {
-    "arm64": "Volt-Plus-arm64-v8a.apk",
-    "armv7": "Volt-Plus-armeabi-v7a.apk",
-    "universal": "Volt-Plus-universal.apk",
+    "arm64": "Vortex+For64Bit.apk",
+    "armv7": "Vortex+For32Bit.apk",
+    "universal": "Vortex+Universal.apk",
 }
 
 
@@ -30,7 +30,7 @@ def api_get(url: str, token: str):
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
-            "User-Agent": "VoltPlus-Pages-Sync",
+            "User-Agent": "VortexPlus-Pages-Sync",
         },
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -43,7 +43,7 @@ def download_file(url: str, dest: Path, token: str) -> None:
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/octet-stream",
-            "User-Agent": "VoltPlus-Pages-Sync",
+            "User-Agent": "VortexPlus-Pages-Sync",
         },
     )
     with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as f:
@@ -68,9 +68,13 @@ def match_abi(name: str):
     lower = name.lower()
     if not lower.endswith(".apk") or DISALLOWED.search(lower):
         return None
+    # The names this site hands out, which need not spell an ABI ("Vortex+For64Bit.apk").
+    for abi, filename in TARGET_NAMES.items():
+        if lower == filename.lower():
+            return abi
     if "universal" in lower:
         return "universal"
-    if "arm64" in lower or "aarch64" in lower:
+    if "arm64" in lower or "aarch64" in lower or "for64bit" in lower:
         return "arm64"
     if "armeabi-v7a" in lower or "armv7" in lower or "armeabi" in lower:
         return "armv7"
@@ -105,7 +109,7 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
                 "status": "ready",
                 "tag_name": "v1.1.2",
                 "version": "1.1.2",
-                "name": "Volt Launcher Plus 1.1.2",
+                "name": "Vortex+ 1.1.2",
                 "published_at": run_meta.get("createdAt") or "",
                 "commit": sha,
                 "notes": (
@@ -131,8 +135,13 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
-    parser.add_argument("--run-id", help="Exact Volt Plus APK workflow run ID to bundle")
+    parser.add_argument("--run-id", help="Exact Vortex+ APK workflow run ID to bundle")
     parser.add_argument("--site", type=Path, default=Path("_site"))
+    parser.add_argument(
+        "--no-apk",
+        action="store_true",
+        help="assemble the site (page, gallery, fonts, media) without downloading the APKs",
+    )
     args = parser.parse_args()
 
     token = os.environ["GH_TOKEN"]
@@ -145,15 +154,39 @@ def main() -> int:
     downloads.mkdir(parents=True, exist_ok=True)
     media.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path("packaging/android/media/intro.mp4"), media / "intro.mp4")
+    # The page draws its screens with the gallery's own code (`design/night-screens/`), and its type
+    # with the theme's own cuts, so both travel with the site.
+    gallery = site / "gallery"
+    gallery.mkdir(parents=True, exist_ok=True)
+    for name in ("screens.js", "sky.js", "frame.js", "character.js", "mark.js", "icons.js", "wordmark.js", "block.js", "gallery.css"):
+        shutil.copyfile(Path("design/night-screens") / name, gallery / name)
+    shutil.copytree(Path("crates/horizon-theme/fonts"), gallery / "fonts")
+    shutil.copyfile(Path("crates/horizon-theme/tokens.css"), site / "assets" / "tokens.css")
+    # The mark, in the theme's own SVG, for the tab and the social card.
+    mark = Path("docs/media/brand/mark.svg")
+    if mark.exists():
+        shutil.copyfile(mark, site / "assets" / "vortex-mark.svg")
+    shutil.copyfile(Path("docs/media/vortex-plus/intro.gif"), site / "assets" / "media" / "intro.gif")
     (site / ".nojekyll").write_text("", encoding="utf-8")
+
+    if args.no_apk:
+        # A local look: everything but the APKs. The page falls back to its own numbers and sends
+        # the download buttons to the release page.
+        (site / "assets" / "media" / "intro.gif").write_bytes(
+            Path("docs/media/vortex-plus/intro.gif").read_bytes()
+        )
+        manifest = json.loads((site / "latest-release.json").read_text(encoding="utf-8"))
+        (site / "latest-release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(f"Prepared {site} without APKs", flush=True)
+        return 0
 
     manifest = {
         "status": "pending_deploy",
         "tag_name": "v1.1.2",
         "version": "1.1.2",
-        "name": "Volt Plus Release",
+        "name": "Vortex+ Release",
         "published_at": "",
-        "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
+        "notes": "Official signed Release APK builds: Vortex+For64Bit (arm64-v8a), Vortex+For32Bit (armeabi-v7a) and Vortex+Universal.",
         "assets": {},
     }
 
@@ -229,7 +262,7 @@ def main() -> int:
                     "--repo",
                     args.repo,
                     "--workflow",
-                    "volt-plus.yml",
+                    "vortex-plus.yml",
                     "--status",
                     "success",
                     "--limit",

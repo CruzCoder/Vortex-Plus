@@ -1,8 +1,8 @@
-name: Volt Plus Website (GitHub Pages)
+name: Vortex+ Website (GitHub Pages)
 
 on:
   push:
-    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus]
+    branches: [android, arena/fb376e26-vortex-plus]
     paths:
       - 'website/**'
       - 'tools/build_pages_site.py'
@@ -10,7 +10,7 @@ on:
   release:
     types: [published, released, edited]
   workflow_run:
-    workflows: ['Volt Plus APK']
+    workflows: ['Vortex+ APK']
     types: [completed]
   schedule:
     - cron: '0 */6 * * *'

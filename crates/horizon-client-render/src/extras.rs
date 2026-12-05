@@ -122,12 +122,12 @@ pub struct Extras {
     /// Agents may control the game the player starts: it opens its control socket for
     /// horizon-ctl and MCP clients (off by default; an agent's own launch always opens it).
     pub agent_control: bool,
-    /// "Playing Volt+" on the player's Discord profile, with the mode, the dimension and the
+    /// "Playing Vortex+" on the player's Discord profile, with the mode, the dimension and the
     /// time played (`discord_presence`; on by default).
     pub discord_presence: bool,
-    /// Native built-in Volt+ Extras mods housed in the Control Hub's Volt+ Extras tab.
+    /// Native built-in Vortex+ Extras mods housed in the Control Hub's Vortex+ Extras tab.
     pub volt: VoltExtras,
-    /// Native built-in Volt Shaders configuration (`Page::VoltShaders`).
+    /// Native built-in Vortex Shaders configuration (`Page::VoltShaders`).
     pub volt_shaders: horizon_shader_api::volt_shaders::VoltShadersConfig,
 }
 impl Default for Extras {
@@ -493,7 +493,7 @@ impl Item {
                 "Hides and turns off every AI feature: agent control, horizon-ctl and the MCP servers. The launcher's switch too."
             }
             Item::DiscordPresence => {
-                "Shows Playing Volt+ on your Discord profile while Discord runs: the launcher or world, which server you are playing on, game mode, dimension, biome, online players, ping, shaders and time played."
+                "Shows Playing Vortex+ on your Discord profile while Discord runs: the launcher or world, which server you are playing on, game mode, dimension, biome, online players, ping, shaders and time played."
             }
             Item::AgentControl => {
                 "Your own AI agent can play this game through horizon-ctl or an MCP client, on this computer only."

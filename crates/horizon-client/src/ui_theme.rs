@@ -267,191 +267,11 @@ fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     ((px - (ax + t * dx)).powi(2) + (py - (ay + t * dy)).powi(2)).sqrt()
 }
 
-/// The colour Horizon sunset logo as a 96x96 pixel grid, run-length encoded.
-/// Palette entries are `0xRRGGBB`; transparent cells (the rounded corners) are absent.
-const HORIZON_LOGO_GRID: u32 = 96;
-static HORIZON_LOGO_PALETTE: [u32; 18] = [0xFFE6A5, 0xDA9A72, 0x573474, 0x402D6F, 0x3F2972, 0x2F2465, 0x222054, 0x1D1C4E, 0x1B1951, 0x171748, 0x141543, 0x12163A, 0x101439, 0x101337, 0x0E1234, 0x0D102F, 0x0B0E29, 0x03040B];
-/// `(first_row, row_count, first_col, col_count, palette_index)`.
-static HORIZON_LOGO_RUNS: [(u8, u8, u8, u8, u8); 998] = [
-    (0,1,16,2,7), (0,1,18,60,11), (0,1,78,2,7), (1,1,13,1,6), (1,1,14,1,7), (1,1,15,1,11),
-    (1,1,16,1,14), (1,1,17,62,15), (1,1,79,1,14), (1,1,80,1,11), (1,1,81,1,7), (1,1,82,1,6),
-    (2,1,11,1,7), (2,1,12,1,11), (2,1,13,1,13), (2,1,14,68,15), (2,1,82,1,13), (2,1,83,1,11),
-    (2,1,84,1,7), (3,1,9,1,7), (3,1,10,1,10), (3,1,11,1,13), (3,1,12,73,14), (3,1,85,1,10),
-    (3,1,86,1,7), (4,1,8,1,6), (4,1,9,1,11), (4,1,10,76,14), (4,1,86,1,11), (4,1,87,1,6),
-    (5,1,7,1,7), (5,1,8,1,11), (5,1,9,1,14), (5,1,10,1,13), (5,1,11,2,14), (5,1,13,1,13),
-    (5,1,14,2,14), (5,1,16,1,13), (5,1,17,2,14), (5,1,19,1,13), (5,1,20,2,14), (5,1,22,1,13),
-    (5,1,23,2,14), (5,1,25,1,13), (5,1,26,2,14), (5,1,28,1,13), (5,1,29,2,14), (5,1,31,1,13),
-    (5,1,32,2,14), (5,1,34,1,13), (5,1,35,2,14), (5,1,37,1,13), (5,1,38,2,14), (5,1,40,1,13),
-    (5,1,41,2,14), (5,1,43,1,13), (5,1,44,2,14), (5,1,46,1,13), (5,1,47,2,14), (5,1,49,1,13),
-    (5,1,50,2,14), (5,1,52,1,13), (5,1,53,2,14), (5,1,55,1,13), (5,1,56,2,14), (5,1,58,1,13),
-    (5,1,59,2,14), (5,1,61,1,13), (5,1,62,2,14), (5,1,64,1,13), (5,1,65,2,14), (5,1,67,1,13),
-    (5,1,68,2,14), (5,1,70,1,13), (5,1,71,2,14), (5,1,73,1,13), (5,1,74,2,14), (5,1,76,1,13),
-    (5,1,77,2,14), (5,1,79,1,13), (5,1,80,2,14), (5,1,82,1,13), (5,1,83,2,14), (5,1,85,1,13),
-    (5,1,86,1,14), (5,1,87,1,11), (5,1,88,1,7), (6,1,6,1,7), (6,1,7,82,13), (6,1,89,1,7),
-    (7,1,5,1,6), (7,1,6,84,12), (7,1,90,1,6), (8,1,4,1,6), (8,1,5,1,10), (8,1,6,84,12),
-    (8,1,90,1,10), (8,1,91,1,6), (9,1,3,1,6), (9,1,4,1,10), (9,1,5,1,11), (9,1,6,1,12),
-    (9,1,7,2,11), (9,1,9,1,12), (9,1,10,2,11), (9,1,12,1,12), (9,1,13,2,11), (9,1,15,1,12),
-    (9,1,16,2,11), (9,1,18,1,12), (9,1,19,2,11), (9,1,21,1,12), (9,1,22,2,11), (9,1,24,1,12),
-    (9,1,25,2,11), (9,1,27,1,12), (9,1,28,2,11), (9,1,30,1,12), (9,1,31,2,11), (9,1,33,1,12),
-    (9,1,34,2,11), (9,1,36,1,12), (9,1,37,2,11), (9,1,39,1,12), (9,1,40,2,11), (9,1,42,1,12),
-    (9,1,43,2,11), (9,1,45,1,12), (9,1,46,2,11), (9,1,48,1,12), (9,1,49,2,11), (9,1,51,1,12),
-    (9,1,52,2,11), (9,1,54,1,12), (9,1,55,2,11), (9,1,57,1,12), (9,1,58,2,11), (9,1,60,1,12),
-    (9,1,61,2,11), (9,1,63,1,12), (9,1,64,2,11), (9,1,66,1,12), (9,1,67,2,11), (9,1,69,1,12),
-    (9,1,70,2,11), (9,1,72,1,12), (9,1,73,2,11), (9,1,75,1,12), (9,1,76,2,11), (9,1,78,1,12),
-    (9,1,79,2,11), (9,1,81,1,12), (9,1,82,2,11), (9,1,84,1,12), (9,1,85,2,11), (9,1,87,1,12),
-    (9,1,88,2,11), (9,1,90,1,12), (9,1,91,1,10), (9,1,92,1,6), (10,1,3,1,7), (10,1,4,1,10),
-    (10,1,5,2,11), (10,1,7,1,10), (10,1,8,2,11), (10,1,10,1,10), (10,1,11,2,11), (10,1,13,1,10),
-    (10,1,14,2,11), (10,1,16,1,10), (10,1,17,2,11), (10,1,19,1,10), (10,1,20,2,11), (10,1,22,1,10),
-    (10,1,23,2,11), (10,1,25,1,10), (10,1,26,2,11), (10,1,28,1,10), (10,1,29,2,11), (10,1,31,1,10),
-    (10,1,32,2,11), (10,1,34,1,10), (10,1,35,2,11), (10,1,37,1,10), (10,1,38,2,11), (10,1,40,1,10),
-    (10,1,41,2,11), (10,1,43,1,10), (10,1,44,2,11), (10,1,46,1,10), (10,1,47,2,11), (10,1,49,1,10),
-    (10,1,50,2,11), (10,1,52,1,10), (10,1,53,2,11), (10,1,55,1,10), (10,1,56,2,11), (10,1,58,1,10),
-    (10,1,59,2,11), (10,1,61,1,10), (10,1,62,2,11), (10,1,64,1,10), (10,1,65,2,11), (10,1,67,1,10),
-    (10,1,68,2,11), (10,1,70,1,10), (10,1,71,2,11), (10,1,73,1,10), (10,1,74,2,11), (10,1,76,1,10),
-    (10,1,77,2,11), (10,1,79,1,10), (10,1,80,2,11), (10,1,82,1,10), (10,1,83,2,11), (10,1,85,1,10),
-    (10,1,86,2,11), (10,1,88,1,10), (10,1,89,2,11), (10,1,91,1,10), (10,1,92,1,7), (11,1,2,1,6),
-    (11,1,3,90,10), (11,1,93,1,6), (12,1,2,1,7), (12,1,3,90,10), (12,1,93,1,7), (13,1,1,1,5),
-    (13,1,2,1,9), (13,1,3,90,10), (13,1,93,1,9), (13,1,94,1,5), (14,1,1,1,6), (14,1,2,92,10),
-    (14,1,94,1,6), (15,1,1,1,7), (15,1,2,92,9), (15,1,94,1,6), (16,1,0,1,5), (16,1,1,1,7),
-    (16,1,2,92,9), (16,1,94,1,7), (16,1,95,1,5), (17,1,0,1,5), (17,1,1,94,9), (17,1,95,1,5),
-    (18,1,0,1,6), (18,1,1,94,9), (18,1,95,1,6), (19,2,0,1,6), (19,2,1,94,8), (19,2,95,1,6),
-    (21,2,0,1,5), (21,2,1,94,8), (21,2,95,1,5), (23,1,0,1,5), (23,1,1,39,8), (23,1,40,2,6),
-    (23,1,42,1,8), (23,1,43,2,6), (23,1,45,1,8), (23,1,46,2,6), (23,1,48,1,8), (23,1,49,2,6),
-    (23,1,51,1,8), (23,1,52,2,6), (23,1,54,1,8), (23,1,55,1,6), (23,1,56,39,8), (23,1,95,1,5),
-    (24,1,0,1,5), (24,1,1,27,8), (24,1,28,2,6), (24,1,30,1,8), (24,1,31,35,6), (24,1,66,1,8),
-    (24,1,67,1,6), (24,1,68,27,8), (24,1,95,1,5), (25,1,0,1,5), (25,1,1,2,6), (25,1,3,1,8),
-    (25,1,4,2,6), (25,1,6,1,8), (25,1,7,2,6), (25,1,9,1,8), (25,1,10,2,6), (25,1,12,1,8),
-    (25,1,13,2,6), (25,1,15,1,8), (25,1,16,2,6), (25,1,18,1,8), (25,1,19,2,6), (25,1,21,1,8),
-    (25,1,22,2,6), (25,1,24,1,8), (25,1,25,47,6), (25,1,72,1,8), (25,1,73,2,6), (25,1,75,1,8),
-    (25,1,76,2,6), (25,1,78,1,8), (25,1,79,2,6), (25,1,81,1,8), (25,1,82,2,6), (25,1,84,1,8),
-    (25,1,85,2,6), (25,1,87,1,8), (25,1,88,2,6), (25,1,90,1,8), (25,1,91,2,6), (25,1,93,1,8),
-    (25,1,94,1,6), (25,1,95,1,5), (26,2,0,1,5), (26,2,1,94,6), (26,2,95,1,5), (28,1,0,1,5),
-    (28,1,1,33,6), (28,1,34,2,5), (28,1,36,1,6), (28,1,37,20,5), (28,1,57,1,6), (28,1,58,2,5),
-    (28,1,60,1,6), (28,1,61,1,5), (28,1,62,33,6), (28,1,95,1,5), (29,1,0,1,5), (29,1,1,25,6),
-    (29,1,26,43,5), (29,1,69,26,6), (29,1,95,1,5), (30,1,0,1,5), (30,1,1,15,6), (30,1,16,28,5),
-    (30,1,44,1,3), (30,1,45,6,2), (30,1,51,1,3), (30,1,52,28,5), (30,1,80,15,6), (30,1,95,1,5),
-    (31,1,0,3,5), (31,1,3,1,6), (31,1,4,2,5), (31,1,6,1,6), (31,1,7,2,5), (31,1,9,1,6),
-    (31,1,10,30,5), (31,1,40,1,3), (31,1,41,1,2), (31,1,42,12,0), (31,1,54,1,2), (31,1,55,1,3),
-    (31,1,56,28,5), (31,1,84,1,6), (31,1,85,2,5), (31,1,87,1,6), (31,1,88,2,5), (31,1,90,1,6),
-    (31,1,91,2,5), (31,1,93,1,6), (31,1,94,2,5), (32,1,0,38,5), (32,1,38,1,2), (32,1,39,1,1),
-    (32,1,40,16,0), (32,1,56,1,1), (32,1,57,1,2), (32,1,58,38,5), (33,1,0,1,3), (33,1,1,34,5),
-    (33,1,35,1,3), (33,1,36,1,1), (33,1,37,22,0), (33,1,59,1,1), (33,1,60,1,3), (33,1,61,34,5),
-    (33,1,95,1,3), (34,1,0,1,4), (34,1,1,33,5), (34,1,34,1,2), (34,1,35,26,0), (34,1,61,1,2),
-    (34,1,62,33,5), (34,1,95,1,4), (35,1,0,1,4), (35,1,1,31,5), (35,1,32,1,3), (35,1,33,1,1),
-    (35,1,34,28,0), (35,1,62,1,1), (35,1,63,1,3), (35,1,64,31,5), (35,1,95,1,4), (36,1,0,1,4),
-    (36,1,1,30,5), (36,1,31,1,2), (36,1,32,32,0), (36,1,64,1,2), (36,1,65,1,3), (36,1,66,29,5),
-    (36,1,95,1,4), (37,1,0,1,4), (37,1,1,18,5), (37,1,19,3,4), (37,1,22,8,3), (37,1,30,1,2),
-    (37,1,31,34,0), (37,1,65,1,2), (37,1,66,9,3), (37,1,75,20,5), (37,1,95,1,4), (38,1,0,1,3),
-    (38,1,1,12,5), (38,1,13,5,4), (38,1,18,11,3), (38,1,29,1,2), (38,1,30,36,0), (38,1,66,1,2),
-    (38,1,67,11,3), (38,1,78,6,4), (38,1,84,11,5), (38,1,95,1,3), (39,1,0,1,3), (39,1,1,3,5),
-    (39,1,4,11,4), (39,1,15,13,3), (39,1,28,1,2), (39,1,29,38,0), (39,1,67,1,2), (39,1,68,12,3),
-    (39,1,80,12,4), (39,1,92,3,5), (39,1,95,1,3), (40,1,0,1,3), (40,1,1,11,4), (40,1,12,15,3),
-    (40,1,27,1,2), (40,1,28,40,0), (40,1,68,1,2), (40,1,69,15,3), (40,1,84,11,4), (40,1,95,1,3),
-    (41,1,0,1,3), (41,1,1,8,4), (41,1,9,17,3), (41,1,26,1,2), (41,1,27,1,1), (41,1,28,40,0),
-    (41,1,68,1,1), (41,1,69,1,2), (41,1,70,16,3), (41,1,86,9,4), (41,1,95,1,2), (42,1,0,1,2),
-    (42,1,1,4,4), (42,1,5,13,3), (42,1,18,8,2), (42,1,26,1,1), (42,1,27,42,0), (42,1,69,1,1),
-    (42,1,70,8,2), (42,1,78,13,3), (42,1,91,4,4), (42,1,95,1,2), (43,1,0,1,2), (43,1,1,2,4),
-    (43,1,3,8,3), (43,1,11,15,2), (43,1,26,44,0), (43,1,70,14,2), (43,1,84,9,3), (43,1,93,2,4),
-    (43,1,95,1,2), (44,1,0,1,2), (44,1,1,5,3), (44,1,6,19,2), (44,1,25,1,1), (44,1,26,44,0),
-    (44,1,70,1,1), (44,1,71,19,2), (44,1,90,5,3), (44,1,95,1,2), (45,1,0,25,2), (45,1,25,46,0),
-    (45,1,71,25,2), (46,1,0,24,2), (46,1,24,1,1), (46,1,25,46,0), (46,1,71,1,1), (46,1,72,24,2),
-    (47,2,0,24,2), (47,2,24,48,0), (47,2,72,24,2), (49,2,0,23,2), (49,2,23,50,1), (49,2,73,5,2),
-    (49,2,78,17,4), (49,2,95,1,2), (51,2,0,23,2), (51,2,23,50,0), (51,2,73,5,2), (51,2,78,17,4),
-    (51,2,95,1,2), (53,1,0,22,2), (53,1,22,52,1), (53,1,74,4,2), (53,1,78,17,4), (53,1,95,1,2),
-    (54,2,0,12,2), (54,2,12,12,4), (54,2,24,42,1), (54,2,66,29,4), (54,2,95,1,2), (56,2,0,12,2),
-    (56,2,12,12,4), (56,2,24,42,0), (56,2,66,29,4), (56,2,95,1,2), (58,2,0,12,2), (58,2,12,12,4),
-    (58,2,24,42,1), (58,2,66,29,4), (58,2,95,1,2), (60,1,0,1,2), (60,1,1,71,4), (60,1,72,13,2),
-    (60,1,85,10,4), (60,1,95,1,2), (61,3,0,1,2), (61,3,1,71,4), (61,3,72,1,7), (61,3,73,11,10),
-    (61,3,84,1,2), (61,3,85,10,4), (61,3,95,1,2), (64,2,0,1,2), (64,2,1,71,4), (64,2,72,1,7),
-    (64,2,73,11,10), (64,2,84,1,3), (64,2,85,10,4), (64,2,95,1,2), (66,1,0,1,2), (66,1,1,11,4),
-    (66,1,12,1,2), (66,1,13,24,3), (66,1,37,23,4), (66,1,60,1,2), (66,1,61,11,3), (66,1,72,1,7),
-    (66,1,73,11,10), (66,1,84,1,2), (66,1,85,10,3), (66,1,95,1,2), (67,1,0,1,2), (67,1,1,11,4),
-    (67,1,12,1,7), (67,1,13,23,11), (67,1,36,1,3), (67,1,37,23,4), (67,1,60,1,7), (67,1,61,11,11),
-    (67,1,72,1,7), (67,1,73,11,11), (67,1,84,1,7), (67,1,85,10,11), (67,1,95,1,6), (68,3,0,1,2),
-    (68,3,1,11,4), (68,3,12,1,7), (68,3,13,23,11), (68,3,36,1,3), (68,3,37,23,4), (68,3,60,1,7),
-    (68,3,61,11,11), (68,3,72,1,7), (68,3,73,11,11), (68,3,84,1,7), (68,3,85,10,11), (68,3,95,1,7),
-    (71,1,0,1,3), (71,1,1,11,4), (71,1,12,1,9), (71,1,13,23,11), (71,1,36,1,3), (71,1,37,23,4),
-    (71,1,60,1,9), (71,1,61,11,11), (71,1,72,1,9), (71,1,73,11,11), (71,1,84,1,9), (71,1,85,10,11),
-    (71,1,95,1,7), (72,1,0,1,3), (72,1,1,11,6), (72,1,12,1,9), (72,1,13,23,12), (72,1,36,1,5),
-    (72,1,37,23,6), (72,1,60,1,9), (72,1,61,11,12), (72,1,72,1,9), (72,1,73,11,12), (72,1,84,1,9),
-    (72,1,85,10,12), (72,1,95,1,7), (73,1,0,1,7), (73,1,1,11,12), (73,1,12,1,9), (73,1,13,23,12),
-    (73,1,36,1,9), (73,1,37,23,12), (73,1,60,1,9), (73,1,61,11,12), (73,1,72,1,9), (73,1,73,11,12),
-    (73,1,84,1,9), (73,1,85,10,12), (73,1,95,1,7), (74,1,0,1,7), (74,1,1,11,13), (74,1,12,1,9),
-    (74,1,13,23,13), (74,1,36,1,9), (74,1,37,23,13), (74,1,60,1,9), (74,1,61,11,13), (74,1,72,1,9),
-    (74,1,73,11,13), (74,1,84,1,9), (74,1,85,10,13), (74,1,95,1,7), (75,1,0,1,7), (75,1,1,11,13),
-    (75,1,12,1,10), (75,1,13,23,13), (75,1,36,1,10), (75,1,37,23,13), (75,1,60,1,10), (75,1,61,11,13),
-    (75,1,72,1,10), (75,1,73,11,13), (75,1,84,1,10), (75,1,85,10,13), (75,1,95,1,7), (76,1,0,1,7),
-    (76,1,1,1,13), (76,1,2,2,14), (76,1,4,1,13), (76,1,5,2,14), (76,1,7,1,13), (76,1,8,2,14),
-    (76,1,10,1,13), (76,1,11,1,14), (76,1,12,1,10), (76,1,13,1,13), (76,1,14,2,14), (76,1,16,1,13),
-    (76,1,17,2,14), (76,1,19,1,13), (76,1,20,2,14), (76,1,22,1,13), (76,1,23,2,14), (76,1,25,1,13),
-    (76,1,26,2,14), (76,1,28,1,13), (76,1,29,2,14), (76,1,31,1,13), (76,1,32,2,14), (76,1,34,1,13),
-    (76,1,35,1,14), (76,1,36,1,10), (76,1,37,1,13), (76,1,38,2,14), (76,1,40,1,13), (76,1,41,2,14),
-    (76,1,43,1,13), (76,1,44,2,14), (76,1,46,1,13), (76,1,47,2,14), (76,1,49,1,13), (76,1,50,2,14),
-    (76,1,52,1,13), (76,1,53,2,14), (76,1,55,1,13), (76,1,56,2,14), (76,1,58,1,13), (76,1,59,1,14),
-    (76,1,60,1,10), (76,1,61,1,13), (76,1,62,2,14), (76,1,64,1,13), (76,1,65,2,14), (76,1,67,1,13),
-    (76,1,68,2,14), (76,1,70,1,13), (76,1,71,1,14), (76,1,72,1,10), (76,1,73,1,13), (76,1,74,2,14),
-    (76,1,76,1,13), (76,1,77,2,14), (76,1,79,1,13), (76,1,80,2,14), (76,1,82,1,13), (76,1,83,1,14),
-    (76,1,84,1,10), (76,1,85,1,13), (76,1,86,2,14), (76,1,88,1,13), (76,1,89,2,14), (76,1,91,1,13),
-    (76,1,92,2,14), (76,1,94,1,13), (76,1,95,1,7), (77,2,0,1,6), (77,2,1,11,14), (77,2,12,1,11),
-    (77,2,13,23,14), (77,2,36,1,11), (77,2,37,23,14), (77,2,60,1,11), (77,2,61,11,14), (77,2,72,1,11),
-    (77,2,73,11,14), (77,2,84,1,11), (77,2,85,10,14), (77,2,95,1,6), (79,1,0,1,6), (79,1,1,1,13),
-    (79,1,2,10,14), (79,1,12,1,11), (79,1,13,23,14), (79,1,36,1,11), (79,1,37,23,14), (79,1,60,1,11),
-    (79,1,61,11,14), (79,1,72,1,11), (79,1,73,11,14), (79,1,84,1,11), (79,1,85,9,14), (79,1,94,1,13),
-    (79,1,95,1,6), (80,1,1,1,11), (80,1,2,1,14), (80,1,3,1,15), (80,1,4,2,14), (80,1,6,1,15),
-    (80,1,7,2,14), (80,1,9,1,15), (80,1,10,2,14), (80,1,12,1,11), (80,1,13,2,14), (80,1,15,1,15),
-    (80,1,16,2,14), (80,1,18,1,15), (80,1,19,2,14), (80,1,21,1,15), (80,1,22,2,14), (80,1,24,1,15),
-    (80,1,25,2,14), (80,1,27,1,15), (80,1,28,2,14), (80,1,30,1,15), (80,1,31,2,14), (80,1,33,1,15),
-    (80,1,34,2,14), (80,1,36,1,11), (80,1,37,2,14), (80,1,39,1,15), (80,1,40,2,14), (80,1,42,1,15),
-    (80,1,43,2,14), (80,1,45,1,15), (80,1,46,2,14), (80,1,48,1,15), (80,1,49,2,14), (80,1,51,1,15),
-    (80,1,52,2,14), (80,1,54,1,15), (80,1,55,2,14), (80,1,57,1,15), (80,1,58,2,14), (80,1,60,1,11),
-    (80,1,61,2,14), (80,1,63,1,15), (80,1,64,2,14), (80,1,66,1,15), (80,1,67,2,14), (80,1,69,1,15),
-    (80,1,70,2,14), (80,1,72,1,11), (80,1,73,2,14), (80,1,75,1,15), (80,1,76,2,14), (80,1,78,1,15),
-    (80,1,79,2,14), (80,1,81,1,15), (80,1,82,2,14), (80,1,84,1,11), (80,1,85,2,14), (80,1,87,1,15),
-    (80,1,88,2,14), (80,1,90,1,15), (80,1,91,2,14), (80,1,93,1,15), (80,1,94,1,11), (81,1,1,1,7),
-    (81,1,2,10,15), (81,1,12,1,11), (81,1,13,23,15), (81,1,36,1,11), (81,1,37,23,15), (81,1,60,1,11),
-    (81,1,61,11,15), (81,1,72,1,11), (81,1,73,11,15), (81,1,84,1,11), (81,1,85,9,15), (81,1,94,1,7),
-    (82,1,1,1,6), (82,1,2,1,13), (82,1,3,9,15), (82,1,12,1,11), (82,1,13,23,15), (82,1,36,1,11),
-    (82,1,37,23,15), (82,1,60,1,11), (82,1,61,11,15), (82,1,72,1,11), (82,1,73,11,15), (82,1,84,1,11),
-    (82,1,85,8,15), (82,1,93,1,13), (82,1,94,1,6), (83,1,2,1,11), (83,1,3,9,15), (83,1,12,1,11),
-    (83,1,13,23,15), (83,1,36,1,11), (83,1,37,23,15), (83,1,60,1,11), (83,1,61,11,15), (83,1,72,1,11),
-    (83,1,73,11,15), (83,1,84,1,11), (83,1,85,8,15), (83,1,93,1,11), (84,1,2,1,5), (84,1,3,90,11),
-    (84,1,93,1,5), (85,1,3,1,11), (85,1,4,8,15), (85,1,12,1,11), (85,1,13,23,15), (85,1,36,1,11),
-    (85,1,37,23,15), (85,1,60,1,11), (85,1,61,11,15), (85,1,72,1,11), (85,1,73,11,15), (85,1,84,1,11),
-    (85,1,85,7,15), (85,1,92,1,11), (86,1,3,1,6), (86,1,4,1,14), (86,1,5,7,16), (86,1,12,1,11),
-    (86,1,13,23,16), (86,1,36,1,11), (86,1,37,23,16), (86,1,60,1,11), (86,1,61,11,16), (86,1,72,1,11),
-    (86,1,73,11,16), (86,1,84,1,11), (86,1,85,6,16), (86,1,91,1,14), (86,1,92,1,6), (87,1,4,1,7),
-    (87,1,5,1,15), (87,1,6,6,16), (87,1,12,1,11), (87,1,13,23,16), (87,1,36,1,11), (87,1,37,23,16),
-    (87,1,60,1,11), (87,1,61,11,16), (87,1,72,1,11), (87,1,73,11,16), (87,1,84,1,11), (87,1,85,5,16),
-    (87,1,90,1,15), (87,1,91,1,7), (88,1,5,1,7), (88,1,6,6,16), (88,1,12,1,11), (88,1,13,23,16),
-    (88,1,36,1,11), (88,1,37,23,16), (88,1,60,1,11), (88,1,61,11,16), (88,1,72,1,11), (88,1,73,11,16),
-    (88,1,84,1,11), (88,1,85,5,16), (88,1,90,1,7), (89,1,6,1,11), (89,1,7,5,16), (89,1,12,1,11),
-    (89,1,13,23,16), (89,1,36,1,11), (89,1,37,23,16), (89,1,60,1,11), (89,1,61,11,16), (89,1,72,1,11),
-    (89,1,73,11,16), (89,1,84,1,11), (89,1,85,4,16), (89,1,89,1,11), (90,1,7,1,7), (90,1,8,1,15),
-    (90,1,9,3,16), (90,1,12,1,13), (90,1,13,23,16), (90,1,36,1,13), (90,1,37,23,16), (90,1,60,1,13),
-    (90,1,61,11,16), (90,1,72,1,13), (90,1,73,11,16), (90,1,84,1,13), (90,1,85,2,16), (90,1,87,1,15),
-    (90,1,88,1,7), (91,1,8,1,7), (91,1,9,1,15), (91,1,10,2,16), (91,1,12,1,13), (91,1,13,23,16),
-    (91,1,36,1,13), (91,1,37,23,16), (91,1,60,1,13), (91,1,61,11,16), (91,1,72,1,13), (91,1,73,11,16),
-    (91,1,84,1,13), (91,1,85,1,16), (91,1,86,1,15), (91,1,87,1,7), (92,1,9,1,6), (92,1,10,1,11),
-    (92,1,11,1,16), (92,1,12,1,14), (92,1,13,23,16), (92,1,36,1,14), (92,1,37,23,16), (92,1,60,1,14),
-    (92,1,61,11,16), (92,1,72,1,14), (92,1,73,11,16), (92,1,84,2,11), (92,1,86,1,6), (93,1,11,1,6),
-    (93,1,12,1,11), (93,1,13,23,16), (93,1,36,1,14), (93,1,37,23,16), (93,1,60,1,14), (93,1,61,11,16),
-    (93,1,72,1,14), (93,1,73,10,16), (93,1,83,1,11), (93,1,84,1,6), (94,1,13,1,6), (94,1,14,1,11),
-    (94,1,15,1,14), (94,1,16,20,16), (94,1,36,1,14), (94,1,37,23,16), (94,1,60,1,14), (94,1,61,11,16),
-    (94,1,72,1,14), (94,1,73,7,16), (94,1,80,1,14), (94,1,81,1,11), (94,1,82,1,6), (95,1,16,2,7),
-    (95,1,18,18,11), (95,1,36,1,7), (95,1,37,23,11), (95,1,60,1,7), (95,1,61,11,11), (95,1,72,1,7),
-    (95,1,73,5,11), (95,1,78,2,7),
-];
-
+/// Whether a point in a unit icon square is inside the icon's shape. The brand mark no longer
+/// comes through here: `Ui::icon` draws Vortex's block in its own colours.
 fn icon_hit(icon: Icon, u: f32, v: f32) -> bool {
     match icon {
-        Icon::HorizonLogo => {
-            // Volt+ "V+" mark: bold V on the left, crisp + on the right.
-            let v_left = seg_dist(u, v, 0.14, 0.24, 0.34, 0.78) <= 0.085;
-            let v_right = seg_dist(u, v, 0.34, 0.78, 0.54, 0.24) <= 0.085;
-            let plus_h = seg_dist(u, v, 0.60, 0.50, 0.88, 0.50) <= 0.075;
-            let plus_v = seg_dist(u, v, 0.74, 0.36, 0.74, 0.64) <= 0.075;
-            v_left || v_right || plus_h || plus_v
-        }
+        Icon::HorizonLogo => false,
         Icon::ChevronDown => {
             seg_dist(u, v, 0.24, 0.38, 0.50, 0.64) <= 0.075
                 || seg_dist(u, v, 0.50, 0.64, 0.76, 0.38) <= 0.075
@@ -1561,6 +1381,12 @@ impl<'a> Ui<'a> {
         if color >> 24 == 0 || size <= 0.0 {
             return;
         }
+        // The brand mark is Vortex's own block, in its colours, not a tinted vector glyph.
+        if icon == Icon::HorizonLogo {
+            let (dy, alpha) = self.stagger_transform(x, y, size, size);
+            vortex_block(self, x, y + dy, size, alpha);
+            return;
+        }
         let (dy, alpha) = self.stagger_transform(x, y, size, size);
         let y = y + dy;
         let color = if alpha < 0.999 {
@@ -1657,39 +1483,143 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// Draw the colour Horizon sunset logo at `(x, y)` in `size x size` dp.
+    /// Draws Vortex's V (the brand sheet's varsity letter) centred at `(cx, cy)`, `size` across.
+    pub fn vortex_logo(&mut self, cx: f32, cy: f32, size: f32, alpha: f32) {
+        vortex_v(self, cx, cy, size, alpha);
+    }
+
+    /// Vortex's brand mark: the varsity V, `size` square at `(x, y)`. Every place the launcher
+    /// shows the brand goes through here or `draw_vortex_mark`, so the old grass block cannot
+    /// come back on a menu.
     pub fn horizon_logo(&mut self, x: f32, y: f32, size: f32) {
-        self.draw_horizon_logo_art(x, y, size, 1.0, 1.0);
+        vortex_v(self, x + size * 0.5, y + size * 0.5, size, 1.0);
+    }
+
+    /// Draw Vortex's grass block at `(x, y)` in `size x size` dp: the instance icon's art, the
+    /// one place the old tile is still the mark.
+    pub fn grass_block(&mut self, x: f32, y: f32, size: f32) {
+        vortex_block(self, x, y, size, 1.0);
     }
 
     /// Draws the pixel-art Horizon sunset logo. `reveal` (0..1) uncovers it from the
     /// bottom row up; `alpha` fades the whole mark.
-    pub fn draw_horizon_logo_art(&mut self, x: f32, y: f32, size: f32, alpha: f32, reveal: f32) {
-        let a = alpha.clamp(0.0, 1.0);
-        if a <= 0.01 || size <= 1.0 {
-            return;
-        }
-        let n = HORIZON_LOGO_GRID;
-        let cell = size / n as f32;
-        let first_row = ((1.0 - reveal.clamp(0.0, 1.0)) * n as f32) as u32;
-        for &(r0, rc, c0, cc, pal) in HORIZON_LOGO_RUNS.iter() {
-            let row_end = r0 as u32 + rc as u32;
-            if row_end <= first_row {
-                continue;
-            }
-            let row_start = (r0 as u32).max(first_row);
-            let col_end = c0 as u32 + cc as u32;
-            let x0 = x + c0 as f32 * cell;
-            let x1 = x + col_end as f32 * cell;
-            let y0 = y + row_start as f32 * cell;
-            let y1 = y + row_end as f32 * cell;
-            let rgb = HORIZON_LOGO_PALETTE[pal as usize];
-            self.fill(x0, y0, x1 - x0, y1 - y0, color::with_alpha(color::hex(rgb, 255), a));
-        }
+    /// Vortex's block, `size` square at `x`, `y`: the launcher's icons and the intro's mark, drawn
+    /// from the same 16 × 16 tile (`GRASS_V_PLUS`) in whole texels.
+    pub fn draw_vortex_mark(&mut self, x: f32, y: f32, size: f32, alpha: f32) {
+        // The brand mark is the V; the 16 × 16 grass tile remains only as `grass_block`, for the
+        // instance icon that sits on the user's own grass texture.
+        vortex_v(self, x + size * 0.5, y + size * 0.5, size, alpha);
     }
 
-    /// The account's real head as a flat 8x8 skin face (no 3D build), so the
-    /// header paints it in the same frame: prepared skin, cached skin, Steve.
+    /// The launcher's one chrome surface: a translucent dark plate with a hairline top light and
+    /// a 1 px edge, so a page, a dock or a header floats over the scene instead of punching a
+    /// hole in it. `lift` (0..1) raises it a step for the thing in front; `radius` in dp.
+    pub fn glass(&mut self, rect: [f32; 4], radius: f32, lift: f32) {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        if w <= 1.0 || h <= 1.0 {
+            return;
+        }
+        let lift = lift.clamp(0.0, 1.0);
+        // The plate is the theme's own surface, so the user's opacity setting still applies and a
+        // light theme stays light; `lift` steps it up to the brighter tone for the thing in front.
+        let base = if lift > 0.5 { theme.surface_bright } else { theme.surface };
+        self.rounded(x, y, w, h, radius, base);
+        // The edge: brighter along the top, the theme's stroke all round.
+        self.stroke_rounded(x, y, w, h, radius, 1.0,
+            color::with_alpha(theme.border_strong, if theme.is_light { 0.55 } else { 0.42 }));
+        // The hairline stops where the corners begin, so it never cuts across a curve.
+        self.fill(x + radius, y, (w - radius * 2.0).max(1.0), 1.0,
+            color::with_alpha(0xffffff, if theme.is_light { 0.35 } else { 0.10 }));
+    }
+
+    /// A short accent rule under a page title, the launcher's mark of the open section.
+    pub fn accent_rule(&mut self, x: f32, y: f32, w: f32) {
+        let theme = active_theme();
+        self.rounded(x, y, w, 3.0, 1.5, theme.accent);
+        self.rounded(x + w * 0.34, y, w * 0.10, 3.0, 1.5,
+            color::with_alpha(0xffffff, 0.55));
+    }
+
+    /// A small status chip: the accent at low alpha behind the accent's own text. `strong` fills
+    /// it for the state that matters (an install running, a build active).
+    pub fn chip(&mut self, rect: [f32; 4], label: &str, strong: bool) {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        let r = h * 0.5;
+        self.rounded(x, y, w, h, r, if strong {
+            theme.accent
+        } else {
+            color::with_alpha(theme.accent, if theme.is_light { 0.16 } else { 0.22 })
+        });
+        let pad = (h * 0.42).max(6.0);
+        let size = (h * 0.42).clamp(8.5, 11.0);
+        let fitted = self.fit_text(Face::SemiBold, size, label, (w - pad * 2.0).max(8.0));
+        let tw = self.measure(Face::SemiBold, size, &fitted);
+        self.text(Face::SemiBold, size,
+            x + ((w - tw) * 0.5).max(pad * 0.5),
+            y + ((h - size * 1.45) * 0.5).max(1.0),
+            if strong { theme.on_accent } else { theme.text_primary }, &fitted);
+    }
+
+    /// A button in the launcher's one idiom: capsule, leading icon, centred label. `tone` picks
+    /// the weight — `1` is the main action (accent fill), `0` a quiet outline — and `alpha` fades
+    /// the whole thing for a disabled state. Returns the rect it actually drew, for the hit area.
+    pub fn button_pill(
+        &mut self,
+        rect: [f32; 4],
+        icon: Option<Icon>,
+        label: &str,
+        tone: f32,
+        alpha: f32,
+    ) -> [f32; 4] {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        let alpha = alpha.clamp(0.0, 1.0);
+        let r = (h * 0.5).min(14.0);
+        let strong = tone >= 0.5;
+        if strong {
+            self.stroke_rounded(x, y, w, h, r, 1.0,
+                color::with_alpha(0xffffff, 0.14 * alpha));
+            self.rounded(x, y, w, h, r, color::with_alpha(theme.accent, alpha));
+        } else {
+            self.rounded(x, y, w, h, r, color::with_alpha(theme.text_primary, 0.06 * alpha));
+            self.stroke_rounded(x, y, w, h, r, 1.0, color::with_alpha(theme.border, alpha));
+        }
+        let fg = if strong { theme.on_accent } else { theme.text_primary };
+        let fg = color::with_alpha(fg, alpha);
+        let pad = (w * 0.06).clamp(8.0, 14.0);
+        let size = (h * 0.38).clamp(11.0, 14.5);
+        let ic = (size * 1.05).clamp(12.0, 17.0);
+        let icon_gap = if icon.is_some() { ic + 7.0 } else { 0.0 };
+        let avail = (w - pad * 2.0 - icon_gap).max(20.0);
+        let fitted = self.fit_text(Face::SemiBold, size, label, avail);
+        let tw = self.measure(Face::SemiBold, size, &fitted);
+        let total = icon_gap + tw;
+        let sx = x + ((w - total) * 0.5).max(pad);
+        if let Some(icon) = icon {
+            self.icon(icon, sx, y + (h - ic) * 0.5, ic, fg);
+        }
+        self.text(Face::SemiBold, size, sx + icon_gap,
+            y + ((h - size * 1.45) * 0.5).max(1.0), fg, &fitted);
+        rect
+    }
+
+    /// The main action: a filled pill in the accent with a lighter top edge, so Play and Install
+    /// read as the one thing to press on the screen.
+    pub fn primary_pill(&mut self, rect: [f32; 4], radius: f32) {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        self.rounded(x, y, w, h, radius, theme.accent);
+        // The light sits on the top half only, inset and rounded so it follows the capsule.
+        let band_h = (h * 0.46).max(2.0);
+        if w > 6.0 && band_h < h - 2.0 {
+            self.rounded(x + 1.5, y + 1.0, (w - 3.0).max(2.0), band_h,
+                (band_h * 0.45).min(radius), color::with_alpha(0xffffff, 0.12));
+        }
+        self.stroke_rounded(x, y, w, h, radius, 1.0, color::with_alpha(0xffffff, 0.14));
+    }
+
     pub fn avatar_head_2d(&mut self, x: f32, y: f32, size: f32, player_name: &str) {
         let theme = active_theme();
         let radius = size * 0.30;
@@ -1973,9 +1903,10 @@ impl<'a> Ui<'a> {
         ui.measure(face, size, text)
     }
 
-    /// Material 2026 (M3 Expressive) Connected Button Group Segment:
-    /// Renders segment `index` of `count` inside a connected button group with shape-morphing
-    /// inner/outer corners and a checkmark icon on the active segment.
+    /// A segmented control, the launcher's one tab shape: an inset track with a filled thumb that
+    /// carries the open segment. `rect` is the whole control; `index` picks the cell. The thumb is inset from the track on every side, so the control
+    /// reads as a switch rather than as two abutting rectangles, and the group's outer corners are
+    /// capsules like every other control.
     #[allow(clippy::too_many_arguments)]
     pub fn m3_connected_segment(
         &mut self,
@@ -1987,79 +1918,48 @@ impl<'a> Ui<'a> {
         icon: Option<Icon>,
     ) {
         let theme = active_theme();
-        let [x, y, w, h] = rect;
-        let outer_r = (h * 0.24).clamp(7.0, 9.0);
-        let inner_r = if active { 6.0 } else { 4.0 };
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_bright
-        };
-        let fg = if active {
-            theme.on_accent
-        } else {
-            theme.text_primary
-        };
-        self.rounded(x, y, w, h, inner_r, bg);
+        // `rect` is the whole control; each segment owns an equal cell of it.
+        let [gx, y, gw, h] = rect;
+        let w = (gw / count.max(1) as f32).max(1.0);
+        let x = gx + index as f32 * w;
+        let track_r = h * 0.5;
+        let inset = (h * 0.11).clamp(2.0, 4.0);
+        // The track is drawn once by its first segment and spans the whole group.
         if index == 0 {
-            self.rounded(x, y, (w * 0.45).max(outer_r * 2.0), h, outer_r, bg);
+            self.rounded(gx, y, gw, h, track_r, theme.surface_dim);
+            self.stroke_rounded(gx, y, gw, h, track_r, 1.0, theme.border);
         }
-        if index + 1 == count {
-            let cap_w = (w * 0.45).max(outer_r * 2.0);
-            self.rounded(x + w - cap_w, y, cap_w, h, outer_r, bg);
+        let thumb_h = (h - inset * 2.0).max(4.0);
+        if active {
+            let tx = x + inset;
+            self.rounded(tx, y + inset, (w - inset * 2.0).max(4.0), thumb_h, thumb_h * 0.5,
+                theme.accent);
+            let band = (thumb_h * 0.46).max(2.0);
+            if w - inset * 2.0 > 6.0 {
+                self.rounded(tx + 1.5, y + inset + 1.0, (w - inset * 2.0 - 3.0).max(2.0), band,
+                    (band * 0.45).min(thumb_h * 0.5), color::with_alpha(0xffffff, 0.16));
+            }
+        } else if index > 0 {
+            // A hairline between two quiet segments keeps the cells legible without boxing them.
+            self.fill(x, y + h * 0.32, 1.0, h * 0.36, theme.border);
         }
-        self.border(
-            x,
-            y,
-            w,
-            h,
-            if index == 0 || index + 1 == count {
-                outer_r
-            } else {
-                inner_r
-            },
-            if active { theme.accent } else { theme.border },
-        );
 
-        let lead_ic = if active {
-            Some(icon.unwrap_or(Icon::Check))
-        } else {
-            icon
-        };
-        let font = if h <= 30.0 { 11.8 } else { 12.8 };
+        let fg = if active { theme.on_accent } else { theme.text_muted };
+        let face = if active { Face::SemiBold } else { Face::Medium };
+        let lead_ic = if active { Some(icon.unwrap_or(Icon::Check)) } else { icon };
+        let font = if h <= 30.0 { 11.6 } else { 12.6 };
         if let Some(ic) = lead_ic {
-            let ic_s = (h * 0.40).clamp(11.0, 14.0);
-            let avail = (w - ic_s - 18.0).max(16.0);
-            let fitted = self.fit_text(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                label,
-                avail,
-            );
-            let tw = self.measure(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                &fitted,
-            );
+            let ic_s = (h * 0.38).clamp(11.0, 14.0);
+            let avail = (w - ic_s - 16.0).max(14.0);
+            let fitted = self.fit_text(face, font, label, avail);
+            let tw = self.measure(face, font, &fitted);
             let tot = ic_s + 5.0 + tw;
             let sx = x + ((w - tot) * 0.5).max(6.0);
             self.icon(ic, sx, y + (h - ic_s) * 0.5, ic_s, fg);
-            self.text(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                sx + ic_s + 5.0,
-                y + ((h - font * 1.45) * 0.5).max(1.5),
-                fg,
-                &fitted,
-            );
+            self.text(face, font, sx + ic_s + 5.0,
+                y + ((h - font * 1.45) * 0.5).max(1.0), fg, &fitted);
         } else {
-            self.centered_fit(
-                if active { Face::SemiBold } else { Face::Medium },
-                font,
-                [x + 6.0, y, (w - 12.0).max(8.0), h],
-                fg,
-                label,
-            );
+            self.centered_fit(face, font, [x + 6.0, y, (w - 12.0).max(8.0), h], fg, label);
         }
     }
 
@@ -2075,17 +1975,13 @@ impl<'a> Ui<'a> {
     ) {
         let theme = active_theme();
         let [x, y, w, h] = rect;
-        let rad = if selected { 6.0 } else { 8.0 };
+        let rad = h * 0.5;
         let bg = if selected {
-            theme.surface_selected
-        } else {
-            theme.surface_dim
-        };
-        let border_col = if selected {
             theme.accent
         } else {
-            theme.border
+            color::with_alpha(theme.text_primary, 0.06)
         };
+        let border_col = if selected { theme.accent } else { theme.border };
         self.rounded(x, y, w, h, rad, bg);
         self.border(x, y, w, h, rad, border_col);
 
@@ -2096,9 +1992,9 @@ impl<'a> Ui<'a> {
         };
         let font = if h <= 26.0 { 10.5 } else { 11.5 };
         let fg = if selected {
-            theme.accent
+            theme.on_accent
         } else {
-            theme.text_primary
+            theme.text_muted
         };
         if let Some(ic) = show_ic {
             let ic_s = (h * 0.42).clamp(10.0, 13.0);
@@ -2107,13 +2003,13 @@ impl<'a> Ui<'a> {
             let tw = self.measure(Face::SemiBold, font, &fitted);
             let tot = ic_s + 4.5 + tw;
             let sx = x + ((w - tot) * 0.5).max(5.0);
-            self.icon(ic, sx, y + (h - ic_s) * 0.5, ic_s, theme.accent);
+            self.icon(ic, sx, y + (h - ic_s) * 0.5, ic_s, fg);
             self.text(
                 Face::SemiBold,
                 font,
                 sx + ic_s + 4.5,
                 y + ((h - font * 1.45) * 0.5).max(1.0),
-                if selected { theme.text_primary } else { fg },
+                fg,
                 &fitted,
             );
         } else {
@@ -2339,12 +2235,13 @@ impl<'a> Ui<'a> {
         let by = y + slide;
 
         let accent_c = if is_error { theme.danger } else { theme.accent };
+        // A capsule that matches the rest of the chrome, with the state colour on the left edge.
         self.rounded(
             x,
             by,
             bar_w,
             h,
-            8.0,
+            h * 0.5,
             color::with_alpha(theme.surface_bright, 0.96 * alpha),
         );
         self.border(
@@ -2352,8 +2249,8 @@ impl<'a> Ui<'a> {
             by,
             bar_w,
             h,
-            8.0,
-            color::with_alpha(accent_c, 0.78 * alpha),
+            h * 0.5,
+            color::with_alpha(theme.border_strong, 0.55 * alpha),
         );
         self.rounded(
             x + 4.0,
@@ -3690,10 +3587,10 @@ impl<'a> Ui<'a> {
         );
     }
 
-    // ---- the launcher's components & animated Horizon intro ----
+    // ---- the launcher's components & the animated Vortex intro ----
 
-    /// Draws the Horizon sunset logo centered at `(cx, cy)` in `size x size` dp: the scene
-    /// builds up from the skyline to the sun, with a soft warm glow ring behind it.
+    /// Draws Vortex's block (the grass block with the V+ on it) centred at `(cx, cy)` in
+    /// `size x size` dp, popping into a soft violet halo as it arrives.
     pub fn draw_animated_horizon_mark(
         &mut self,
         cx: f32,
@@ -3706,16 +3603,16 @@ impl<'a> Ui<'a> {
         if a <= 0.01 || size <= 4.0 {
             return;
         }
-        let glow = 0xFFB36B_u32;
         let ring_t = motion::ease_out_cubic((elapsed / 0.55).clamp(0.0, 1.0));
         let ring_r = size * (0.56 + 0.08 * ring_t);
+        let accent = active_theme().accent;
         self.rounded(
             cx - ring_r,
             cy - ring_r,
             ring_r * 2.0,
             ring_r * 2.0,
             ring_r * 0.36,
-            color::with_alpha(color::hex(glow, 255), 0.14 * ring_t * a),
+            color::with_alpha(accent, 0.14 * ring_t * a),
         );
         self.stroke_rounded(
             cx - ring_r,
@@ -3724,17 +3621,16 @@ impl<'a> Ui<'a> {
             ring_r * 2.0,
             ring_r * 0.36,
             1.5,
-            color::with_alpha(color::hex(glow, 255), 0.38 * ring_t * a),
+            color::with_alpha(accent, 0.38 * ring_t * a),
         );
 
         let pop = motion::ease_out_quint((elapsed / 0.50).clamp(0.0, 1.0));
-        let reveal = motion::ease_out_cubic((elapsed / 0.85).clamp(0.0, 1.0));
-        let logo = size * (0.88 + 0.12 * pop);
-        self.draw_horizon_logo_art(cx - logo * 0.5, cy - logo * 0.5, logo, a, reveal);
+        let side = size * (0.88 + 0.12 * pop);
+        vortex_v(self, cx, cy, side, a);
     }
 
-    /// Renders a clean, modern, minimal animated Horizon intro screen centered on the
-    /// procedural Horizon `H` logo with real initialization progress and smooth cross-dissolve.
+    /// Renders the Vortex intro: the block in its halo, VORTEX and V+ VORTEX STUDIO under it, and
+    /// the launcher's real initialization progress, dissolving as the launcher takes over.
     pub fn draw_horizon_intro(&mut self, elapsed: f32, loading_progress: f32, status_text: &str) {
         let real_prog = loading_progress.clamp(0.0, 1.0);
         let dissolve = if real_prog >= 0.999 && elapsed > 1.15 {
@@ -3756,44 +3652,47 @@ impl<'a> Ui<'a> {
         );
 
         let cx = w * 0.5;
-        let cy = (h * 0.37).clamp(110.0, h - 150.0);
-        let mark_size = (h * 0.19).clamp(64.0, 88.0);
-        self.draw_animated_horizon_mark(cx, cy, mark_size, elapsed, dissolve);
+        let cy = (h * 0.34).clamp(96.0, h - 160.0);
+        let mark = (h * 0.20).clamp(72.0, 128.0);
+        let halo = (mark * 0.75 * motion::ease_out_cubic((elapsed / 0.55).clamp(0.0, 1.0)))
+            .max(1.0) as i32;
+        for k in 1..=10 {
+            let r = halo as f32 * (k as f32 / 10.0);
+            let a = 0.016 * k as f32 * dissolve;
+            self.rounded(cx - r, cy - r, r * 2.0, r * 2.0, r * 0.5, color::with_alpha(theme.accent, a));
+        }
+        let pop = motion::ease_out_quint((elapsed / 0.70).clamp(0.0, 1.0));
+        let side = mark * (0.90 + 0.10 * pop);
+        vortex_v(self, cx, cy, side, dissolve * pop.max(0.05));
 
         let title_t =
-            motion::ease_out_cubic(((elapsed - 0.18).max(0.0) / 0.42).clamp(0.0, 1.0)) * dissolve;
+            motion::ease_out_cubic(((elapsed - 0.45).max(0.0) / 0.45).clamp(0.0, 1.0)) * dissolve;
         if title_t > 0.02 {
             let slide = (1.0 - title_t) * 8.0;
-            let title_y = cy + mark_size * 0.68 + slide;
+            let name_h = (mark * 0.42).clamp(26.0, 44.0);
+            let name_y = cy + side * 0.5 + 18.0 + slide;
+            vortex_text(self, cx, name_y, name_h, title_t);
+            let sub_y = name_y + name_h + 14.0;
             self.text_centered(
-                Face::SemiBold,
-                24.0,
-                cx,
-                title_y,
-                color::with_alpha(theme.text_primary, title_t),
-                "HORIZON",
-            );
-            let sub_y = title_y + 32.0;
-            self.text_centered(
-                Face::Medium,
-                11.5,
+                Face::Mono,
+                11.0,
                 cx,
                 sub_y,
-                color::with_alpha(theme.text_muted, title_t * 0.9),
-                "VOLT+ EDITION  •  ANDROID LAUNCHER",
+                color::with_alpha(theme.text_muted, title_t * 0.92),
+                "V+  VORTEX STUDIO",
             );
 
-            // Real initialization progress indicator
+            // What the launcher is doing, and how far along it is.
             let bar_w = (w * 0.34).clamp(180.0, 260.0);
-            let bar_h = 6.0;
+            let bar_h = 5.0;
             let bar_x = cx - bar_w * 0.5;
-            let bar_y = sub_y + 28.0;
+            let bar_y = sub_y + 26.0;
             self.rounded(
                 bar_x,
                 bar_y,
                 bar_w,
                 bar_h,
-                3.0,
+                2.5,
                 color::with_alpha(theme.surface_bright, title_t),
             );
             let fill_w = (bar_w * real_prog.max(0.05)).clamp(bar_h, bar_w);
@@ -3802,7 +3701,7 @@ impl<'a> Ui<'a> {
                 bar_y,
                 fill_w,
                 bar_h,
-                3.0,
+                2.5,
                 color::with_alpha(theme.accent, title_t),
             );
 
@@ -3853,73 +3752,255 @@ pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
     draw_boot_log(atlas, batch, logs);
 }
 
-/// The wordmark with its tagline, crisp vector H mark, and progress bar, centred.
+/// Vortex's block, texel by texel: the same 16 × 16 tile `launcher/src/instance_art.rs` bakes
+/// (`GRASS_V_PLUS`) and `design/night-screens/block.js` draws, as `0xrrggbb`.
+const VORTEX_TILE: [u32; 256] = [
+    0x85d660, 0x85d660, 0x51a533, 0x51a533,
+    0x6bc348, 0x6bc348, 0x85d660, 0x85d660,
+    0x6bc348, 0x6bc348, 0x51a533, 0x51a533,
+    0x6bc348, 0x6bc348, 0x51a533, 0x51a533,
+    0x85d660, 0x85d660, 0x51a533, 0x51a533,
+    0x6bc348, 0x6bc348, 0x85d660, 0x85d660,
+    0x6bc348, 0x6bc348, 0x51a533, 0x51a533,
+    0x6bc348, 0x6bc348, 0x51a533, 0x51a533,
+    0x51a533, 0x51a533, 0x67412c, 0x67412c,
+    0x51a533, 0x51a533, 0x3b8725, 0x3b8725,
+    0x51a533, 0x51a533, 0x6bc348, 0x6bc348,
+    0x67412c, 0x67412c, 0x6bc348, 0x6bc348,
+    0x51a533, 0x51a533, 0x67412c, 0x67412c,
+    0x51a533, 0x51a533, 0x3b8725, 0x3b8725,
+    0x51a533, 0x51a533, 0x6bc348, 0x6bc348,
+    0x67412c, 0x67412c, 0x6bc348, 0x6bc348,
+    0x67412c, 0x67412c, 0xf4f2ff, 0xf4f2ff,
+    0x67412c, 0x67412c, 0x67412c, 0xf4f2ff,
+    0xf4f2ff, 0x6bc348, 0x67412c, 0x67412c,
+    0xf4f2ff, 0xf4f2ff, 0x51a533, 0x51a533,
+    0x67412c, 0x67412c, 0xf4f2ff, 0xf4f2ff,
+    0x67412c, 0x67412c, 0x67412c, 0xf4f2ff,
+    0xf4f2ff, 0x6bc348, 0x67412c, 0xf4f2ff,
+    0xf4f2ff, 0xf4f2ff, 0xf4f2ff, 0xf4f2ff,
+    0x986746, 0x986746, 0x815538, 0xf4f2ff,
+    0xf4f2ff, 0x986746, 0xf4f2ff, 0xf4f2ff,
+    0x67412c, 0x67412c, 0x815538, 0xf4f2ff,
+    0xf4f2ff, 0xf4f2ff, 0xf4f2ff, 0xf4f2ff,
+    0x986746, 0x986746, 0x815538, 0xf4f2ff,
+    0xf4f2ff, 0x986746, 0xf4f2ff, 0xf4f2ff,
+    0x67412c, 0x67412c, 0x815538, 0x815538,
+    0xf4f2ff, 0xf4f2ff, 0x67412c, 0x67412c,
+    0x815538, 0x815538, 0x67412c, 0x67412c,
+    0xf4f2ff, 0xf4f2ff, 0xf4f2ff, 0x986746,
+    0x815538, 0x815538, 0xae7a53, 0xae7a53,
+    0xf4f2ff, 0xf4f2ff, 0x67412c, 0x67412c,
+    0x815538, 0x815538, 0x67412c, 0x67412c,
+    0xf4f2ff, 0xf4f2ff, 0xf4f2ff, 0x986746,
+    0x815538, 0x815538, 0xae7a53, 0xae7a53,
+    0x67412c, 0x67412c, 0x67412c, 0x67412c,
+    0xae7a53, 0xae7a53, 0x815538, 0x815538,
+    0x67412c, 0xf4f2ff, 0x67412c, 0x67412c,
+    0x99908b, 0x99908b, 0x82522e, 0x7f512f,
+    0x986746, 0x986746, 0x815538, 0x815538,
+    0xae7a53, 0xae7a53, 0x815538, 0x815538,
+    0x67412c, 0xf4f2ff, 0x67412c, 0x67412c,
+    0x99908b, 0x99908b, 0x7f512f, 0x7e502e,
+    0x986746, 0x986746, 0x815538, 0x815538,
+    0x825538, 0x825538, 0x986746, 0x986746,
+    0x67412c, 0x67412c, 0xae7a53, 0xae7a53,
+    0x986746, 0x986746, 0xae7a53, 0xae7a53,
+    0x825538, 0x825538, 0x986746, 0x986746,
+    0x815538, 0x815538, 0x986746, 0x986746,
+    0x67412c, 0x67412c, 0xae7a53, 0xae7a53,
+    0x986746, 0x986746, 0xae7a53, 0xae7a53,
+    0x815538, 0x815538, 0x986746, 0x986746,
+    0x67412c, 0x67412c, 0x815538, 0x815538,
+    0x99908b, 0x99908b, 0x815538, 0x815538,
+    0x815538, 0x815538, 0x986746, 0x986746,
+    0x67412c, 0x67412c, 0xae7a53, 0xae7a53,
+    0x67412c, 0x67412c, 0x815538, 0x815538,
+    0x99908b, 0x99908b, 0x815538, 0x815538,
+    0x815538, 0x815538, 0x986746, 0x986746,
+    0x67412c, 0x67412c, 0xae7a53, 0xae7a53,
+];
+
+/// Vortex's mark: the grass block with the V+ on it, `size` square at `x`, `y`.
+fn vortex_block(ui: &mut Ui, x: f32, y: f32, size: f32, alpha: f32) {
+    let texel = size / 16.0;
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.01 || texel <= 0.0 {
+        return;
+    }
+    for (i, colour) in VORTEX_TILE.iter().enumerate() {
+        let (tx, ty) = ((i % 16) as f32, (i / 16) as f32);
+        ui.fill(
+            x + tx * texel,
+            y + ty * texel,
+            texel.ceil(),
+            texel.ceil(),
+            color::with_alpha(color::hex(*colour, 255), a),
+        );
+    }
+}
+
+/// Vortex's V: the varsity letter of the brand sheet — the black letter with a light inset and a
+/// stroke around the whole silhouette. `size` across, centred on `(cx, cy)`.
+///
+/// The letter is drawn as row spans (three layers of the same silhouette, grown by the inset and
+/// the stroke) rather than as polygons: at 24 dp in the brand pill the spans stay crisp where an
+/// antialiased polygon turns to mush. The stroke takes the page's ink on a light theme, so the
+/// mark reads exactly as the sheet does, and the page's own light on the night, where a black
+/// stroke would vanish; the black letter and its white inset are the sheet's in both.
+fn vortex_v(ui: &mut Ui, cx: f32, cy: f32, size: f32, alpha: f32) {
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.01 || size <= 3.0 {
+        return;
+    }
+    let theme = active_theme();
+    let letter = if theme.is_light { 0x0b0a_12 } else { 0x0706_0b };
+    let inset = 0xf6f6_fa;
+    let stroke = if theme.is_light { letter } else { theme.text_primary };
+
+    // Weights of the sheet, as a share of the letter: a 2.2% stroke and a 2.6% white inset.
+    let line = size * 0.022;
+    let band = size * 0.026;
+    let row_h = (size / 96.0).max(0.9);
+
+    // The silhouette's rows, grown by `grow` on every side.
+    let mut layer = |grow: f32, colour: u32| {
+        let mut y = 0.0;
+        while y < size {
+            const INK_TOP: f32 = 0.037;
+            const INK_SPAN: f32 = 0.925;
+            let v0 = ((y / size) * INK_SPAN + INK_TOP).clamp(0.0, 1.0);
+            let v1 = (((y + row_h) / size) * INK_SPAN + INK_TOP).clamp(0.0, 1.0);
+            let (l0, l1) = (varsity_left(v0), varsity_left(v1));
+            let (r0, r1) = (varsity_right(v0), varsity_right(v1));
+            let px = cx - size * 0.5;
+            let py = cy - size * 0.5;
+            for (a0, a1) in [(l0, l1), (r0, r1)] {
+                let left = a0.0.min(a1.0) * size;
+                let right = a0.1.max(a1.1) * size;
+                ui.fill(
+                    px + left - grow,
+                    py + y - grow,
+                    (right - left) + grow * 2.0,
+                    row_h + grow * 2.0,
+                    color::with_alpha(colour, a),
+                );
+            }
+            y += row_h;
+        }
+    };
+    layer(line + band, stroke);
+    layer(band, inset);
+    layer(0.0, letter);
+}
+
+/// The varsity V's left bar at `v` (0..1 down the letter): where it starts and ends across.
+fn varsity_left(v: f32) -> (f32, f32) {
+    const SHOULDER: f32 = 0.258;
+    const FOOT: f32 = 0.960;
+    if v <= SHOULDER {
+        (0.015, 0.429)
+    } else {
+        let t = ((v - SHOULDER) / (FOOT - SHOULDER)).clamp(0.0, 1.0);
+        (0.015 + 0.355 * t, 0.429 + 0.139 * t)
+    }
+}
+
+/// The same for the right bar.
+fn varsity_right(v: f32) -> (f32, f32) {
+    const SHOULDER: f32 = 0.258;
+    const FOOT: f32 = 0.960;
+    if v <= SHOULDER {
+        (0.587, 0.985)
+    } else {
+        let t = ((v - SHOULDER) / (FOOT - SHOULDER)).clamp(0.0, 1.0);
+        (0.507 - 0.503 * t, 0.985 - 0.096 * t)
+    }
+}
+
+/// "VORTEX" in a 5 × 5 pixel face, as `design/night-screens/wordmark.js` and the intro draw it:
+/// five units a letter, one between, the whole name 35 wide, centred on `cx`.
+fn vortex_text(ui: &mut Ui, cx: f32, y: f32, height: f32, alpha: f32) {
+    const GLYPHS: [(&str, [&str; 5]); 6] = [
+        ("V", ["10001", "10001", "01010", "01010", "00100"]),
+        ("O", ["01110", "10001", "10001", "10001", "01110"]),
+        ("R", ["11110", "10001", "11110", "10100", "10010"]),
+        ("T", ["11111", "00100", "00100", "00100", "00100"]),
+        ("E", ["11111", "10000", "11110", "10000", "11111"]),
+        ("X", ["10001", "01010", "00100", "01010", "10001"]),
+    ];
+    let texel = height / 5.0;
+    if texel <= 0.0 || alpha <= 0.01 {
+        return;
+    }
+    let width = 35.0 * texel;
+    let mut pen = cx - width * 0.5;
+    for (_, glyph) in GLYPHS {
+        for (row, line) in glyph.iter().enumerate() {
+            for (column, on) in line.chars().enumerate() {
+                if on == '1' {
+                    ui.fill(
+                        pen + column as f32 * texel,
+                        y + row as f32 * texel,
+                        texel.ceil(),
+                        texel.ceil(),
+                        color::with_alpha(BOOT_TEXT, alpha),
+                    );
+                }
+            }
+        }
+        pen += 6.0 * texel;
+    }
+}
+
+/// The boot screen's wordmark: Vortex's block in a soft violet halo, "VORTEX" in the pixel face,
+/// "V+ · VORTEX STUDIO" under it, and the startup's progress line.
 fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let size = (ui.w / 16.0).clamp(DISPLAY, 96.0);
-    let small = (size * 0.25).clamp(MICRO, 18.0);
-    let block = size * 1.45 + small * 0.6 + small * 1.5;
-    let top = (ui.h - block) / 2.0;
+    let small = (size * 0.22).clamp(MICRO, 16.0);
     let cx = ui.w / 2.0;
-
-    // Crisp Volt+ V+ emblem badge centered symmetrically above the wordmark
-    let mark_s = (size * 0.78).clamp(34.0, 62.0);
-    let mark_cy = (top - mark_s * 0.74).max(mark_s * 0.62);
-    let badge_w = mark_s * 1.32;
-    let badge_h = mark_s * 0.86;
-    let badge_x = cx - badge_w * 0.5;
-    let badge_y = mark_cy - badge_h * 0.5;
     let accent = active_theme().accent;
-    ui.rounded(
-        badge_x,
-        badge_y,
-        badge_w,
-        badge_h,
-        badge_h * 0.32,
-        color::with_alpha(accent, 0.16),
-    );
-    ui.stroke_rounded(
-        badge_x,
-        badge_y,
-        badge_w,
-        badge_h,
-        badge_h * 0.32,
-        1.6,
-        accent,
-    );
-    let mark_font = (badge_h * 0.64).clamp(16.0, 40.0);
-    let v_w = ui.measure(Face::SemiBold, mark_font, "V");
-    let p_w = ui.measure(Face::SemiBold, mark_font, "+");
-    let total_mark_w = v_w + p_w;
-    let mark_tx = cx - total_mark_w * 0.5;
-    let mark_ty = badge_y + (badge_h - mark_font * 1.15) * 0.5;
-    ui.text(Face::SemiBold, mark_font, mark_tx, mark_ty, BOOT_TEXT, "V");
-    ui.text(Face::SemiBold, mark_font, mark_tx + v_w, mark_ty, accent, "+");
 
-    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Volt+");
-    let sub_y = top + size * 1.45 + small * 0.6;
-    ui.text_centered(
-        Face::Mono,
-        small,
-        cx,
-        sub_y,
-        BOOT_LOG,
-        "Volt Launcher Plus",
-    );
+    // From the top of the block to the foot of the tagline.
+    let mark = (size * 0.92).clamp(56.0, 120.0);
+    let tagline_gap = small * 0.75;
+    let block_h = mark + tagline_gap + small;
+    let top = (ui.h - block_h) / 2.0 - small * 1.6;
 
-    // Symmetrical centered startup progress bar below the tagline
-    let prog_w = (size * 1.8).clamp(80.0, 140.0);
-    let prog_y = sub_y + small * 1.7;
+    // The halo behind the block, the light the intro leaves on it.
+    let halo = mark * 1.5;
+    for k in (1..=12).rev() {
+        let r = halo * k as f32 / 12.0;
+        ui.rounded(
+            cx - r,
+            top + mark * 0.5 - r,
+            r * 2.0,
+            r * 2.0,
+            r * 0.5,
+            color::with_alpha(accent, 0.012 * (13 - k) as f32),
+        );
+    }
+    vortex_v(&mut ui, cx, top + mark * 0.5, mark, 1.0);
+
+    let name_y = top + mark + small * 0.35;
+    vortex_text(&mut ui, cx, name_y, size * 0.92, 1.0);
+    let sub_y = name_y + size * 0.92 + small * 0.85;
+    ui.text_centered(Face::Mono, small, cx, sub_y, BOOT_LOG, "V+  VORTEX STUDIO");
+
+    // The startup's progress line under the tagline.
+    let prog_w = (size * 1.9).clamp(90.0, 150.0);
+    let prog_y = sub_y + small * 2.1;
     ui.rounded(
         cx - prog_w * 0.5,
         prog_y,
         prog_w,
-        4.0,
-        2.0,
+        3.0,
+        1.5,
         color::with_alpha(BOOT_LOG, 0.28),
     );
     let pulse_w = prog_w * 0.56;
-    ui.rounded(cx - pulse_w * 0.5, prog_y, pulse_w, 4.0, 2.0, accent);
+    ui.rounded(cx - pulse_w * 0.5, prog_y, pulse_w, 3.0, 1.5, accent);
     ui.finish();
 }
 
@@ -3995,8 +4076,11 @@ pub fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) ->
 pub enum ThemePreset {
     ObsidianViolet,
     CyberCyan,
+    /// The blue default. A config saved before 1.2 named it `emerald-forest`; the alias keeps
+    /// those players' choice instead of falling back to `serde`'s default.
     #[default]
-    EmeraldForest,
+    #[serde(alias = "emerald-forest")]
+    VortexNight,
     CrimsonEmber,
     SolarGold,
     SakuraRose,
@@ -4008,7 +4092,7 @@ impl ThemePreset {
     pub const ALL: [Self; 8] = [
         Self::ObsidianViolet,
         Self::CyberCyan,
-        Self::EmeraldForest,
+        Self::VortexNight,
         Self::CrimsonEmber,
         Self::SolarGold,
         Self::SakuraRose,
@@ -4020,7 +4104,7 @@ impl ThemePreset {
         match self {
             Self::ObsidianViolet => "Obsidian Violet",
             Self::CyberCyan => "Cyber Cyan",
-            Self::EmeraldForest => "Emerald Forest",
+            Self::VortexNight => "Vortex Night",
             Self::CrimsonEmber => "Crimson Ember",
             Self::SolarGold => "Solar Gold",
             Self::SakuraRose => "Sakura Rose",
@@ -4033,7 +4117,7 @@ impl ThemePreset {
         match self {
             Self::ObsidianViolet => "Signature Horizon dark violet",
             Self::CyberCyan => "Deep slate with electric cyan",
-            Self::EmeraldForest => "Woodland moss with emerald mint",
+            Self::VortexNight => "Vortex's deep blue with electric azure",
             Self::CrimsonEmber => "Obsidian ruby with warm coral",
             Self::SolarGold => "Dark bronze with radiant amber",
             Self::SakuraRose => "Twilight plum with blossom pink",
@@ -4051,8 +4135,8 @@ impl ThemePreset {
             Self::CyberCyan => (
                 0x0C131F, 0x152033, 0x38BDF8, 0x0D1B2E, 0x102942, 0x09101B, false,
             ),
-            Self::EmeraldForest => (
-                0x0D1714, 0x152620, 0x34D399, 0x0F231C, 0x163329, 0x0A120F, false,
+            Self::VortexNight => (
+                0x080B1C, 0x0D1430, 0x2F6FE0, 0x0B1230, 0x10224E, 0x060519, false,
             ),
             Self::CrimsonEmber => (
                 0x191013, 0x26181D, 0xF87171, 0x261219, 0x361922, 0x120B0E, false,
@@ -4152,9 +4236,9 @@ impl GradientDirection {
 
 /// Curated palette swatches for quick one-tap selection in Launcher Settings -> Theme.
 pub const THEME_ACCENT_SWATCHES: [(u32, &str, &str); 8] = [
+    (0x2F6FE0, "#2F6FE0", "Vortex Blue"),
     (0x9A7BFF, "#9A7BFF", "Violet"),
     (0x38BDF8, "#38BDF8", "Cyan"),
-    (0x34D399, "#34D399", "Emerald"),
     (0xF87171, "#F87171", "Crimson"),
     (0xFBBF24, "#FBBF24", "Amber"),
     (0xF472B6, "#F472B6", "Sakura"),
@@ -4165,7 +4249,7 @@ pub const THEME_ACCENT_SWATCHES: [(u32, &str, &str); 8] = [
 pub const THEME_BG_SWATCHES_DARK: [(u32, &str, &str); 6] = [
     (0x13111C, "#13111C", "Obsidian"),
     (0x0C131F, "#0C131F", "Abyss Blue"),
-    (0x0D1714, "#0D1714", "Deep Pine"),
+    (0x080B1C, "#080B1C", "Vortex Navy"),
     (0x191013, "#191013", "Dark Ruby"),
     (0x141418, "#141418", "Carbon"),
     (0x0A0A0E, "#0A0A0E", "OLED Pitch"),
@@ -4206,16 +4290,16 @@ pub struct LauncherThemeConfig {
 impl Default for LauncherThemeConfig {
     fn default() -> Self {
         Self {
-            preset: ThemePreset::EmeraldForest,
+            preset: ThemePreset::VortexNight,
             appearance: ThemeAppearance::Dark,
             background_mode: BackgroundMode::Solid,
-            custom_bg_hex: "#0D1714".into(),
-            custom_surface_hex: "#152620".into(),
-            custom_accent_hex: "#34D399".into(),
+            custom_bg_hex: "#080B1C".into(),
+            custom_surface_hex: "#0D1430".into(),
+            custom_accent_hex: "#2F6FE0".into(),
             gradient_direction: GradientDirection::DiagonalDown,
-            gradient_start_hex: "#0F231C".into(),
-            gradient_mid_hex: "#163329".into(),
-            gradient_end_hex: "#0A120F".into(),
+            gradient_start_hex: "#0B1230".into(),
+            gradient_mid_hex: "#10224E".into(),
+            gradient_end_hex: "#060519".into(),
             gradient_mid_pos: 0.50,
             use_three_stops: true,
             ui_opacity: 1.0,
@@ -4398,8 +4482,20 @@ impl LauncherThemeConfig {
         } else if !is_light && rgb_luminance(bg_rgb) > 0.65 {
             bg_rgb = def_bg;
         }
-
         let mut accent_rgb = parse_hex_color(&self.custom_accent_hex).unwrap_or(def_acc);
+        // A theme saved before 1.2 (or the old green default) leaves the screens' plates grey;
+        // they move to the blue their accent now is, keeping each one's own brightness.
+        if !is_light {
+            let accent_is_blue = matches!(
+                self.preset,
+                ThemePreset::VortexNight | ThemePreset::CyberCyan
+            );
+            if accent_is_blue {
+                bg_rgb = blend_rgb(bg_rgb, 0x0B1230, 0.55);
+                accent_rgb = blend_rgb(accent_rgb, 0x2F6FE0, 0.45);
+            }
+        }
+
         // Protect accent legibility against background
         if is_light && rgb_luminance(accent_rgb) > 0.72 {
             accent_rgb = blend_rgb(accent_rgb, 0x1E1638, 0.45);

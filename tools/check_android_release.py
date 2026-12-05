@@ -17,9 +17,10 @@ ASSETS = {'assets/engine-data.zip', 'assets/bedrock-controls.zip'}
 # AndroidX build-time optimization profiles, not player/account profiles.
 BUILD_ASSETS = {'assets/dexopt/baseline.prof', 'assets/dexopt/baseline.profm'}
 LICENSE_ASSETS = {'assets/LICENSE.txt', 'assets/THIRD_PARTY_NOTICES.md'}
-# The user-provided intro is the only additional media allowed in a release APK.
+# The one media file a release APK may carry: Vortex's intro, drawn by tools/vortex_intro.py.
+# Re-rendering it changes the hash; update this and tests/test_volt_intro.py together.
 INTRO_ASSET = 'assets/intro.mp4'
-INTRO_SHA256 = '7917a156073ebf9b6534881764eb350e7b51f9929d61416d8d758868c722cccd'
+INTRO_SHA256 = 'a086e2233d079db349b86f26f6fa1aef776602e372598ebcd1353baf8340b7a7'
 PRIVATE_PARTS = {'accounts', 'accounts.json', 'session.json', 'session-file.json',
                  'control.json', 'servers.dat', 'level.dat', 'options.txt',
                  'android-launch.json', 'android-launcher.json', 'saves', 'profiles',

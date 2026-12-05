@@ -10,7 +10,7 @@ public final class IntroActivity extends android.app.Activity implements android
     private int videoWidth = 1920, videoHeight = 1080;
     private final Runnable watchdog = () -> {
         if (resumed && !transitioning) {
-            android.util.Log.w("VoltIntro", "Intro timed out; opening the launcher");
+            android.util.Log.w("VortexIntro", "Intro timed out; opening the launcher");
             openLauncher();
         }
     };
@@ -54,25 +54,32 @@ public final class IntroActivity extends android.app.Activity implements android
                 player.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
             }
             player.setSurface(holder.getSurface());
+            // The clip carries its own sound: an intro that is heard, not just seen. It is a game
+            // sound, so it follows the media/game volume and the phone's speaker or headphones.
+            player.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_GAME)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+            player.setVolume(1.0f, 1.0f);
             player.setOnVideoSizeChangedListener((mp, width, height) -> {
                 if (width > 0 && height > 0) { videoWidth = width; videoHeight = height; fitVideo(); }
             });
             player.setOnPreparedListener(mp -> { prepared = true; if (resumed && !transitioning) mp.start(); });
             player.setOnInfoListener((mp, what, extra) -> {
                 if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
-                    android.util.Log.i("VoltIntro", "Intro video rendering started");
+                    android.util.Log.i("VortexIntro", "Intro video rendering started");
                 return false;
             });
             player.setOnCompletionListener(mp -> openLauncher());
             player.setOnErrorListener((mp, what, extra) -> {
-                android.util.Log.e("VoltIntro", "Video playback failed: " + what + ", " + extra);
+                android.util.Log.e("VortexIntro", "Video playback failed: " + what + ", " + extra);
                 failed = true;
                 if (resumed) openLauncher();
                 return true;
             });
             player.prepareAsync();
         } catch (Exception e) {
-            android.util.Log.e("VoltIntro", "Could not open intro", e);
+            android.util.Log.e("VortexIntro", "Could not open intro", e);
             failed = true;
             if (resumed) openLauncher();
         }

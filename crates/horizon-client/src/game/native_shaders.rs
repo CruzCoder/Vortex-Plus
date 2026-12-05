@@ -20,7 +20,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(500);
 const SLIDER_REBUILD_DEBOUNCE: Duration = Duration::from_millis(100);
 const RED: u32 = 0xFF5555;
 
-/// Synthetic `picked` identifier used when built-in Volt Shaders are enabled.
+/// Synthetic `picked` identifier used when built-in Vortex Shaders are enabled.
 pub(super) const VOLT_SHADERS_PICKED: &str = "__volt_shaders__";
 
 #[derive(Default)]
@@ -32,7 +32,7 @@ pub(super) struct NativeShaders {
     looked: Option<Instant>,
     /// Active `VoltShadersConfig::fingerprint()` currently compiled on the GPU.
     pub volt_fingerprint: Option<u64>,
-    /// Last instant a Volt Shaders specialization pipeline was rebuilt.
+    /// Last instant a Vortex Shaders specialization pipeline was rebuilt.
     pub volt_built_at: Option<Instant>,
     /// Whether the resource pack's sprite wave/material table was uploaded to the GPU.
     pub volt_layers_uploaded: bool,
@@ -510,7 +510,7 @@ impl Game<'_> {
         }
     }
 
-    /// Compiles and updates the built-in native WGSL Volt Shaders pack and 4-bit sprite-layer
+    /// Compiles and updates the built-in native WGSL Vortex Shaders pack and 4-bit sprite-layer
     /// wave/water lookup table whenever `settings.extras.volt_shaders` or resource packs change.
     pub(super) fn tick_volt_shaders(&mut self) {
         let Some(renderer) = &mut self.renderer else {
@@ -564,7 +564,7 @@ impl Game<'_> {
                 self.native_shaders.volt_fingerprint = Some(fp);
                 self.native_shaders.volt_built_at = Some(now);
                 log::info!(
-                    "Volt Shaders ({profile_label}): {} in {} ms",
+                    "Vortex Shaders ({profile_label}): {} in {} ms",
                     labels.join(", "),
                     started.elapsed().as_millis()
                 );
@@ -573,8 +573,8 @@ impl Game<'_> {
                 let _ = horizon_client::crash::contain(|| renderer.set_native_shader_pack(None));
                 self.native_shaders.volt_fingerprint = Some(fp);
                 self.native_shaders.volt_built_at = Some(now);
-                log::warn!("Volt Shaders build failed: {err}");
-                self.system_message(Text::colored(format!("Volt Shaders failed: {err}"), RED));
+                log::warn!("Vortex Shaders build failed: {err}");
+                self.system_message(Text::colored(format!("Vortex Shaders failed: {err}"), RED));
             }
         }
     }

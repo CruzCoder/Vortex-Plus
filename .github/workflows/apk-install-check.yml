@@ -1,7 +1,7 @@
 name: Android APK installation check
 on:
   push:
-    branches: [arena/d8a7f449-volt-plus]
+    branches: [arena/fb376e26-vortex-plus]
     paths: ['.github/workflows/apk-install-check.yml']
   workflow_dispatch:
 permissions:
@@ -14,7 +14,7 @@ jobs:
       - name: Download published APKs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v1.1.2 --repo "$GITHUB_REPOSITORY" --pattern 'Volt-Plus-arm64-v8a.apk' --pattern 'Volt-Plus-universal.apk' --dir apks
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern 'Vortex+For64Bit.apk' --pattern 'Vortex+Universal.apk' --dir apks
       - name: Check emulator acceleration
         id: accel
         run: |
@@ -34,6 +34,6 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ steps.accel.outputs.option }}
           disable-animations: true
           script: |
-            if ! adb install apks/Volt-Plus-arm64-v8a.apk > "$RUNNER_TEMP/install-result" 2>&1; then echo "::error::$(cat "$RUNNER_TEMP/install-result")"; exit 1; fi
-            adb install -r apks/Volt-Plus-universal.apk
+            if ! adb install "apks/Vortex+For64Bit.apk" > "$RUNNER_TEMP/install-result" 2>&1; then echo "::error::$(cat "$RUNNER_TEMP/install-result")"; exit 1; fi
+            adb install -r "apks/Vortex+Universal.apk"
             adb shell pm path vp.net.voltplus

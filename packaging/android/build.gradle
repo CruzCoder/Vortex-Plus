@@ -13,11 +13,11 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId providers.gradleProperty('appId').getOrElse('vp.net.voltplus')
-        manifestPlaceholders = [appLabel: providers.gradleProperty('appLabel').getOrElse('Volt Plus')]
+        manifestPlaceholders = [appLabel: providers.gradleProperty('appLabel').getOrElse('Vortex+')]
         minSdk providers.gradleProperty('minSdk').getOrElse('26').toInteger()
         targetSdk 35
         versionCode providers.gradleProperty('releaseVersionCode').orElse(providers.gradleProperty('devVersionCode')).getOrElse('32').toInteger()
-        versionName '1.1.3' + (providers.gradleProperty('devVersionCode').isPresent() ? (providers.gradleProperty('appId').getOrNull()?.endsWith('.debug') ? '-debug.' : '-dev.') + providers.gradleProperty('devBuild').get() : '')
+        versionName '1.2.0' + (providers.gradleProperty('devVersionCode').isPresent() ? (providers.gradleProperty('appId').getOrNull()?.endsWith('.debug') ? '-debug.' : '-dev.') + providers.gradleProperty('devBuild').get() : '')
         ndk { abiFilters providers.gradleProperty('abi').get() }
     }
     signingConfigs {

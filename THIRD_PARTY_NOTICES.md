@@ -2,7 +2,7 @@
 
 ## Upstream Lineage (Horizon & Starling)
 
-Volt Plus is a fork of **Starling**, which builds on the **Horizon** Rust engine and
+Vortex+ is a fork of **Starling**, which builds on the **Horizon** Rust engine and
 Horizon-Android port (copyright 2026 Ludovic Marie and the Horizon contributors, MIT).
 Original MIT copyright and permission notices from Horizon and Starling are preserved
 in [`LICENSE`](LICENSE).

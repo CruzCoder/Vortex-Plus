@@ -128,6 +128,13 @@ pub(super) struct Launcher {
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    /// The Helper's conversation, the config it answers with, the Ask box's text and the reply
+    /// in flight. One struct, so nothing new has to be threaded through the page file.
+    pub(super) chat: crate::vortex_chat::ChatState,
+    /// Where the conversation is scrolled to, in dp from the newest bubble.
+    pub(super) chat_scroll: f32,
+    /// When the install page's Steve and Alex started idling: their breath and wave run from it.
+    pub(super) install_characters_at: Instant,
     pub(super) cached_game_settings: Option<(PathBuf, horizon_client::settings::Settings)>,
     pub(super) cached_touch_settings: Option<(PathBuf, horizon_client::touch::Settings)>,
     pub(super) cached_diagnostics: Option<(Instant, String, String)>,
@@ -547,6 +554,53 @@ impl Launcher {
                 self.catalog.editing = None;
                 crate::platform::hide();
             }
+        } else if let Some(field) = self.catalog.editing.filter(|name| {
+            matches!(
+                *name,
+                "helper_ask" | "helper_url" | "helper_model" | "helper_key"
+            )
+        }) {
+            // The Helper's own three fields: the Ask box is the page's, these are its settings.
+            // The key is shown through `show_secret` so it never appears in the clear.
+            use horizon_client::osk::Output;
+            if field == "helper_ask" {
+                // The Ask box: the page's own text, and Enter asks. A Close keeps the draft.
+                match output {
+                    Output::Text(text) => self.chat.typed.push_str(&text),
+                    Output::Backspace => {
+                        self.chat.typed.pop();
+                    }
+                    Output::Enter => self.ask_helper(None),
+                    Output::Close => {
+                        self.catalog.editing = None;
+                        crate::platform::hide();
+                    }
+                    Output::Key(_) => {}
+                }
+                return;
+            }
+            let into = match field {
+                "helper_url" => &mut self.chat.config.base_url,
+                "helper_model" => &mut self.chat.config.model,
+                _ => &mut self.chat.config.api_key,
+            };
+            match output {
+                Output::Text(text) => into.push_str(&text),
+                Output::Backspace => {
+                    into.pop();
+                }
+                Output::Enter => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                    self.catalog.status = self.chat.save_config(&self.home);
+                }
+                Output::Close => {
+                    self.catalog.editing = None;
+                    crate::platform::hide();
+                    self.catalog.status = self.chat.save_config(&self.home);
+                }
+                Output::Key(_) => {}
+            }
         } else if self.catalog.editing == Some("skin_online_search") {
             match output {
                 horizon_client::osk::Output::Text(t) => self.catalog.skin_online_query.push_str(&t),
@@ -617,6 +671,9 @@ impl Launcher {
                 );
             }
         });
+        // Read before `home` is moved into the struct below; `ChatState` is the only field built
+        // from a path that is not already borrowed from `self`.
+        let chat = crate::vortex_chat::ChatState::load(&home);
         let mut catalog = Catalog::new(&home);
         if crate::diagnostics::previous_unclean(&home) {
             catalog.status = crate::diagnostics::summary(&home);
@@ -903,6 +960,9 @@ impl Launcher {
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
+            chat,
+            chat_scroll: 0.0,
+            install_characters_at: Instant::now(),
             cached_game_settings: None,
             cached_touch_settings: None,
             cached_diagnostics: None,
@@ -1118,7 +1178,12 @@ impl Launcher {
                 crate::catalog::SettingsCategory::Account => LauncherSection::Account,
                 _ => LauncherSection::Settings,
             },
-            Page::ControlsStudio | Page::Compiler | Page::Installed => LauncherSection::Settings,
+            Page::ControlsStudio
+            | Page::Compiler
+            | Page::Installed
+            | Page::Vortex
+            | Page::Helper
+            | Page::ThemeShelf => LauncherSection::Settings,
         };
         presence::set_detailed(
             Status::Launcher(section),
@@ -1170,7 +1235,7 @@ impl Launcher {
             return Ok(());
         }
         let window = Arc::new(
-            events.create_window(Window::default_attributes().with_title("Volt Plus"))?,
+            events.create_window(Window::default_attributes().with_title("Vortex+"))?,
         );
         if let Err(err) = crate::display::prepare(&window) {
             log::warn!("Deferring initial render size preparation: {err}");
@@ -1922,7 +1987,10 @@ impl ApplicationHandler for Launcher {
             {
                 16
             } else {
-                50
+                // Power saver: a page that is not moving may rest a little longer. It only ever asks
+                // for a wait between 33 and 100 ms in place of this branch's 50, so nothing that
+                // animates (the 16 ms branch) can be slowed by it.
+                (crate::launcher_wait().as_millis() as u64).clamp(33, 100)
             };
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(frame_ms),
@@ -1940,8 +2008,37 @@ impl ApplicationHandler for Launcher {
 }
 
 impl Launcher {
+    /// Polls the Helper's reply worker once a frame: the answer becomes a bubble, or one System
+    /// bubble explaining what failed. Never blocks: an unfinished request is simply retried next
+    /// frame, and a disconnect is reported as an error instead of a hang.
+    fn poll_helper_reply(&mut self) {
+        if !self.chat.thinking {
+            return;
+        }
+        let Some(reply) = self.chat.reply.as_ref() else {
+            // Nothing in flight but the flag says otherwise: a worker that never started.
+            self.chat.thinking = false;
+            return;
+        };
+        match reply.try_recv() {
+            Ok(answer) => {
+                self.chat.receive(answer, &self.home);
+                self.chat_scroll = 0.0;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.chat.receive(
+                    Err("The Helper's request ended without an answer.".to_owned()),
+                    &self.home,
+                );
+                self.chat_scroll = 0.0;
+            }
+        }
+    }
+
     fn about_to_wait_launcher(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("launcher", || serde_json::json!({}));
+        self.poll_helper_reply();
         if let Some(result) = self
             .diagnostic_export
             .as_ref()

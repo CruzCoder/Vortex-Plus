@@ -28,7 +28,8 @@ impl Screen {
             | Self::ConfirmLink
             | Self::DialogWarning
             | Self::Mod
-            | Self::DebugOptions => true,
+            | Self::DebugOptions
+            | Self::VortexSettings => true,
             Self::Playing
             | Self::GameModeSwitcher
             | Self::Chat
@@ -49,9 +50,14 @@ impl Screen {
 /// the `pause_screen_additions` button, or the `minecraft:server_links` one
 /// when the tag is empty (`PauseScreen.getCustomAdditions`).
 fn pause_grid(w: f32, h: f32, row3: bool) -> (f32, f32) {
-    let (grid_w, grid_h) = (212.0, 166.0 + if row3 { 24.0 } else { 0.0 });
+    // One more row than vanilla: Vortex Settings gets its own 24-pixel line under the last row,
+    // so nothing vanilla sits elsewhere on the screen.
+    let (grid_w, grid_h) = (212.0, 166.0 + if row3 { 24.0 } else { 0.0 } + 24.0);
     (((w - grid_w) * 0.5).floor(), ((h - grid_h) * 0.25).floor())
 }
+
+/// The id of the Vortex Settings button, past vanilla's own pause-menu ids.
+pub(super) const VORTEX_SETTINGS_BUTTON: u8 = 15;
 
 /// PauseScreen buttons: (x, y, width, label key, action id, active).
 /// `links`: the `minecraft:server_links` dialog's button, which
@@ -85,6 +91,16 @@ fn pause_buttons(
         // CommonDialogData.computeExternalTitle of Dialogs.SERVER_LINKS.
         v.push((x0 + 4.0, y0 + 122.0, 204.0, "menu.server_links", 11, true));
     }
+    // Vortex Settings: a full-width row of its own under the vanilla grid, so the layout above
+    // is untouched and the two never overlap.
+    v.push((
+        x0 + 4.0,
+        y0 + 166.0 + down,
+        204.0,
+        horizon_client::vortex_settings_screen::BUTTON_LABEL,
+        VORTEX_SETTINGS_BUTTON,
+        true,
+    ));
     v.extend([
         (x0 + 4.0, y0 + 122.0 + down, 98.0, "menu.options", 1, true),
         (
@@ -248,6 +264,7 @@ impl Game<'_> {
             let hover = active && (ui::hovered(self.cursor, x, y, bw, 20.0) || is_focused);
             let label = match (id, &additions) {
                 (14, Some((label, _))) => label.clone(),
+                (VORTEX_SETTINGS_BUTTON, _) => Text::literal(key),
                 _ => Text::translate(key, &[]),
             };
             ui::button(batch, atlas, x, y, bw, 20.0, &label, active, hover);
@@ -356,6 +373,8 @@ impl Game<'_> {
                 }
             }
             2 => self.close_world()?,
+            // The button this feature adds (its label is drawn by the caller).
+            VORTEX_SETTINGS_BUTTON => self.open_vortex_settings(),
             _ => {}
         }
         Ok(())

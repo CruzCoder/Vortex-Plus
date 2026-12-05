@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vortex — the mark</title>
+<link rel="stylesheet" href="../../crates/horizon-theme/tokens.css" />
+<link rel="stylesheet" href="gallery.css" />
+<style>
+  body { display: grid; place-items: center; min-height: 100vh; }
+  .sheet { display: flex; flex-direction: column; align-items: center; gap: 40px; padding: 64px 0; }
+  .sheet h1 { font-family: var(--night-display-font); font-size: 40px; letter-spacing: -.035em; margin: 0; }
+  .sheet p { color: var(--night-muted); font-size: 13px; max-width: 48ch; text-align: center; margin: 0; }
+  .row { display: flex; align-items: flex-end; gap: 56px; }
+  .item { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .item span { font-family: var(--mono); font-size: 11px; color: var(--night-muted); }
+  .sizes { display: flex; align-items: flex-end; gap: 24px; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <h1>The Vortex mark</h1>
+  <p>The grass block with VORTEX under it, drawn in code on a 35 × 23 grid: a 5 × 5 pixel face,
+     one unit between letters. Sharp at 16 px, holds at 1024.</p>
+  <div class="row">
+    <div class="item" id="big"></div>
+    <div class="item" id="word"></div>
+  </div>
+  <div class="sizes" id="sizes"></div>
+</div>
+<script src="block.js"></script>
+<script src="wordmark.js"></script>
+<script>
+  document.getElementById("big").innerHTML = HZ.vortexLockup(240) + "<span>vortexLockup(240)</span>";
+  document.getElementById("word").innerHTML = HZ.vortexWordmark(240) + "<span>vortexWordmark(240)</span>";
+  document.getElementById("sizes").innerHTML = [16, 24, 32, 48, 64].map((s) =>
+    `<div class="item">${HZ.vortexLockup(s)}<span>${s} px</span></div>`).join("");
+</script>
+</body>
+</html>

@@ -99,9 +99,11 @@ pub struct Config {
     /// Gesture Control: hide the on-screen HUD and play with touch gestures.
     #[serde(default)]
     pub gesture_controls: bool,
-    /// Render shader packs through the safe Android fallback rather than
-    /// installing a device pipeline that may not compile.
-    #[serde(default = "default_true")]
+    /// Render shader packs through the safe Android fallback rather than installing a device
+    /// pipeline that may not compile. Off by default: a pack the player downloaded should run
+    /// as a shader pack. The launcher turns this back on by itself when a pack closes the
+    /// game twice (`shader_guard`), so "off" never leaves a device stuck.
+    #[serde(default)]
     pub shader_compatibility: bool,
     #[serde(default)]
     pub last_name_changed: String,
@@ -131,6 +133,15 @@ pub struct Config {
     pub volt_fullscreen_default_v1: bool,
     #[serde(default)]
     pub dashboard_tutorial_done: bool,
+}
+
+/// The folder a browser project lands in, for the install view and the receipt.
+fn content_kind(kind: Kind) -> horizon_client::content_files::Kind {
+    match kind {
+        Kind::Mod | Kind::Modpack => horizon_client::content_files::Kind::Mods,
+        Kind::Shader => horizon_client::content_files::Kind::Shaders,
+        _ => horizon_client::content_files::Kind::Packs,
+    }
 }
 
 fn default_scene_gyro() -> u32 { 150 }
@@ -168,7 +179,7 @@ impl Default for Config {
             disable_launcher_animations: false,
             disable_game_animations: false,
             gesture_controls: false,
-            shader_compatibility: true,
+            shader_compatibility: false,
             last_name_changed: String::new(),
             custom_profile_name: String::new(),
             custom_profile_desc: String::new(),
@@ -287,7 +298,7 @@ impl Config {
                 config.device.display_hz = 120;
             }
             if config.theme.preset == horizon_client::ui_theme::ThemePreset::ObsidianViolet {
-                config.theme.apply_preset(horizon_client::ui_theme::ThemePreset::EmeraldForest);
+                config.theme.apply_preset(horizon_client::ui_theme::ThemePreset::VortexNight);
             }
             config.apply_experimental_to_game(home);
             let _ = config.save(home);
@@ -488,6 +499,12 @@ pub enum Page {
     Skins,
     Music,
     SkinOnline,
+    /// Vortex Settings: the three built-in features and the battery saver, in the launcher.
+    Vortex,
+    /// The Minecraft Helper: a bubble chat with an Ask box.
+    Helper,
+    /// The theme shelf, reached from Settings and from the page the theme row already opens.
+    ThemeShelf,
 }
 impl Page {
     pub const ALL: [Self; 10] = [
@@ -518,6 +535,9 @@ impl Page {
             Page::Skins => "Skins",
             Page::Music => "Musics",
             Page::SkinOnline => "Skin Online",
+            Page::Vortex => "Vortex Settings",
+            Page::Helper => "Minecraft Helper",
+            Page::ThemeShelf => "Themes",
         }
     }
     pub fn is_catalog(self) -> bool {
@@ -531,6 +551,136 @@ enum Reply {
         Option<horizon_port_pack::android_port::AndroidPortResult>,
         Vec<String>,
     ),
+}
+
+/// Whether the game will really use what an install wrote. The card shows this instead of a
+/// bare "done", because a pack in the right folder is not the same as a pack the game reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The game can read it and its format matches.
+    Ready,
+    /// Readable, but built for another game version: still selectable, marked in the list.
+    WrongVersion(String),
+    /// Present but not something the game can read, with the reason.
+    Unreadable(String),
+    /// A shader pack with no `shaders/` tree inside.
+    NotAShader,
+    /// The install recorded a file that is no longer there.
+    Missing,
+}
+
+impl Verdict {
+    fn from_pack(pack: &horizon_client::packs::Pack) -> Self {
+        use horizon_client::pack_screen::Compat;
+        match pack.compatibility {
+            Compat::Compatible => Self::Ready,
+            Compat::TooOld => Self::WrongVersion("made for an older Minecraft: it will load, some textures may be flat".into()),
+            Compat::TooNew => Self::WrongVersion("made for a newer Minecraft: it will load, some textures may be missing".into()),
+            Compat::Unknown => Self::WrongVersion("its pack.mcmeta doesn't declare a supported version".into()),
+        }
+    }
+    /// True when the card should read as a success.
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready | Self::WrongVersion(_))
+    }
+    /// The one line the card puts under the file.
+    pub fn line(&self) -> &str {
+        match self {
+            Self::Ready => "Ready: the game reads this file",
+            Self::WrongVersion(why) => why,
+            Self::Unreadable(why) => why,
+            Self::NotAShader => "no shaders/ folder inside: the game won't load it as a shader pack",
+            Self::Missing => "the file is gone: install it again",
+        }
+    }
+}
+
+impl InstallReceipt {
+    /// The folder as one of the three names the launcher's handler knows, so the action a card
+    /// records is a plain `&'static str` and `Action` stays `Copy`.
+    pub fn folder_name(&self) -> &'static str {
+        match self.folder.as_str() {
+            "resourcepacks" => "resourcepacks",
+            "shaderpacks" => "shaderpacks",
+            "horizon-native-mods" => "horizon-native-mods",
+            _ => "horizon-mods",
+        }
+    }
+}
+
+/// What an install left behind, for the card that shows when it finishes: the pack or mod's
+/// name, the folder it went into, and the one thing left to do.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct InstallReceipt {
+    pub title: String,
+    pub kind: Option<horizon_client::content_files::Kind>,
+    /// `shaderpacks`, `resourcepacks`, `horizon-mods`: where it is now.
+    pub folder: String,
+    /// The file name inside `folder`, when one file was written.
+    pub file: String,
+    /// True when Horizon switched it on as part of the install.
+    pub enabled: bool,
+}
+
+impl InstallReceipt {
+    /// The line under the title: `BSL Shaders.zip · shaderpacks`.
+    pub fn detail(&self) -> String {
+        match (self.file.is_empty(), self.folder.is_empty()) {
+            (false, false) => format!("{} · {}", self.file, self.folder),
+            (true, false) => self.folder.clone(),
+            _ => self.title.clone(),
+        }
+    }
+    /// The file on disk, so the card can say whether the game will really read it.
+    pub fn path(&self, game: &Path) -> PathBuf {
+        game.join(&self.folder).join(&self.file)
+    }
+    /// Whether the game can use what landed: for a pack, its `pack.mcmeta` parses and its format
+    /// matches this game; for a shader, the zip or folder holds a `shaders/` tree or a Horizon
+    /// pack; for a mod, the profile has it enabled. `None` when the install left no file to check.
+    pub fn verdict(&self, game: &Path) -> Option<Verdict> {
+        let kind = self.kind?;
+        if self.file.is_empty() {
+            return None;
+        }
+        let path = self.path(game);
+        if !path.exists() {
+            return Some(Verdict::Missing);
+        }
+        match kind {
+            horizon_client::content_files::Kind::Packs => {
+                Some(match horizon_client::packs::inspect(&path) {
+                    Ok(pack) => Verdict::from_pack(&pack),
+                    Err(why) => Verdict::Unreadable(why.why().to_owned()),
+                })
+            }
+            horizon_client::content_files::Kind::Shaders => {
+                let has_tree = match horizon_client::zip::Zip::open(&path) {
+                    Ok(zip) => zip.names().any(|n| n.starts_with("shaders/")),
+                    Err(_) => path.join("shaders").is_dir(),
+                };
+                if has_tree {
+                    Some(Verdict::Ready)
+                } else {
+                    Some(Verdict::NotAShader)
+                }
+            }
+            _ => Some(Verdict::Ready),
+        }
+    }
+    /// What happens when the player presses Play: a shader is picked, a pack is selected, a mod
+    /// is loaded by the profile.
+    pub fn next_step(&self) -> &'static str {
+        match self.kind {
+            Some(horizon_client::content_files::Kind::Shaders) => {
+                "Picked for every world. Play to load it, or change it in Settings › Shaders."
+            }
+            Some(horizon_client::content_files::Kind::Packs) => {
+                "Selected in the game's Resource Packs list. Play to see it."
+            }
+            _ => "Enabled for this profile. Play to load it.",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -707,6 +857,18 @@ impl TransferTracker {
             format!("{s:.1} MiB/s")
         }
     }
+    /// Seconds left, or `None` when nothing is moving: the install view shows a dash rather than
+    /// a made-up countdown.
+    pub fn eta_secs(&self, done_mib: f64, total_mib: f64) -> Option<u64> {
+        if self.paused || self.speed_mib_s <= 0.05 {
+            return None;
+        }
+        let rem = (total_mib - done_mib).max(0.0);
+        if rem <= 0.05 {
+            return Some(0);
+        }
+        Some((rem / self.speed_mib_s).ceil() as u64)
+    }
     pub fn eta_label(&self, done_mib: f64, total_mib: f64) -> String {
         if self.paused {
             return "Paused".into();
@@ -864,7 +1026,17 @@ pub struct Catalog {
     downloaded: Vec<(browser::SourceId, String)>,
     pub downloading: Option<(browser::SourceId, String)>,
     pub downloading_title: String,
+    /// What the running install is: a mod, a shader pack or a resource pack. The install view
+    /// names the folder the file lands in from this, so a pack never reads as a mod.
+    pub downloading_kind: Option<horizon_client::content_files::Kind>,
     pub downloading_size_mib: f32,
+    /// The size the source reports for the file, when it reports one: what the progress bar is a
+    /// fraction of. 0 before a download has picked its file.
+    pub downloading_total_bytes: Arc<std::sync::atomic::AtomicU64>,
+    /// Bytes read so far, written by the download as it copies.
+    pub downloading_done_bytes: Arc<std::sync::atomic::AtomicU64>,
+    /// The finished install, kept for the done card: title, folder it went into, what to do next.
+    pub install_receipt: Option<InstallReceipt>,
     progress: Arc<Mutex<f32>>,
     progress_stage: Arc<Mutex<String>>,
     paused: Arc<AtomicBool>,
@@ -930,6 +1102,10 @@ pub struct Catalog {
     pub music_scroll: f32,
     pub music_status: String,
     pub music_return_page: Page,
+    /// Where the Helper and the theme shelf go back to. They are reached from more than one page,
+    /// so each remembers its own.
+    pub chat_return_page: Page,
+    pub theme_shelf_return_page: Page,
     pub skin_online_query: String,
     pub skin_online_return_page: Page,
     pub music_fetched_initial: bool,
@@ -977,7 +1153,11 @@ impl Catalog {
             downloaded: vec![],
             downloading: None,
             downloading_title: String::new(),
+            downloading_kind: None,
             downloading_size_mib: 4.8,
+            downloading_total_bytes: Arc::default(),
+            downloading_done_bytes: Arc::default(),
+            install_receipt: None,
             progress: Arc::new(Mutex::new(0.0)),
             progress_stage: Arc::new(Mutex::new(String::new())),
             paused: Arc::new(AtomicBool::new(false)),
@@ -1046,6 +1226,8 @@ impl Catalog {
             music_scroll: 0.0,
             music_status: String::new(),
             music_return_page: Page::Play,
+            chat_return_page: Page::Play,
+            theme_shelf_return_page: Page::Settings,
             skin_online_query: String::new(),
             skin_online_return_page: Page::Play,
             music_fetched_initial: false,
@@ -2182,11 +2364,13 @@ impl Catalog {
             }
         }
         if self.downloading.is_some() && self.busy() {
-            let frac = self.progress_fraction().clamp(0.0, 1.0);
-            let total = f64::from(self.downloading_size_mib.max(1.0));
-            self.transfer
-                .observe(total * f64::from(frac), self.is_paused());
+            // The transfer tracker works in MiB of real bytes: the size the source reported and
+            // the byte count the copy wrote, never a guessed size.
+            let done = self.downloading_done_bytes.load(Ordering::Relaxed) as f64 / 1_048_576.0;
+            self.transfer.observe(done, self.is_paused());
         }
+        self.downloading_size_mib =
+            self.downloading_total_bytes.load(Ordering::Relaxed) as f32 / (1024.0 * 1024.0);
         let reply = self.worker.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(v) => Some(v),
             Err(mpsc::TryRecvError::Disconnected) => Some(Err("Launcher worker stopped".into())),
@@ -2195,14 +2379,39 @@ impl Catalog {
         if let Some(reply) = reply {
             self.worker = None;
             let downloading = self.downloading.take();
+            let finished_title = self.downloading_title.clone();
             self.downloading_title.clear();
             if reply.is_err() {
-                self.failed = downloading;
+                self.failed = downloading.clone();
+                self.install_receipt = None;
             }
             match reply {
                 Ok(Reply::Done(s, kind)) => {
                     self.status = s;
+                    // Name the exact file that landed, from the folder's own listing, rather
+                    // than guessing at its name.
+                    let file = self
+                        .local
+                        .iter()
+                        .filter(|item| item.kind == kind)
+                        .find(|item| {
+                            item.title == finished_title
+                                || finished_title.contains(item.title.as_str())
+                                || item.title.contains(finished_title.as_str())
+                        })
+                        .map(|item| item.file.clone())
+                        .unwrap_or_default();
+                    // The done card is the end of the install, not a jump to another page: the
+                    // player sees exactly what landed where, and Play is right there.
+                    self.install_receipt = Some(InstallReceipt {
+                        title: finished_title,
+                        kind: Some(kind),
+                        folder: kind.folder().to_owned(),
+                        file,
+                        enabled: true,
+                    });
                     if !self.page.is_catalog() && self.page != Page::Compiler {
+                        // Started from the installed list or another page: show the file there.
                         self.show_installed(Some(kind));
                     }
                 }
@@ -3058,7 +3267,10 @@ impl Catalog {
         let game = self.config.game_home(home);
         self.downloading = Some((browser::SourceId::Horizon, "https-import".into()));
         self.downloading_title = "Custom .hmod Package".into();
-        self.downloading_size_mib = 2.4;
+        self.downloading_kind = Some(horizon_client::content_files::Kind::Mods);
+        self.downloading_size_mib = 0.0;
+        self.downloading_total_bytes.store(0, Ordering::Relaxed);
+        self.downloading_done_bytes.store(0, Ordering::Relaxed);
         self.paused.store(false, Ordering::Relaxed);
         self.cancelled.store(false, Ordering::Relaxed);
         *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.15;
@@ -3108,7 +3320,12 @@ impl Catalog {
         let Some(project) = self.results.get(index).cloned() else {
             return;
         };
+        self.install_project(home, project);
+    }
 
+    /// [`install`] for a project that is not in `results` — one opened from a search on a
+    /// different page, or from the installed list. Same pipeline, same progress view.
+    pub fn install_project(&mut self, home: &Path, project: Project) {
         if self.busy() || self.download_label(&project).is_some() {
             return;
         }
@@ -3118,12 +3335,13 @@ impl Catalog {
         }
         self.downloading = Some((project.source, project.id.clone()));
         self.downloading_title = project.title.clone();
-        self.downloading_size_mib = match project.kind {
-            Kind::ResourcePack => 14.6,
-            Kind::Shader => 6.4,
-            Kind::Mod => 3.8,
-            _ => 5.0,
-        };
+        self.downloading_kind = Some(content_kind(project.kind));
+        self.install_receipt = None;
+        self.downloading_size_mib = 0.0;
+        let total_bytes = self.downloading_total_bytes.clone();
+        let done_bytes = self.downloading_done_bytes.clone();
+        total_bytes.store(0, Ordering::Relaxed);
+        done_bytes.store(0, Ordering::Relaxed);
         self.transfer.reset();
         self.failed = None;
         self.paused.store(false, Ordering::Relaxed);
@@ -3134,13 +3352,29 @@ impl Catalog {
         let paused = self.paused.clone();
         let cancelled = self.cancelled.clone();
         let status = match (project.kind, project.source) {
-            (Kind::Shader, browser::SourceId::Modrinth) => "Downloading shader pack ZIP...",
+            (Kind::Shader, browser::SourceId::Modrinth) => "Fetching the shader pack's file list...",
             (Kind::Shader, browser::SourceId::Horizon) => "Installing Horizon Native Shader (.hshader)...",
-            (Kind::Mod, _) => "Installing Horizon mod package...",
+            (Kind::Mod, _) => "Resolving the mod and its dependencies...",
+            (Kind::ResourcePack, _) => "Fetching the resource pack's file list...",
             _ => "Checking compatibility and downloading...",
         };
+        let project_for_size = project.clone();
+        let source_for_job = project.source;
+        let kind_for_job = project.kind;
         self.job(status, move || {
             std::fs::create_dir_all(&game).map_err(|e| e.to_string())?;
+            // Ask the source for the file it will install, so the bar is a fraction of a real
+            // size and the speed is real bytes. A source that can't say yet leaves both at 0 and
+            // the view shows an indeterminate bar instead of inventing a rate.
+            if let Some(src) = browser::source(source_for_job)
+                && let Ok(versions) = src.versions(&project_for_size)
+                && let Some(version) = browser::pick(kind_for_job, &versions, true)
+                    .or_else(|| versions.first())
+                && let Some(file) = version.file()
+                && file.size > 0
+            {
+                total_bytes.store(file.size, Ordering::Relaxed);
+            }
             let report = |stage: &str, p: f32| {
                 while paused.load(Ordering::Relaxed) && !cancelled.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(50));
@@ -3150,6 +3384,15 @@ impl Catalog {
                 }
                 if p.is_finite() {
                     *progress.lock().unwrap_or_else(|e| e.into_inner()) = p.clamp(0.0, 1.0);
+                    // The copy reports the fraction of the file it is reading; that fraction of
+                    // the total is what has been written.
+                    let total = total_bytes.load(Ordering::Relaxed);
+                    if total > 0 {
+                        done_bytes.store(
+                            (total as f64 * f64::from(p.clamp(0.0, 1.0))) as u64,
+                            Ordering::Relaxed,
+                        );
+                    }
                 }
             };
             let source = browser::source(project.source).ok_or("Unsupported download source")?;
@@ -3272,18 +3515,49 @@ impl Catalog {
             } else {
                 let entries =
                     browser::installed::install(source.as_ref(), &project, true, &game, &report)?;
+                if project.kind == Kind::Shader {
+                    // The options file must name the file that was written, not a guess: the pack
+                    // list keys an entry by its name in `shaderpacks/`, so an install that left
+                    // `shader_pack` empty (or stale) is a pack the game never loads.
+                    let options = game.join("options.txt");
+                    let mut settings = horizon_client::settings::Settings::load(&options);
+                    if let Some(name) = entries
+                        .iter()
+                        .find(|e| e.kind == Kind::Shader)
+                        .and_then(|e| e.file.rsplit_once('/').map(|(_, n)| n.to_owned()))
+                    {
+                        settings.horizon.shader_pack = name;
+                        settings.save(&options);
+                        report("Picked as the active shader pack", 0.98);
+                    }
+                }
+                // A resource pack is not in effect until the game's pack list selects it: an
+                // install that left it sitting in `resourcepacks/` unselected was the reason a
+                // downloaded pack changed nothing. Select it here, on top of the current list.
+                if project.kind == Kind::ResourcePack {
+                    let options = game.join("options.txt");
+                    let mut settings = horizon_client::settings::Settings::load(&options);
+                    for entry in &entries {
+                        let Some(name) = entry.file.rsplit_once('/').map(|(_, n)| n) else {
+                            continue;
+                        };
+                        let id = format!("file/{name}");
+                        if !settings.resource_packs.contains(&id) {
+                            settings.resource_packs.push(id);
+                        }
+                    }
+                    settings.save(&options);
+                    report("Selected in the game's Resource Packs list", 0.98);
+                }
                 entries.len()
             };
             if cancelled.load(Ordering::Relaxed) {
                 return Err("Download cancelled".into());
             }
+            let content_kind = content_kind(project.kind);
             Ok(Reply::Done(
                 format!("Installed {count} item(s). Open Play to load this profile."),
-                match project.kind {
-                    Kind::Mod => horizon_client::content_files::Kind::Mods,
-                    Kind::Shader => horizon_client::content_files::Kind::Shaders,
-                    _ => horizon_client::content_files::Kind::Packs,
-                },
+                content_kind,
             ))
         });
     }
@@ -3867,6 +4141,9 @@ impl Catalog {
             Some("music_query") => &mut self.music_query,
             Some("skin_online_search") => &mut self.skin_online_query,
             Some("music_new_playlist") => &mut self.music_new_playlist_name,
+            // The Helper's fields never arrive here: they are its own `ChatState`, so the launcher
+            // edits them in its keyboard path (`Launcher::edit_text`) and they stay out of this
+            // catalogue.
             _ => &mut self.query,
         };
         match out {

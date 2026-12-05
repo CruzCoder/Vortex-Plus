@@ -1,5 +1,5 @@
 //! UI metadata, Modrinth icon fetching, and per-mod settings rows/actions
-//! for all 77 built-in Volt+ Extras mods inside the Control Hub.
+//! for all 77 built-in Vortex+ Extras mods inside the Control Hub.
 use crate::extras::{
     VOLT_MODS, VoltExtras, VoltModCategory, VoltModKeybind, VoltQuickAction, volt_mod_enabled,
 };
@@ -37,7 +37,7 @@ pub fn modrinth_icon_url(key: &'static str) -> Option<String> {
                 let agent = ureq::AgentBuilder::new()
                     .timeout(std::time::Duration::from_secs(6))
                     .build();
-                let ua = "VoltPlus/1.0 (https://github.com/decreased890-del/volt-plus)";
+                let ua = "VortexPlus/1.0 (https://github.com/CruzCoder/Vortex-Plus)";
                 for m in chunk {
                     let mut found: Option<String> = None;
                     for &slug in m.modrinth_slugs {

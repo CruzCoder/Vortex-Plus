@@ -62,7 +62,7 @@ pub const STYLE: Style = Style {
     header_height: 16.0,
     band: 33.0,
     title_color: u32::MAX,
-    // Volt Plus: lighter Volt Graphics violet section headings & muted text.
+    // Vortex+: lighter Vortex blue section headings & muted text.
     header_color: opaque(180, 164, 255),
     description_color: opaque(196, 194, 214),
     cost_colors: [
@@ -95,7 +95,7 @@ impl Style {
         let (w, h) = (batch.width, batch.height);
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
         ui::list_background(batch, atlas, top, bottom, in_world);
-        // Volt Graphics frosted slate veil + violet chrome rules.
+        // Vortex's frosted slate veil and blue chrome rules.
         batch.fill(
             atlas,
             0.0,

@@ -1,63 +1,348 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b0d0c">
-  <meta name="description" content="Volt Plus brings Minecraft Java Edition to Android. Get the latest signed APK directly.">
-  <title>Volt Plus — Your world, in your hands</title>
-  <link rel="icon" href="assets/logo.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js"></script>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#07061a" />
+<title>Vortex — Minecraft Java Edition, on your phone</title>
+<meta name="description" content="Vortex is the Android launcher for Minecraft: Java Edition. Eleven grounds behind Home, one blue for the one action, your own worlds and your own account. Download the signed APK." />
+<meta property="og:title" content="Vortex — Minecraft Java Edition, on your phone" />
+<meta property="og:description" content="A launcher for Minecraft: Java Edition on Android: eleven grounds, a blue Night, mods from Modrinth, worlds, servers and friends. Signed APK, direct." />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="assets/og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="assets/vortex-mark.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="assets/tokens.css" />
+<link rel="stylesheet" href="gallery/gallery.css" />
+<link rel="stylesheet" href="assets/vortex.css" />
 </head>
 <body>
-  <div class="grain" aria-hidden="true"></div>
-  <header class="header wrap">
-    <a class="brand" href="#top" aria-label="Volt Plus home"><img src="assets/logo.png" alt=""><span>VOLT<span class="brand-plus">+</span><small>LAUNCHER</small></span></a>
-    <nav class="nav" aria-label="Main navigation"><a href="#features">Features</a><a href="#showcase">The experience</a><a href="#downloads">Downloads</a></nav>
-    <a class="header-link" href="https://discord.gg/cNhGmbjBzX" target="_blank" rel="noopener noreferrer"><span class="online-dot"></span> Join Discord <span aria-hidden="true">↗</span></a>
-  </header>
-  <main id="top">
-    <section class="hero wrap">
-      <div class="hero-copy">
-        <div class="eyebrow reveal"><span class="spark">✦</span> MINECRAFT JAVA, REIMAGINED FOR ANDROID <span class="line"></span></div>
-        <h1 class="reveal">Your world.<br><span>In your</span><br><em>hands.</em><span class="heading-spark">✳</span></h1>
-        <p class="hero-description reveal">The worlds you love, wherever you go. Meet the native Android launcher built to make Java Edition feel right at home.</p>
-        <div class="hero-actions reveal"><a class="button button-primary" href="#downloads"><span>Get Volt Plus</span><span class="button-arrow">↘</span></a><a class="text-link" href="#showcase">Explore the experience <span>↗</span></a></div>
-        <div class="hero-foot reveal"><div class="avatars"><span>V</span><span>+</span><span>✦</span></div><p>Made for the adventure.<br><strong>Built for the community.</strong></p></div>
+<a class="skip" href="#main">Skip to the content</a>
+
+<!-- The sky, painted behind the whole page by design/night-screens/sky.js -->
+<div class="page-sky sky" aria-hidden="true"></div>
+<div class="page-veil" aria-hidden="true"></div>
+
+<header class="top" id="top">
+  <a class="brand" href="#top" aria-label="Vortex home">
+    <span class="brand-mark" id="brand-mark" aria-hidden="true"></span>
+    <span class="brand-word">VORTEX<small>LAUNCHER</small></span>
+  </a>
+  <nav class="nav" aria-label="Sections">
+    <a href="#experience">The launcher</a>
+    <a href="#screens">Screens</a>
+    <a href="#grounds">Backgrounds</a>
+    <a href="#features">Features</a>
+    <a href="#downloads">Download</a>
+  </nav>
+  <div class="top-end">
+    <button class="chip" type="button" data-open-grounds title="Change the background">
+      <span class="chip-dot" aria-hidden="true"></span> Background
+    </button>
+    <a class="btn btn-main btn-sm" id="top-download" href="#downloads">Download</a>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- Hero ------------------------------------------------------------------------------------>
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="kicker"><span class="live"></span> MINECRAFT: JAVA EDITION · ANDROID</p>
+      <h1>Your world,<br />in your <em>pocket.</em></h1>
+      <p class="lede">
+        Vortex is the launcher that brings Java Edition to your phone the way it should feel:
+        your character in the middle, one blue for Play, and eleven skies behind it all.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-main" id="hero-download" href="#downloads">
+          Download the APK
+          <span class="btn-arrow" aria-hidden="true">↓</span>
+        </a>
+        <a class="btn btn-quiet" href="#screens">See every screen</a>
       </div>
-      <div class="hero-visual reveal">
-        <div class="visual-orbit orbit-one"></div><div class="visual-orbit orbit-two"></div>
-        <div class="floating-label label-top"><span class="online-dot"></span> JAVA EDITION <b>26.3</b></div>
-        <div class="screen-frame"><div class="screen-top"><span></span><span></span><span></span><small>VOLT PLUS / ANDROID</small></div><img src="assets/screen-launcher.jpg" alt="Volt Plus Android launcher showing the home screen" fetchpriority="high"><div class="screen-bottom"><span>YOUR NEXT ADVENTURE AWAITS</span><span>✳</span></div></div>
-        <div class="floating-label label-bottom"><span class="label-icon">↗</span><span>TAKE YOUR WORLD<br><b>ANYWHERE.</b></span></div>
-        <span class="deco-star star-one">✳</span><span class="deco-star star-two">✦</span>
+      <dl class="hero-facts">
+        <div><dt>Game</dt><dd id="fact-game">26.3</dd></div>
+        <div><dt>Release</dt><dd id="fact-version">—</dd></div>
+        <div><dt>Android</dt><dd>8.0+</dd></div>
+        <div><dt>Size</dt><dd id="fact-size">—</dd></div>
+      </dl>
+    </div>
+
+    <div class="hero-visual">
+      <div class="phone" id="hero-phone">
+        <div class="phone-top"><i></i><i></i><i></i><span>VORTEX / 0.8</span></div>
+        <div class="phone-shot" id="hero-shot" data-shot="home"></div>
+        <div class="phone-foot"><span>HORIZON</span><span class="phone-caret">●</span><span>READY</span></div>
       </div>
-      <div class="hero-index"><span>01 / 04</span><span>SCROLL TO EXPLORE ↓</span></div>
-    </section>
-    <div class="ticker" aria-hidden="true"><div class="ticker-track"><span>YOUR WORLD, YOUR RULES <i>✳</i> JAVA ON ANDROID <i>✳</i> BUILT FOR ADVENTURE <i>✳</i> PLAY YOUR WAY <i>✳</i></span><span>YOUR WORLD, YOUR RULES <i>✳</i> JAVA ON ANDROID <i>✳</i> BUILT FOR ADVENTURE <i>✳</i> PLAY YOUR WAY <i>✳</i></span></div></div>
-    <section class="features section wrap" id="features">
-      <div class="section-top reveal"><div><span class="section-kicker">01 / MADE FOR MORE</span><h2>More than a<br><em>launcher.</em></h2></div><p>All the things that make your world yours, brought together in one place.</p></div>
-      <div class="feature-grid">
-        <article class="feature-card reveal"><span class="feature-num">01 / PERFORMANCE</span><div class="feature-icon">↗</div><h3>Ready, set, play.</h3><p>A native Rust engine with Vulkan and GLES rendering, built for play on the move.</p><span class="feature-end">NATIVE ENGINE <b>✳</b></span></article>
-        <article class="feature-card reveal"><span class="feature-num">02 / PERSONALIZE</span><div class="feature-icon">✳</div><h3>Make it yours.</h3><p>Explore mods, resource packs, skins and settings from a single launcher.</p><span class="feature-end">YOUR STYLE <b>✳</b></span></article>
-        <article class="feature-card reveal"><span class="feature-num">03 / CONTROLS</span><div class="feature-icon">⌘</div><h3>Made for touch.</h3><p>Customize your layout and find the controls that feel right for you.</p><span class="feature-end">PLAY YOUR WAY <b>✳</b></span></article>
+      <span class="orbit orbit-a" aria-hidden="true"></span>
+      <span class="orbit orbit-b" aria-hidden="true"></span>
+      <div class="tag tag-a"><span class="live"></span> JAVA EDITION <b id="tag-version">—</b></div>
+      <div class="tag tag-b"><b>11</b> grounds behind Home</div>
+    </div>
+  </section>
+
+  <div class="ticker" aria-hidden="true">
+    <div class="ticker-track">
+      <span>YOUR WORLD, IN YOUR POCKET <i>✳</i> JAVA ON ANDROID <i>✳</i> ELEVEN GROUNDS <i>✳</i> ONE BLUE FOR PLAY <i>✳</i></span>
+      <span>YOUR WORLD, IN YOUR POCKET <i>✳</i> JAVA ON ANDROID <i>✳</i> ELEVEN GROUNDS <i>✳</i> ONE BLUE FOR PLAY <i>✳</i></span>
+    </div>
+  </div>
+
+  <!-- The experience -------------------------------------------------------------------------->
+  <section class="section" id="experience">
+    <div class="wrap split">
+      <div class="split-copy">
+        <p class="kicker">01 / THE LAUNCHER</p>
+        <h2>Home is a <em>dashboard.</em></h2>
+        <p>
+          Your skin stands in the middle of the sky. Launch sits at its side, with the version,
+          the mods and the folder under it, and the same Play in the sidebar so it is never out of
+          reach. Below: the tabs, and what Play still needs.
+        </p>
+        <ul class="bullets">
+          <li><b>Play, named.</b> The launcher says which step it is on, not just that it is busy.</li>
+          <li><b>What's new.</b> The release notes for the version you have not installed yet.</li>
+          <li><b>Join a friend.</b> An invite code, or an address on this network.</li>
+        </ul>
+        <a class="link-arrow" href="#screens">See the screens <span aria-hidden="true">↗</span></a>
       </div>
-    </section>
-    <section class="showcase section" id="showcase"><div class="wrap showcase-grid"><div class="showcase-image reveal"><img src="assets/screen-mods.jpg" alt="The mods section in Volt Plus" loading="lazy"><span class="image-tag">THE VOLT EXPERIENCE <b>↗</b></span></div><div class="showcase-copy reveal"><span class="section-kicker">02 / YOUR WORLD, YOUR WAY</span><h2>Take the<br><em>long way home.</em></h2><p>From the first block to your next big build, Volt Plus keeps the adventure close. Discover new content, tweak your setup, and make every session your own.</p><a href="#downloads" class="round-link">FIND YOUR VERSION <span>↗</span></a></div></div></section>
-    <section class="downloads section wrap" id="downloads"><div class="section-top reveal"><div><span class="section-kicker">03 / LET'S GET YOU PLAYING</span><h2>Pick your<br><em>perfect fit.</em></h2></div><p>Choose your device architecture. Not sure? Grab the universal build for supported ARM devices.</p></div>
-      <div class="release-banner reveal"><span><span class="online-dot"></span> LATEST STABLE RELEASE</span><strong id="release-version">CHECKING...</strong><span class="release-note" id="release-status" role="status">Preparing downloads</span></div>
+      <div class="split-shot">
+        <div class="shot-frame"><div class="shot-bar"><span></span><span></span><span></span><small>HOME · DASHBOARD</small></div><div class="shot-body" data-screen-shot="home"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Screens ---------------------------------------------------------------------------------->
+  <section class="section" id="screens">
+    <div class="wrap">
+      <div class="section-top">
+        <div>
+          <p class="kicker">02 / EVERY SCREEN</p>
+          <h2>Eleven screens, <em>one launcher.</em></h2>
+        </div>
+        <p>Each one below is drawn in the browser by the same code the gallery uses — the sky, the cut plates, the blue. Pick one and it opens at the right size.</p>
+      </div>
+      <div class="screen-list" id="screen-list" role="list"></div>
+
+      <div class="viewer" id="viewer">
+        <div class="viewer-bar">
+          <div class="viewer-title"><span id="viewer-index">01</span><b id="viewer-name">Home</b><code id="viewer-file">launcher/src/home.rs</code></div>
+          <div class="viewer-actions">
+            <button class="chip" type="button" id="viewer-prev" aria-label="Previous screen">←</button>
+            <button class="chip" type="button" id="viewer-next" aria-label="Next screen">→</button>
+            <a class="chip" href="gallery/" target="_blank" rel="noopener">Open in the gallery ↗</a>
+          </div>
+        </div>
+        <div class="viewer-stage" id="viewer-stage"></div>
+        <p class="viewer-note" id="viewer-note"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Grounds ---------------------------------------------------------------------------------->
+  <section class="section" id="grounds">
+    <div class="wrap">
+      <div class="section-top">
+        <div>
+          <p class="kicker">03 / BEHIND HOME</p>
+          <h2>Eleven grounds.<br /><em>Pick one.</em></h2>
+        </div>
+        <p>The sky is drawn from the launcher's own shapes, so a new ground costs a palette, not an image. Try one — the whole page follows it.</p>
+      </div>
+      <div class="ground-row" id="ground-row" role="group" aria-label="Ground behind Home"></div>
+      <div class="ground-stage">
+        <div class="shot-frame shot-frame--wide"><div class="shot-bar"><span></span><span></span><span></span><small>HOME · <span id="ground-name">NIGHT</span></small></div><div class="shot-body" data-screen-shot="settings"></div></div>
+        <div class="ground-say">
+          <b id="ground-title">Night</b>
+          <span id="ground-note">Vortex's own sky: bands, a sliced sunset, hills, square trees.</span>
+          <a class="link-arrow" href="gallery/#settings">Change it in Settings <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features --------------------------------------------------------------------------------->
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-top">
+        <div>
+          <p class="kicker">04 / WHAT IT DOES</p>
+          <h2>More than a<br /><em>launcher.</em></h2>
+        </div>
+        <p>Six things that make the difference between opening a game and settling into one.</p>
+      </div>
+      <div class="feature-grid" id="feature-grid"></div>
+    </div>
+  </section>
+
+  <!-- Getting ready ---------------------------------------------------------------------------->
+  <section class="section" id="ready">
+    <div class="wrap split split--flip">
+      <div class="split-copy">
+        <p class="kicker">05 / PLAY, NAMED</p>
+        <h2>Getting ready <em>is the screen.</em></h2>
+        <p>
+          A launch is five steps, and the launcher shows them: the version against Mojang's hashes,
+          the loader laid over it, the instance's mods, the assets, then the world. If one of them
+          fails, it says which and why — not a spinner that never ends.
+        </p>
+        <ol class="steps" id="steps"></ol>
+      </div>
+      <div class="split-shot">
+        <div class="shot-frame"><div class="shot-bar"><span></span><span></span><span></span><small>GETTING READY</small></div><div class="shot-body" data-screen-shot="getting-ready"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Download --------------------------------------------------------------------------------->
+  <section class="section" id="downloads">
+    <div class="wrap">
+      <div class="section-top">
+        <div>
+          <p class="kicker">06 / TAKE IT WITH YOU</p>
+          <h2>Download <em>Vortex.</em></h2>
+        </div>
+        <p>Signed release builds, straight from the release page. Not sure which one? Take 64-bit; the universal one is there for everything else.</p>
+      </div>
+
+      <div class="release-bar">
+        <span class="live"></span>
+        <span>LATEST RELEASE</span>
+        <b id="release-version">—</b>
+        <span class="release-state" id="release-state" role="status">Looking up the release…</span>
+      </div>
+
       <div class="download-grid">
-        <article class="download-card reveal"><div class="download-top"><span>01 / MOST MODERN DEVICES</span><span>↗</span></div><h3>64<span>-bit</span></h3><p>For 64-bit ARM Android phones and tablets.</p><div class="download-info"><span>ARM64-V8A</span><span data-size="arm64">—</span></div><a class="download-button" data-abi="arm64" href="downloads/Volt-Plus-arm64-v8a.apk" download aria-disabled="true">Download APK <span>↓</span></a></article>
-        <article class="download-card reveal"><div class="download-top"><span>02 / OLDER ARM DEVICES</span><span>↗</span></div><h3>32<span>-bit</span></h3><p>For older 32-bit ARM Android phones and tablets.</p><div class="download-info"><span>ARMEABI-V7A</span><span data-size="armv7">—</span></div><a class="download-button" data-abi="armv7" href="downloads/Volt-Plus-armeabi-v7a.apk" download aria-disabled="true">Download APK <span>↓</span></a></article>
-        <article class="download-card featured reveal"><div class="download-top"><span>03 / NOT SURE? START HERE</span><span>✳</span></div><h3>Universal<span>.</span></h3><p>Both ARM versions in one. A little bigger, a lot simpler.</p><div class="download-info"><span>64-BIT + 32-BIT ARM</span><span data-size="universal">—</span></div><a class="download-button" data-abi="universal" href="downloads/Volt-Plus-universal.apk" download aria-disabled="true">Download APK <span>↓</span></a></article>
-      </div><p class="download-help reveal">Direct APK downloads, served right here. Updates install over a previous build only when the signing key and package match. <a href="https://discord.gg/cNhGmbjBzX" target="_blank" rel="noopener noreferrer">Need a hand? Ask Discord ↗</a></p>
-    </section>
-    <section class="community section"><div class="wrap community-inner reveal"><span class="section-kicker">04 / YOU'RE INVITED</span><span class="community-star">✳</span><h2>Good adventures<br>are <em>better together.</em></h2><p>Questions, ideas, or just want to say hello? There's a place for you in our community.</p><a class="button button-primary" href="https://discord.gg/cNhGmbjBzX" target="_blank" rel="noopener noreferrer">Join the Discord <span class="button-arrow">↗</span></a></div></section>
-  </main>
-  <footer class="footer wrap"><a class="brand" href="#top"><img src="assets/logo.png" alt=""><span>VOLT<span class="brand-plus">+</span><small>LAUNCHER</small></span></a><p>Made for the worlds you love.<br><small>Not affiliated with Mojang or Microsoft.</small></p><div><a href="#downloads">Downloads</a><a href="https://discord.gg/cNhGmbjBzX" target="_blank" rel="noopener noreferrer">Discord ↗</a><a href="#top">Back to top ↑</a></div></footer>
+        <article class="dl-card featured">
+          <div class="dl-top"><span>01 / MOST PHONES</span><span aria-hidden="true">↗</span></div>
+          <h3>Vortex+<span>For64Bit</span></h3>
+          <p>Vortex+For64Bit, arm64-v8a. Every 64-bit Android phone and tablet.</p>
+          <div class="dl-meta"><span>ARM64-V8A</span><span data-size="arm64">—</span></div>
+          <a class="btn btn-main dl-btn" data-abi="arm64" href="#downloads">Download APK <span aria-hidden="true">↓</span></a>
+        </article>
+        <article class="dl-card">
+          <div class="dl-top"><span>02 / OLDER PHONES</span><span aria-hidden="true">↗</span></div>
+          <h3>Vortex+<span>For32Bit</span></h3>
+          <p>Vortex+For32Bit, armeabi-v7a. Older 32-bit ARM devices; a legacy build.</p>
+          <div class="dl-meta"><span>ARMEABI-V7A</span><span data-size="armv7">—</span></div>
+          <a class="btn btn-quiet dl-btn" data-abi="armv7" href="#downloads">Download APK <span aria-hidden="true">↓</span></a>
+        </article>
+        <article class="dl-card">
+          <div class="dl-top"><span>03 / NOT SURE</span><span aria-hidden="true">✳</span></div>
+          <h3>Vortex+<span>Universal</span></h3>
+          <p>Both ARM builds in one file. Bigger, simpler.</p>
+          <div class="dl-meta"><span>64 + 32-BIT ARM</span><span data-size="universal">—</span></div>
+          <a class="btn btn-quiet dl-btn" data-abi="universal" href="#downloads">Download APK <span aria-hidden="true">↓</span></a>
+        </article>
+      </div>
+
+      <div class="checksums">
+        <div class="checksums-head">
+          <b>SHA-256</b>
+          <span>Check a download before you install it.</span>
+          <button class="chip" type="button" id="copy-sums">Copy all</button>
+        </div>
+        <ul id="sums"><li class="sum-line">Looking up the release…</li></ul>
+      </div>
+
+      <div class="install">
+        <div class="install-step"><span>1</span><b>Allow the install</b><p>Your browser will ask to install unknown apps. Allow it for the browser you used.</p></div>
+        <div class="install-step"><span>2</span><b>Open the APK</b><p>Install, then open Vortex. The first launch prepares the game's files on the phone.</p></div>
+        <div class="install-step"><span>3</span><b>Point it at your folder</b><p>Settings → the game folder. Worlds, mods and screenshots live there, not in a cloud.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- The opening ------------------------------------------------------------------------------>
+  <section class="section" id="opening">
+    <div class="wrap split">
+      <div class="split-copy">
+        <p class="kicker">07 / THE OPENING</p>
+        <h2>Five seconds <em>of VORTEX.</em></h2>
+        <p>
+          A light from above, the block in it, then <b>VORTEX</b> and <b>V+ VORTEX STUDIO</b>, then
+          the launcher. The clip is drawn in code — every frame a script, not a video editor — so it
+          stays in step with the mark.
+        </p>
+        <ul class="bullets">
+          <li><b>1920 × 1080, 60 fps, silent.</b> It plays over the first paint, not before it.</li>
+          <li><b>Yours to skip.</b> Settings has the switch for the opening.</li>
+        </ul>
+      </div>
+      <div class="split-shot">
+        <div class="shot-frame"><div class="shot-bar"><span></span><span></span><span></span><small>INTRO · 5.0 S</small></div><div class="shot-body shot-body--flat"><img src="assets/media/intro.gif" alt="The Vortex opening: the block, then VORTEX and V+ VORTEX STUDIO" loading="lazy" /></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Questions -------------------------------------------------------------------------------->
+  <section class="section" id="questions">
+    <div class="wrap split split--narrow">
+      <div class="split-copy">
+        <p class="kicker">08 / BEFORE YOU ASK</p>
+        <h2>Questions, <em>answered.</em></h2>
+        <p>If something is not here, the Discord is where it gets answered.</p>
+      </div>
+      <div class="faq" id="faq"></div>
+    </div>
+  </section>
+
+  <!-- Community -------------------------------------------------------------------------------->
+  <section class="section community">
+    <div class="wrap community-inner">
+      <p class="kicker">09 / YOU'RE INVITED</p>
+      <h2>Good worlds are<br /><em>better shared.</em></h2>
+      <p>Bugs, ideas, or a screenshot of what you built at 3 a.m. — there is a place for it.</p>
+      <a class="btn btn-main" href="https://discord.gg/cNhGmbjBzX" target="_blank" rel="noopener noreferrer">Join the Discord <span aria-hidden="true">↗</span></a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot wrap">
+  <div class="foot-brand">
+    <span class="brand-mark" id="foot-mark" aria-hidden="true"></span>
+    <div>
+      <b>VORTEX</b>
+      <p>Minecraft: Java Edition, on Android.<br /><small>Not affiliated with Mojang or Microsoft.</small></p>
+    </div>
+  </div>
+  <nav class="foot-nav" aria-label="Elsewhere">
+    <a href="gallery/">The gallery</a>
+    <a href="https://github.com/CruzCoder/Vortex-Plus">Source</a>
+    <a href="https://discord.gg/cNhGmbjBzX" target="_blank" rel="noopener noreferrer">Discord</a>
+    <a href="#downloads">Download</a>
+  </nav>
+  <p class="foot-note">Built with the launcher's own shapes: <code>sky.js</code>, <code>character.js</code>, <code>wordmark.js</code>.</p>
+</footer>
+
+<!-- The ground picker, over the page: the same one the gallery has. ------------------------->
+<div class="scrim grounds-scrim" id="grounds-host" hidden>
+  <div class="dialog grounds-dialog" role="dialog" aria-modal="true" aria-labelledby="grounds-title">
+    <div class="dialog-head">
+      <div>
+        <h2 id="grounds-title">Ground behind Home</h2>
+        <p>Eleven grounds, or a picture, a colour or the game's own screenshot.</p>
+      </div>
+      <button class="chip" type="button" data-close-grounds aria-label="Close">✕</button>
+    </div>
+    <div class="ground-grid" id="ground-grid"></div>
+    <div class="dialog-foot">
+      <button class="btn btn-quiet btn-sm" type="button" data-ground-reset>Use Night</button>
+      <span class="spacer"></span>
+      <button class="btn btn-main btn-sm" type="button" data-close-grounds>Done</button>
+    </div>
+  </div>
+</div>
+
+<script src="gallery/icons.js"></script>
+<script src="gallery/block.js"></script>
+<script src="gallery/wordmark.js"></script>
+<script src="gallery/mark.js"></script>
+<script src="gallery/character.js"></script>
+<script src="gallery/frame.js"></script>
+<script src="assets/site.js"></script>
+<script src="gallery/sky.js"></script>
+<script src="assets/app.js"></script>
 </body>
 </html>

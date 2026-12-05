@@ -1164,6 +1164,106 @@
     </div>`;
 
   // ---------------------------------------------------------------------------------------------
+  // · Install: an add-on landing in a folder
+  // ---------------------------------------------------------------------------------------------
+  // The installer says four things and no more: what the file is, which folder it goes into, how
+  // far the copy has really got (bytes the source reported, the rate measured), and which of the
+  // four steps is live. It never guesses a size or a speed; a step with no byte count (converting
+  // a mod) drops the numbers rather than inventing them. When the file lands, the same plate turns
+  // into the verdict: whether the game will actually read it.
+  const installSteps = (upTo) =>
+    ["Get", "Download", "Check", "Install"]
+      .map(
+        (name, i) => `
+        <span class="pill ${i < upTo ? "is-done" : i === upTo ? "is-now" : ""}">
+          ${i < upTo ? icon("check", "i i-12") : i === upTo ? '<span class="step-dot"></span>' : ""}
+          ${name}
+        </span>`,
+      )
+      .join("");
+
+  const installCard = ({ title, kind, folder, stage, pct, bytes, rate, eta, step, paused }) => `
+      <div class="plate install-plate">
+        <div class="install-head">
+          <span class="install-tile">${icon(kind === "shaders" ? "zap" : "package", "i i-26")}</span>
+          <div class="install-names">
+            <strong class="install-title">${title}</strong>
+            <span class="dim install-sub">${kind === "shaders" ? "Shader pack" : "Resource pack"} · Modrinth · Profile 1</span>
+            <span class="install-dest">Installs into ${folder}</span>
+          </div>
+          <span class="install-pct">${pct}%</span>
+        </div>
+        <div class="progress install-bar"><i style="width:${pct}%"></i></div>
+        <div class="install-stage">${stage}</div>
+        <div class="install-stats mono">${[bytes, rate, eta].filter(Boolean).join("  ·  ")}</div>
+        <div class="install-steps">${installSteps(step)}</div>
+        <div class="install-foot">
+          <span class="dim">Pause keeps the download; Cancel removes the unfinished file.</span>
+          <button class="btn btn--main btn--sm">${icon(paused ? "play" : "download", "i i-14")} ${paused ? "Resume" : "Pause"}</button>
+          <button class="btn btn--quiet btn--sm">${icon("close", "i i-14")} Cancel</button>
+        </div>
+      </div>`;
+
+  const installDone = ({ title, file, folder, verdict, note }) => `
+      <div class="plate install-plate">
+        <div class="install-head">
+          <span class="install-tile is-ok">${icon("check", "i i-26")}</span>
+          <div class="install-names">
+            <strong class="install-title">${title}</strong>
+            <span class="dim install-sub">${file} · ${folder} · installed</span>
+            <span class="install-dest">${verdict}</span>
+            <span class="dim install-sub">${note}</span>
+          </div>
+        </div>
+        <div class="install-foot">
+          <button class="btn btn--main btn--sm">${icon("play", "i i-14")} Play</button>
+          <button class="btn btn--quiet btn--sm">${icon("folder", "i i-14")} Open folder</button>
+          <button class="btn btn--quiet btn--sm">Done</button>
+        </div>
+      </div>`;
+
+  const install = () => `
+    <div class="install-pair">
+      ${installCard({
+        title: "BSL Shaders",
+        kind: "shaders",
+        folder: "shaderpacks",
+        stage: "Downloading BSL_v8.4.zip",
+        pct: 42,
+        bytes: "4.1 / 9.7 MiB",
+        rate: "3.8 MiB/s",
+        eta: "2s left",
+        step: 1,
+      })}
+      ${installCard({
+        title: "Sodium",
+        kind: "packs",
+        folder: "horizon-mods",
+        stage: "Porting to .hnmod",
+        pct: 78,
+        bytes: null,
+        rate: null,
+        eta: null,
+        step: 3,
+        paused: true,
+      })}
+      ${installDone({
+        title: "Fresh Animations",
+        file: "FreshAnimations.zip",
+        folder: "resourcepacks",
+        verdict: "Ready: the game reads this file",
+        note: "Selected in the game's Resource Packs list. Play to see it.",
+      })}
+      ${installDone({
+        title: "Bare Bones",
+        file: "BareBones.zip",
+        folder: "resourcepacks",
+        verdict: "made for an older Minecraft: it will load, some textures may be flat",
+        note: "Selected in the game's Resource Packs list. Play to see it.",
+      })}
+    </div>`;
+
+  // ---------------------------------------------------------------------------------------------
   // Mount
   // ---------------------------------------------------------------------------------------------
   // Where the windows go. The gallery has one host per screen; a page that only wants some of them
@@ -1184,6 +1284,7 @@
       return frame(last.body, { overlay: last.overlay });
     }],
     ["s12", () => frame(skinOnline(), { tab: "Skin Online" })],
+    ["s13", () => frame(install())],
   ];
   MOUNTS.forEach(([id, body]) => {
     const host = HOSTS ? HOSTS[id] : document.getElementById(id);

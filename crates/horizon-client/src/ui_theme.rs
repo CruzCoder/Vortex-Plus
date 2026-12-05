@@ -1562,6 +1562,49 @@ impl<'a> Ui<'a> {
             if strong { theme.on_accent } else { theme.text_primary }, &fitted);
     }
 
+    /// A button in the launcher's one idiom: capsule, leading icon, centred label. `tone` picks
+    /// the weight — `1` is the main action (accent fill), `0` a quiet outline — and `alpha` fades
+    /// the whole thing for a disabled state. Returns the rect it actually drew, for the hit area.
+    pub fn button_pill(
+        &mut self,
+        rect: [f32; 4],
+        icon: Option<Icon>,
+        label: &str,
+        tone: f32,
+        alpha: f32,
+    ) -> [f32; 4] {
+        let theme = active_theme();
+        let [x, y, w, h] = rect;
+        let alpha = alpha.clamp(0.0, 1.0);
+        let r = (h * 0.5).min(14.0);
+        let strong = tone >= 0.5;
+        if strong {
+            self.stroke_rounded(x, y, w, h, r, 1.0,
+                color::with_alpha(0xffffff, 0.14 * alpha));
+            self.rounded(x, y, w, h, r, color::with_alpha(theme.accent, alpha));
+        } else {
+            self.rounded(x, y, w, h, r, color::with_alpha(theme.text_primary, 0.06 * alpha));
+            self.stroke_rounded(x, y, w, h, r, 1.0, color::with_alpha(theme.border, alpha));
+        }
+        let fg = if strong { theme.on_accent } else { theme.text_primary };
+        let fg = color::with_alpha(fg, alpha);
+        let pad = (w * 0.06).clamp(8.0, 14.0);
+        let size = (h * 0.38).clamp(11.0, 14.5);
+        let ic = (size * 1.05).clamp(12.0, 17.0);
+        let icon_gap = if icon.is_some() { ic + 7.0 } else { 0.0 };
+        let avail = (w - pad * 2.0 - icon_gap).max(20.0);
+        let fitted = self.fit_text(Face::SemiBold, size, label, avail);
+        let tw = self.measure(Face::SemiBold, size, &fitted);
+        let total = icon_gap + tw;
+        let sx = x + ((w - total) * 0.5).max(pad);
+        if let Some(icon) = icon {
+            self.icon(icon, sx, y + (h - ic) * 0.5, ic, fg);
+        }
+        self.text(Face::SemiBold, size, sx + icon_gap,
+            y + ((h - size * 1.45) * 0.5).max(1.0), fg, &fitted);
+        rect
+    }
+
     /// The main action: a filled pill in the accent with a lighter top edge, so Play and Install
     /// read as the one thing to press on the screen.
     pub fn primary_pill(&mut self, rect: [f32; 4], radius: f32) {

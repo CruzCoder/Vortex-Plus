@@ -425,6 +425,10 @@ pub(super) enum Action {
     RoadMove(i8, i8),
     RestartRoadGame,
     PauseCatalogDownload,
+    /// Close the card an install leaves behind.
+    DismissInstallReceipt,
+    /// Show `shaderpacks` / `resourcepacks` / `horizon-mods` in the system file manager.
+    OpenInstalledFolder(String),
     CancelCatalogDownload,
     Search,
     ShaderSource(crate::shader_catalog::Origin),
@@ -1134,136 +1138,310 @@ fn icon_action_button(
     targets.push((rect, action));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_my3_progress_view(
+/// What the install view needs to draw itself, gathered from the catalog in one place so the
+/// view itself is pure drawing.
+pub(crate) struct InstallView<'a> {
+    /// "BSL Shaders": what is being installed.
+    pub title: &'a str,
+    /// The folder it lands in: `shaderpacks`, `resourcepacks`, `horizon-mods`.
+    pub folder: &'a str,
+    /// "Shader pack", "Resource pack", "Mod".
+    pub kind_label: &'a str,
+    /// Where it comes from: "Modrinth", "Horizon".
+    pub source_label: &'a str,
+    /// "Profile 1 · Minecraft 26.3".
+    pub target_label: &'a str,
+    /// The live line: "Downloading BSL.zip", "Porting to .hmod", ...
+    pub stage: &'a str,
+    pub fraction: f32,
+    /// Real bytes, or `None` when the source has not reported a size yet.
+    pub bytes: Option<(u64, u64)>,
+    pub speed: Option<f64>,
+    pub eta_secs: Option<u64>,
+    /// True while the job is copying or converting, not only downloading: the bar goes striped
+    /// and the numbers hide, because a byte count of a conversion would be a lie.
+    pub transferring: bool,
+    pub paused: bool,
+    pub step: usize,
+    /// The steps in the row: four for an add-on, six for the game's own resources.
+    pub steps: &'a [&'a str],
+    /// The glyph on the header tile.
+    pub icon: Icon,
+    /// A failed install's message, shown instead of the progress.
+    pub error: Option<&'a str>,
+}
+
+/// The install view: a page, not a modal. A big icon tile says what the file is, the title and
+/// the folder say where it goes, one wide bar carries the work, and the footer holds the two
+/// actions a thumb needs — pause and cancel — with Play beside them once the file has landed.
+fn draw_install_view(
     ui: &mut Ui,
     targets: &mut Vec<([f32; 4], Action)>,
     content_x: f32,
     content_w: f32,
     h: f32,
-    title: &str,
-    subtitle_left: &str,
-    subtitle_right: &str,
-    speed_label: &str,
-    eta_label: &str,
-    step_index: usize,
-    steps: &[&str],
-    fraction: f32,
-    shimmer_phase: f32,
-    stage_text: &str,
-    paused: bool,
+    view: &InstallView<'_>,
     pause_action: Action,
     cancel_action: Action,
 ) {
-    use horizon_client::ui_theme::GradientDirection;
-    let progress = fraction.clamp(0.0, 1.0);
-    // The install card is the theme's own: the accent runs the track, a brighter step marks the
-    // live stage, and the plate is the same glass as the rest of the launcher.
     let theme = horizon_client::ui_theme::active_theme();
-    let cyan = theme.accent_text;
-    let violet = color::with_alpha(theme.accent_text, 0.78);
-    let dim = color::with_alpha(theme.surface_dim, 0.92);
-    let line = color::with_alpha(theme.border_strong, 0.55);
-    let y = (h * 0.12).clamp(54.0, 76.0);
-    let card_h = (h - y - 10.0).max(125.0).min(300.0);
-    let k = (card_h / 250.0).min(1.0);
-    let pad = 16.0 * k;
-    let x = content_x;
     let w = content_w;
+    let x = content_x;
+    let frac = if view.error.is_some() { 0.0 } else { view.fraction.clamp(0.0, 1.0) };
+    let top = 58.0;
+    let bottom = h - 14.0;
+    let card_h = (bottom - top).max(180.0);
+
+    ui.glass([x, top, w, card_h], 22.0, 0.55);
+
+    // ---- Header: the file's own tile, its name, and where it is going.
+    let pad = (w * 0.045).clamp(14.0, 22.0);
     let ix = x + pad;
     let iw = (w - pad * 2.0).max(80.0);
-    // Layered translucent glass, with the background still visible through it.
-    ui.rounded(x - 2.0, y - 2.0, w + 4.0, card_h + 4.0, 20.0 * k,
-        color::with_alpha(theme.accent, 0.16));
-    ui.rounded(x, y, w, card_h, 18.0 * k, color::with_alpha(theme.surface, 0.94));
-    ui.stroke_rounded(x, y, w, card_h, 18.0 * k, 1.2, line);
-    ui.fill(x + 22.0 * k, y + 1.0, (w - 44.0 * k).max(0.0), 1.0,
-        color::with_alpha(0xffffff, 0.14));
+    let tile = (card_h * 0.19).clamp(46.0, 66.0);
+    let tile_y = top + pad;
+    ui.rounded(ix, tile_y, tile, tile, tile * 0.3, color::with_alpha(theme.accent, 0.18));
+    ui.stroke_rounded(ix, tile_y, tile, tile, tile * 0.3, 1.0,
+        color::with_alpha(theme.accent, 0.55));
+    ui.icon(view.icon, ix + tile * 0.27, tile_y + tile * 0.27, tile * 0.46, theme.accent_text);
 
-    let badge = 43.0 * k;
-    let top = y + pad;
-    ui.rounded(ix, top, badge, badge, 10.0 * k, dim);
-    ui.stroke_rounded(ix, top, badge, badge, 10.0 * k, 1.3, cyan);
-    ui.icon(if paused { Icon::Pause } else { Icon::Packs }, ix + 10.0*k, top + 10.0*k, 23.0*k, my3_text());
-    let pct_w = 60.0*k;
-    let pct_x = x + w - pad - pct_w;
-    ui.rounded(pct_x, top + 4.0*k, pct_w, 33.0*k, 15.0*k, dim);
-    ui.stroke_rounded(pct_x, top + 4.0*k, pct_w, 33.0*k, 15.0*k, 1.5, violet);
-    ui.centered_fit(Face::SemiBold, 15.0*k, [pct_x, top + 4.0*k, pct_w, 33.0*k], my3_text(), &format!("{:.0}%", progress * 100.0));
-    let tx = ix + badge + 13.0*k;
-    let tw = (pct_x - tx - 8.0*k).max(10.0);
-    let heading = ui.fit_text(Face::SemiBold, 20.0*k, title, tw);
-    ui.text(Face::SemiBold, 20.0*k, tx, top + 2.0*k, my3_text(), &heading);
-    let sub = ui.fit_text(Face::Regular, 12.5*k, subtitle_left, tw);
-    ui.text(Face::Regular, 12.5*k, tx, top + 27.0*k, my3_muted(), &sub);
+    let text_x = ix + tile + 14.0;
+    let pct_w = (w * 0.12).clamp(58.0, 88.0);
+    let text_w = (x + w - pad - pct_w - 10.0 - text_x).max(60.0);
+    let title_size = (card_h * 0.075).clamp(17.0, 25.0);
+    let title = ui.fit_text(Face::SemiBold, title_size, view.title, text_w);
+    ui.text(Face::SemiBold, title_size, text_x, tile_y + 2.0, theme.text_primary, &title);
+    let subtitle = [view.kind_label, view.source_label, view.target_label]
+        .iter()
+        .filter(|part| !part.trim().is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let subtitle = ui.fit_text(Face::Regular, (title_size * 0.56).clamp(10.5, 13.0), &subtitle, text_w);
+    ui.text(Face::Regular, (title_size * 0.56).clamp(10.5, 13.0), text_x,
+        tile_y + title_size + 8.0, theme.text_muted, &subtitle);
+    // The destination is the thing people ask about: name the folder, in the accent.
+    let dest = ui.fit_text(Face::Medium, (title_size * 0.5).clamp(10.0, 12.0),
+        &format!("Installs into {}", view.folder), text_w);
+    ui.text(Face::Medium, (title_size * 0.5).clamp(10.0, 12.0), text_x,
+        tile_y + title_size + 24.0, color::with_alpha(theme.accent_text, 0.9), &dest);
 
-    let bar_y = top + 53.0*k;
-    let bar_h = 11.0*k;
-    let value_w = (ui.measure(Face::Medium, 10.5*k, subtitle_right) + 10.0*k).min(iw * 0.38);
-    let bar_w = (iw - value_w - 6.0*k).max(20.0);
-    ui.rounded(ix, bar_y, bar_w, bar_h, bar_h * 0.5, dim);
-    ui.stroke_rounded(ix, bar_y, bar_w, bar_h, bar_h * 0.5, 1.0, line);
-    let fill_w = (bar_w - 2.0).max(0.0) * progress;
-    if fill_w > 1.0 {
-        ui.fill_gradient(ix + 1.0, bar_y + 1.0, fill_w, (bar_h - 2.0).max(1.0), GradientDirection::Horizontal, violet, cyan, None, 24);
+    // The percentage, in a capsule on the right of the header.
+    let pct_h = (tile * 0.62).clamp(30.0, 44.0);
+    let pct_rect = [x + w - pad - pct_w, tile_y + (tile - pct_h) * 0.5, pct_w, pct_h];
+    if view.error.is_some() {
+        ui.chip(pct_rect, "FAILED", true);
+    } else {
+        ui.rounded(pct_rect[0], pct_rect[1], pct_rect[2], pct_rect[3], pct_h * 0.5,
+            color::with_alpha(theme.surface_bright, 0.9));
+        ui.centered_fit(Face::SemiBold, (pct_h * 0.44).clamp(12.0, 17.0), pct_rect,
+            theme.text_primary, &format!("{:.0}%", frac * 100.0));
     }
-    let right = ui.fit_text(Face::Medium, 10.5*k, subtitle_right, value_w);
-    ui.text(Face::Medium, 10.5*k, ix + bar_w + 7.0*k, bar_y, my3_text(), &right);
-    let details_y = bar_y + 17.0*k;
-    let detail = if paused { format!("Paused  •  {stage_text}") }
-        else { format!("{stage_text}  •  {speed_label}  •  {eta_label}") };
-    let detail = ui.fit_text(Face::Regular, 11.0*k, &detail, iw);
-    ui.text(Face::Regular, 11.0*k, ix, details_y, my3_muted(), &detail);
 
-    // A linked timeline with true completed/current/future step states.
-    let timeline_y = details_y + 20.0*k;
-    let timeline_h = 64.0*k;
-    ui.rounded(ix, timeline_y, iw, timeline_h, 12.0*k, dim);
-    ui.border(ix, timeline_y, iw, timeline_h, 12.0*k, line);
-    if !steps.is_empty() {
-        let step_w = iw / steps.len() as f32;
-        let cy = timeline_y + 21.0*k;
-        for (i, name) in steps.iter().enumerate() {
-            let cx = ix + step_w * (i as f32 + 0.5);
-            if i > 0 {
-                ui.fill(cx - step_w + 11.0*k, cy - 1.0*k, (step_w - 22.0*k).max(0.0), 2.0*k,
-                    if i <= step_index { violet } else { line });
-            }
-            let active = i == step_index;
-            let complete = i < step_index;
-            ui.rounded(cx - 11.0*k, cy - 11.0*k, 22.0*k, 22.0*k, 11.0*k, dim);
-            ui.stroke_rounded(cx - 11.0*k, cy - 11.0*k, 22.0*k, 22.0*k, 11.0*k, 1.6, if active { cyan } else if complete { violet } else { line });
-            let icon = if complete { Icon::Check } else { match *name {
-                "Manifest" | "Resolve" => Icon::FileText,
-                "Metadata" => Icon::Terminal,
-                "Client JAR" | "Download" => Icon::Packs,
-                "Verify" => Icon::Search,
-                "Extract" | "Install" => Icon::Folder,
-                _ => Icon::Play,
-            }};
-            ui.icon(icon, cx - 6.0*k, cy - 6.0*k, 12.0*k, if active || complete { my3_text() } else { my3_muted() });
-            ui.centered_fit(Face::Medium, 10.0*k, [ix + i as f32*step_w + 2.0*k, timeline_y + 40.0*k, (step_w - 4.0*k).max(1.0), 17.0*k], my3_text(), name);
+    // ---- The bar: one wide track, the work filled in the accent, a moving sheen while it runs.
+    let bar_y = tile_y + tile + (pad * 0.7);
+    let bar_h = (card_h * 0.035).clamp(8.0, 12.0);
+    let bar_w = iw;
+    ui.rounded(ix, bar_y, bar_w, bar_h, bar_h * 0.5,
+        color::with_alpha(theme.text_primary, 0.08));
+    let fill_w = ((bar_w - 3.0) * if view.transferring && frac <= 0.0 { 0.12 } else { frac })
+        .max(if frac > 0.0 { bar_h } else { 0.0 });
+    if fill_w > 1.0 {
+        ui.rounded(ix + 1.5, bar_y + 1.5, fill_w, bar_h - 3.0, (bar_h - 3.0) * 0.5,
+            theme.accent);
+        // A lighter cap on the leading edge reads as motion without a shader.
+        let cap = (bar_h - 3.0).max(2.0);
+        if fill_w > cap {
+            ui.rounded(ix + 1.5 + fill_w - cap, bar_y + 1.5, cap, cap, cap * 0.5,
+                color::with_alpha(0xffffff, 0.55));
         }
     }
-    let by = y + card_h - 45.0*k;
-    let bh = 32.0*k;
-    let cw = 92.0*k;
-    let pw = 104.0*k;
-    let cx = ix + iw - cw;
-    let px = cx - pw - 9.0*k;
-    for (rect, label, icon, fill, border, action) in [
-        ([px, by, pw, bh], if paused { "Resume" } else { "Pause" }, if paused { Icon::Play } else { Icon::Pause }, color::with_alpha(theme.accent, 0.92), color::with_alpha(0xffffff, 0.20), pause_action),
-        ([cx, by, cw, bh], "Cancel", Icon::Close, color::with_alpha(theme.danger, 0.20), color::with_alpha(theme.danger, 0.55), cancel_action),
-    ] {
-        ui.rounded(rect[0], rect[1], rect[2], rect[3], bh * 0.5, fill);
-        ui.stroke_rounded(rect[0], rect[1], rect[2], rect[3], bh * 0.5, 1.0, border);
-        let fg = if action == cancel_action { theme.text_primary } else { theme.on_accent };
-        ui.icon(icon, rect[0] + 12.0*k, rect[1] + 9.0*k, 14.0*k, fg);
-        ui.text(Face::SemiBold, 12.0*k, rect[0] + 32.0*k, rect[1] + 8.0*k, fg, label);
-        targets.push((rect, action));
-    }
-    let _ = shimmer_phase;
 
+    // ---- The live line and the real numbers under it.
+    let info_y = bar_y + bar_h + 9.0;
+    let stage = ui.fit_text(Face::Medium, (card_h * 0.048).clamp(11.5, 13.5), view.stage, iw);
+    ui.text(Face::Medium, (card_h * 0.048).clamp(11.5, 13.5), ix, info_y, theme.text_primary, &stage);
+    let mut stats: Vec<String> = Vec::new();
+    if let Some((done, total)) = view.bytes {
+        stats.push(format!("{} / {}", mib(done), mib(total)));
+    }
+    if view.transferring && view.bytes.is_none() {
+        stats.push("Working on the file".into());
+    }
+    if let Some(speed) = view.speed.filter(|s| *s > 0.01) {
+        stats.push(format!("{speed:.1} MiB/s"));
+    }
+    if let Some(secs) = view.eta_secs {
+        stats.push(if secs >= 60 {
+            format!("{}m {:02}s left", secs / 60, secs % 60)
+        } else {
+            format!("{secs}s left")
+        });
+    }
+    if view.paused {
+        stats.insert(0, "Paused".into());
+    }
+    let stat_line = if view.error.is_some() {
+        view.error.unwrap_or_default().to_owned()
+    } else if stats.is_empty() {
+        "Starting…".to_owned()
+    } else {
+        stats.join("  ·  ")
+    };
+    let stat_size = (card_h * 0.040).clamp(10.0, 12.0);
+    let stat_line = ui.fit_text(Face::Regular, stat_size, &stat_line, iw);
+    ui.text(Face::Regular, stat_size, ix, info_y + stat_size + 7.0,
+        if view.error.is_some() { theme.danger } else { theme.text_muted }, &stat_line);
+
+    // ---- The four steps, as a row of labelled pills.
+    let steps_y = info_y + stat_size * 2.0 + 22.0;
+    let count = view.steps.len().max(1) as f32;
+    let step_gap = 8.0;
+    let step_w = ((iw - step_gap * (count - 1.0)) / count).max(44.0);
+    for (i, name) in view.steps.iter().enumerate() {
+        let sx = ix + i as f32 * (step_w + step_gap);
+        let done = i < view.step;
+        let active = i == view.step && view.error.is_none();
+        let sh = (card_h * 0.062).clamp(26.0, 34.0);
+        let fill = if done {
+            color::with_alpha(theme.accent, 0.85)
+        } else if active {
+            color::with_alpha(theme.accent, 0.22)
+        } else {
+            color::with_alpha(theme.text_primary, 0.05)
+        };
+        ui.rounded(sx, steps_y, step_w, sh, sh * 0.5, fill);
+        if active {
+            ui.stroke_rounded(sx, steps_y, step_w, sh, sh * 0.5, 1.0,
+                color::with_alpha(theme.accent, 0.9));
+        }
+        let fg = if done || active { theme.text_primary } else { theme.text_muted };
+        if done {
+            ui.icon(Icon::Check, sx + 9.0, steps_y + (sh - 12.0) * 0.5, 12.0, theme.on_accent);
+        } else if active {
+            // A dot, not a glyph: this step is the one happening, not an action to press.
+            let d = (sh * 0.22).clamp(5.0, 7.0);
+            ui.rounded(sx + 9.0 + (12.0 - d) * 0.5, steps_y + (sh - d) * 0.5, d, d, d * 0.5,
+                theme.accent_text);
+        }
+        let label_x = sx + if done || active { 25.0 } else { 9.0 };
+        let label = ui.fit_text(Face::Medium, (sh * 0.40).clamp(9.5, 11.5), name,
+            (step_w - (label_x - sx) - 8.0).max(20.0));
+        ui.text(Face::Medium, (sh * 0.40).clamp(9.5, 11.5), label_x,
+            steps_y + (sh - (sh * 0.40) * 1.45) * 0.5, fg, &label);
+    }
+
+    // ---- Footer: the two actions, right-aligned, and Play when the install is done.
+    let bh = (card_h * 0.105).clamp(34.0, 44.0);
+    let by = top + card_h - pad - bh;
+    let cancel_w = (w * 0.22).clamp(96.0, 150.0);
+    let pause_w = (w * 0.24).clamp(104.0, 168.0);
+    let cx = x + w - pad - cancel_w;
+    let px = cx - pause_w - 10.0;
+    let cancel_rect = ui.button_pill([cx, by, cancel_w, bh], Some(Icon::Close), "Cancel", 0.0, 1.0);
+    let pause_rect = ui.button_pill([px, by, pause_w, bh],
+        Some(if view.paused { Icon::Play } else { Icon::Pause }),
+        if view.paused { "Resume" } else { "Pause" }, 1.0, 1.0);
+    targets.push((pause_rect, pause_action));
+    targets.push((cancel_rect, cancel_action));
+    // The left of the row answers the question the buttons raise: what cancelling does to the
+    // file, said plainly, in the space beside the two buttons.
+    let note = ui.fit_text(Face::Regular, 11.0,
+        "Pause keeps the download; Cancel removes the unfinished file.",
+        (px - ix - 14.0).max(40.0));
+    ui.text(Face::Regular, 11.0, ix, by + (bh - 16.0) * 0.5, theme.text_muted, &note);
+}
+
+/// "Shader pack", "Resource pack", "Mod": the word the install view puts beside the title.
+pub(crate) fn install_kind_label(kind: horizon_client::content_files::Kind) -> &'static str {
+    match kind {
+        horizon_client::content_files::Kind::Shaders => "Shader pack",
+        horizon_client::content_files::Kind::Packs => "Resource pack",
+        horizon_client::content_files::Kind::Mods => "Mod",
+    }
+}
+
+/// The card after an install: it says what landed and where, and puts the two things a player
+/// wants — Play, and the folder — one tap away instead of dropping them on another page.
+fn draw_install_done(
+    ui: &mut Ui,
+    targets: &mut Vec<([f32; 4], Action)>,
+    content_x: f32,
+    content_w: f32,
+    h: f32,
+    receipt: &crate::catalog::InstallReceipt,
+    verdict: Option<&crate::catalog::Verdict>,
+) {
+    let theme = horizon_client::ui_theme::active_theme();
+    let w = content_w;
+    let x = content_x;
+    let pad = (w * 0.045).clamp(14.0, 22.0);
+    let card_h = (h - 58.0 - 14.0).max(180.0);
+    ui.glass([x, 58.0, w, card_h], 22.0, 0.55);
+    let ix = x + pad;
+    let iw = (w - pad * 2.0).max(80.0);
+    let tile = (card_h * 0.22).clamp(54.0, 78.0);
+    let tile_y = 58.0 + pad;
+    // A green tick for a file the game will read, the accent for one it will read with a caveat,
+    // danger for one it cannot read: the icon is the verdict before the text is read.
+    let good = verdict.is_none_or(crate::catalog::Verdict::is_ready);
+    let strict_ready = verdict == Some(&crate::catalog::Verdict::Ready);
+    let tint = if !good { theme.danger } else { theme.accent };
+    ui.rounded(ix, tile_y, tile, tile, tile * 0.3, color::with_alpha(tint, 0.18));
+    ui.stroke_rounded(ix, tile_y, tile, tile, tile * 0.3, 1.0, color::with_alpha(tint, 0.55));
+    ui.icon(
+        if good { Icon::Check } else { Icon::Close },
+        ix + tile * 0.28, tile_y + tile * 0.28, tile * 0.44,
+        if strict_ready { theme.accent_text } else { tint },
+    );
+
+    let title_size = (card_h * 0.075).clamp(18.0, 26.0);
+    let title = ui.fit_text(Face::SemiBold, title_size, &receipt.title, iw);
+    // Two columns: the icon and the verdict of the file; the words and the buttons to its right.
+    let col_x = ix + tile + 16.0;
+    let col_w = (x + w - pad - col_x).max(90.0);
+    ui.text(Face::SemiBold, title_size, col_x, tile_y + 2.0, theme.text_primary, &title);
+    let sub = format!("{} · installed", receipt.detail());
+    let sub_size = (card_h * 0.042).clamp(10.5, 13.0);
+    let sub = ui.fit_text(Face::Regular, sub_size, &sub, col_w);
+    ui.text(Face::Regular, sub_size, col_x, tile_y + title_size + 8.0, theme.text_muted, &sub);
+    // The verdict is the honest line: whether the game will actually read the file, and if not,
+    // what is wrong with it. Then the one action left.
+    let mut line_y = tile_y + title_size + sub_size + 16.0;
+    if let Some(verdict) = verdict {
+        let v_size = (card_h * 0.040).clamp(10.5, 12.5);
+        let line = ui.fit_text(Face::Medium, v_size, verdict.line(), col_w);
+        ui.text(Face::Medium, v_size, col_x, line_y,
+            if verdict.is_ready() { theme.accent_text } else { theme.danger }, &line);
+        line_y += v_size + 10.0;
+    }
+    let next = ui.fit_text(Face::Regular, 11.0, receipt.next_step(), col_w);
+    ui.text(Face::Regular, 11.0, col_x, line_y, theme.text_muted, &next);
+
+    let bh = (card_h * 0.10).clamp(34.0, 44.0);
+    let by = 58.0 + card_h - pad - bh;
+    let play_w = (w * 0.26).clamp(120.0, 180.0);
+    let open_w = (w * 0.24).clamp(110.0, 170.0);
+    let done_w = (w * 0.16).clamp(80.0, 120.0);
+    let dx = x + w - pad - done_w;
+    let ox = dx - open_w - 10.0;
+    let px = ox - play_w - 10.0;
+    let play_rect = ui.button_pill([px, by, play_w, bh], Some(Icon::Play), "Play", 1.0, 1.0);
+    let open_rect = ui.button_pill([ox, by, open_w, bh], Some(Icon::Folder), "Open folder", 0.0, 1.0);
+    let done_rect = ui.button_pill([dx, by, done_w, bh], None, "Done", 0.0, 1.0);
+    targets.push((play_rect, Action::Play));
+    targets.push((open_rect, Action::OpenInstalledFolder(receipt.folder.clone())));
+    targets.push((done_rect, Action::DismissInstallReceipt));
+}
+
+/// Bytes as "12.4 MiB" or "640 KiB": a download's own units, never a rounded guess.
+fn mib(bytes: u64) -> String {
+    let mib = bytes as f64 / 1_048_576.0;
+    if mib >= 1.0 {
+        format!("{mib:.1} MiB")
+    } else {
+        format!("{:.0} KiB", bytes as f64 / 1024.0)
+    }
 }
 
 /// Original geometric art: a lane-crossing game, not Crossy Road assets.
@@ -2134,47 +2312,105 @@ impl Launcher {
         {
             let frac = self.catalog.progress_fraction().clamp(0.0, 1.0);
             self.anim.progress_smooth += (frac - self.anim.progress_smooth) * 0.25;
-            let smooth_frac = self.anim.progress_smooth.clamp(0.04, 1.0);
-            let title = if self.catalog.downloading_title.is_empty() {
-                "Downloading add-on...".to_owned()
-            } else {
-                format!("Installing {}", self.catalog.downloading_title)
-            };
-            let sub_left = format!(
-                "Minecraft 26.3 • {} • Profile {}",
-                source_id.label(),
-                self.catalog.config.profile + 1
-            );
-            let sub_right = format!("{:.0}%", frac * 100.0);
+            let smooth_frac = self.anim.progress_smooth.clamp(0.0, 1.0).max(0.01);
+            let kind = self.catalog.downloading_kind
+                .unwrap_or(horizon_client::content_files::Kind::Mods);
+            let total = self.catalog.downloading_total_bytes.load(Ordering::Relaxed);
+            let done = self.catalog.downloading_done_bytes.load(Ordering::Relaxed);
             let stage = self.catalog.progress_stage();
-            let step_idx = if frac < 0.15 {
-                0
-            } else if frac < 0.72 {
-                1
-            } else if frac < 0.92 {
-                2
-            } else {
+            // Which step is live, from the stage text the job writes. A byte count only exists
+            // while the file is being copied; conversion reads as work with no numbers.
+            let lower = stage.to_ascii_lowercase();
+            let step = if lower.contains("install")
+                || lower.contains("select")
+                || lower.contains("enable")
+                || frac >= 0.9
+            {
                 3
+            } else if lower.contains("check")
+                || lower.contains("validat")
+                || lower.contains("verif")
+                || frac >= 0.72
+            {
+                2
+            } else if lower.contains("download")
+                || lower.contains("fetch")
+                || lower.contains("porting")
+                || lower.contains("compil")
+                || frac >= 0.12
+            {
+                1
+            } else {
+                0
             };
-            draw_my3_progress_view(
+            let transferring = !(lower.contains("download") || lower.contains("fetch"))
+                && step >= 1
+                && step <= 3;
+            let speed = if transferring || self.catalog.is_paused() {
+                None
+            } else {
+                let s = self.catalog.transfer.speed_mib_s;
+                (s > 0.01).then_some(s)
+            };
+            let eta = match (speed, total > 0) {
+                (Some(s), true) if s > 0.01 => {
+                    let rem = total.saturating_sub(done) as f64 / 1_048_576.0;
+                    Some((rem / s).ceil() as u64)
+                }
+                _ => None,
+            };
+            let source_label = source_id.label();
+            let kind_label = install_kind_label(kind);
+            let target = format!("Profile {} · Minecraft 26.3", self.catalog.config.profile + 1);
+            let title = if self.catalog.downloading_title.is_empty() {
+                "Add-on".to_owned()
+            } else {
+                self.catalog.downloading_title.clone()
+            };
+            let view = InstallView {
+                title: &title,
+                folder: kind.folder(),
+                kind_label,
+                source_label,
+                target_label: &target,
+                stage: &stage,
+                fraction: smooth_frac,
+                bytes: (total > 0).then_some((done.min(total), total)),
+                speed,
+                eta_secs: eta,
+                transferring,
+                paused: self.catalog.is_paused(),
+                step,
+                steps: &["Get", "Download", "Check", "Install"],
+                icon: match kind {
+                    horizon_client::content_files::Kind::Shaders => Icon::Shaders,
+                    horizon_client::content_files::Kind::Packs => Icon::Packs,
+                    horizon_client::content_files::Kind::Mods => Icon::Mods,
+                },
+                error: None,
+            };
+            draw_install_view(
                 &mut ui,
                 &mut self.targets,
                 content_x,
                 content_w,
                 h,
-                &title,
-                &sub_left,
-                &sub_right,
-                "Speed unavailable",
-                "ETA unavailable",
-                step_idx,
-                &["Resolve", "Download", "Verify", "Install"],
-                smooth_frac,
-                self.anim.shimmer_phase,
-                &stage,
-                self.catalog.is_paused(),
+                &view,
                 Action::PauseCatalogDownload,
                 Action::CancelCatalogDownload,
+            );
+        } else if self.catalog.page.is_catalog() && self.catalog.install_receipt.is_some() {
+            let receipt = self.catalog.install_receipt.clone().unwrap_or_default();
+            let game = self.catalog.config.game_home(&self.home);
+            let verdict = receipt.verdict(&game);
+            draw_install_done(
+                &mut ui,
+                &mut self.targets,
+                content_x,
+                content_w,
+                h,
+                &receipt,
+                verdict.as_ref(),
             );
         } else if page == Page::Play {
             use horizon_client::official_install::InstallStage;
@@ -2216,19 +2452,27 @@ impl Launcher {
                     InstallStage::Download => "Downloading game resources and sound",
                     other => other.label(),
                 };
-                draw_my3_progress_view(
-                    &mut ui,
-                    &mut self.targets,
-                    content_x,
-                    content_w,
-                    h,
-                    "Getting your game ready",
-                    &sub_left,
-                    &sub_right,
-                    &if total_mib > 0.0 { self.install_transfer.speed_label() } else { "Speed unavailable".into() },
-                    &if total_mib > 0.0 { self.install_transfer.eta_label(done_mib, total_mib) } else { "ETA unavailable".into() },
-                    current,
-                    &[
+                let speed = (total_mib > 0.0).then(|| self.install_transfer.speed_mib_s);
+                let eta = (total_mib > 0.0)
+                    .then(|| self.install_transfer.eta_secs(done_mib, total_mib))
+                    .flatten();
+                let view = InstallView {
+                    title: "Getting your game ready",
+                    folder: "Vortex+ game data",
+                    kind_label: "Game resources",
+                    source_label: "",
+                    target_label: &sub_left,
+                    stage: stage_text,
+                    fraction: smooth_overall,
+                    bytes: (total_mib > 0.0).then(|| {
+                        (progress.done, progress.total)
+                    }),
+                    speed: speed.filter(|s| *s > 0.01),
+                    eta_secs: eta,
+                    transferring: progress.stage != InstallStage::Download,
+                    paused,
+                    step: current,
+                    steps: &[
                         "Metadata",
                         "Download",
                         "Extract",
@@ -2236,10 +2480,16 @@ impl Launcher {
                         "Controls",
                         "Finalize",
                     ],
-                    smooth_overall,
-                    self.anim.shimmer_phase,
-                    stage_text,
-                    paused,
+                    icon: Icon::HorizonLogo,
+                    error: None,
+                };
+                draw_install_view(
+                    &mut ui,
+                    &mut self.targets,
+                    content_x,
+                    content_w,
+                    h,
+                    &view,
                     Action::PauseInstall,
                     Action::CancelInstall,
                 );
@@ -7730,6 +7980,44 @@ impl Launcher {
         // Modal Bottom Action Bar
         ui.rounded(mx + 16.0, my + mh - 56.0, mw - 32.0, 1.0, 0.0, my3_border());
 
+        let busy_here = self.catalog.busy()
+            && self.catalog.downloading.as_ref().is_some_and(|(_, id)| *id == modal.project.id);
+        if busy_here {
+            // The dialog does not close under the player: it turns into the install, with the
+            // same bar, the same step and the same real numbers as the full-page view.
+            let frac = self.catalog.progress_fraction().clamp(0.0, 1.0);
+            let stage = self.catalog.progress_stage();
+            let total = self.catalog.downloading_total_bytes.load(Ordering::Relaxed);
+            let done = self.catalog.downloading_done_bytes.load(Ordering::Relaxed);
+            let bar_y = my + mh - 96.0;
+            let bar_x = mx + 18.0;
+            let bar_w = mw - 36.0;
+            ui.rounded(bar_x, bar_y, bar_w, 7.0, 3.5, my3_surface_high());
+            if frac > 0.0 {
+                ui.rounded(bar_x, bar_y, (bar_w * frac).max(7.0), 7.0, 3.5, my3_accent());
+            }
+            let stats = if total > 0 {
+                format!("{} / {}  ·  {:.0}%", mib(done.min(total)), mib(total), frac * 100.0)
+            } else {
+                format!("{:.0}%", frac * 100.0)
+            };
+            let line = ui.fit_text(Face::Regular, 11.5, &stage, bar_w - 90.0);
+            ui.text(Face::Regular, 11.5, bar_x, bar_y - 17.0, my3_muted(), &line);
+            let stats = ui.fit_text(Face::Medium, 11.5, &stats, 90.0);
+            ui.text(Face::Medium, 11.5, bar_x + bar_w - 88.0, bar_y - 17.0, my3_text(), &stats);
+            let paused = self.catalog.is_paused();
+            let cancel_rect = ui.button_pill(
+                [mx + 18.0, my + mh - 48.0, 108.0, 38.0], Some(Icon::Close), "Cancel", 0.0, 1.0);
+            let pause_rect = ui.button_pill(
+                [mx + 136.0, my + mh - 48.0, mw - 154.0, 38.0],
+                Some(if paused { Icon::Play } else { Icon::Pause }),
+                if paused { "Resume install" } else { "Pause install" },
+                1.0, 1.0);
+            self.targets.push((cancel_rect, Action::CancelCatalogDownload));
+            self.targets.push((pause_rect, Action::PauseCatalogDownload));
+            return;
+        }
+
         button(
             ui,
             &mut self.targets,
@@ -8657,7 +8945,7 @@ impl Launcher {
                     ),
                     (
                         "Mobile Shader Compatibility",
-                        "Render shader packs with the safe built-in mobile shader instead of device GPU programs, so a pack can never close the game",
+                        "On: packs use the safe built-in mobile shader instead of their own GPU programs. Off by default, so a downloaded pack actually runs; if a pack closes the game, Vortex+ turns this back on by itself",
                         SettingControl::Toggle(
                             c.shader_compatibility,
                             Action::ToggleShaderCompatibility,
@@ -10624,8 +10912,34 @@ impl Launcher {
             Some(Action::PauseCatalogDownload) => {
                 self.catalog.toggle_pause();
             }
+            Some(Action::DismissInstallReceipt) => {
+                self.catalog.install_receipt = None;
+            }
+            Some(Action::OpenInstalledFolder(folder)) => {
+                // The system Files app shows the real folder, so what "installed" means is
+                // something the player can check rather than take on trust.
+                let home = self.catalog.config.game_home(&self.home);
+                let dir = home.join(&folder);
+                let doc = crate::document_store::folder_id(
+                    self.catalog.config.profile,
+                    match folder.as_str() {
+                        "resourcepacks" => "packs",
+                        "shaderpacks" => "shaders",
+                        "horizon-mods" | "horizon-native-mods" => "mods",
+                        other => other,
+                    },
+                );
+                if !crate::platform::open_documents(&doc) {
+                    self.catalog.status = format!(
+                        "Open Files and choose Vortex+ › {} to see {}.",
+                        dir.file_name().and_then(|n| n.to_str()).unwrap_or(&folder),
+                        dir.display()
+                    );
+                }
+            }
             Some(Action::CancelCatalogDownload) => {
                 self.catalog.cancel_download();
+                self.catalog.install_receipt = None;
             }
             Some(Action::ConfirmExit) => {
                 events.exit();
@@ -10677,12 +10991,30 @@ impl Launcher {
                 }
             }
             Some(Action::InstallModalProject) => {
+                if let Some((project, idx)) = self.catalog.project_modal.as_ref().map(|m| {
+                    (m.project.clone(), m.catalog_index)
+                }) {
+                    if let Some(idx) = idx
+                        && self.catalog.results.get(idx).is_some()
+                    {
+                        self.catalog.install_receipt = None;
+                        self.catalog.install(&self.home, idx);
+                    } else if self.catalog.busy() {
+                        // Already working on something: say so instead of silently doing nothing.
+                        self.catalog.status =
+                            "Finish or cancel the install that is running first.".into();
+                        return Ok(());
+                    } else {
+                        // A project that came from a search on another page still installs: the
+                        // catalog keeps its own copy rather than requiring it to be in `results`.
+                        self.catalog.install_project(&self.home, project);
+                        self.catalog.install_receipt = None;
+                    }
+                }
                 if let Some(modal) = self.catalog.project_modal.take() {
                     self.catalog.modal_worker = None;
                     if let Some(id) = modal.bundled_id {
                         self.toggle_bundled_mod(id)?;
-                    } else if let Some(idx) = modal.catalog_index {
-                        self.catalog.install(&self.home, idx);
                     }
                 }
             }
@@ -11889,7 +12221,12 @@ impl Launcher {
                 };
                 crate::platform::show(initial);
             }
-            Some(Action::Install(i)) => self.catalog.install(&self.home, i),
+            Some(Action::Install(i)) => {
+                // A fresh install replaces the last one's card; the page then shows this job.
+                self.catalog.install_receipt = None;
+                self.anim.progress_smooth = 0.0;
+                self.catalog.install(&self.home, i);
+            }
             Some(Action::Next) => {
                 let is_horizon_paged = self.catalog.page == Page::Mods
                     || (self.catalog.page == Page::Shaders

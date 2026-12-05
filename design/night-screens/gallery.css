@@ -2966,3 +2966,124 @@ html[data-sky="color"] body {
   .skins { grid-template-columns: 200px minmax(0, 1fr); }
   .skin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* · Install --------------------------------------------------------------------------------------
+   The install plate: a two-column head (the file's tile and verdict on the left, its name, its
+   folder and the live line on the right), one wide bar, then the four steps as pills. The blurbs
+   are the launcher's words, not a mock's. */
+.install-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 14px;
+}
+.install-plate {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 22px;
+}
+.install-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+}
+.install-tile {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  color: var(--night-accent-hi);
+  background: color-mix(in srgb, var(--night-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--night-accent) 55%, transparent);
+}
+.install-tile.is-ok {
+  color: var(--night-ink);
+}
+.install-names {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.install-title {
+  font-size: 17px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.install-sub {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.install-dest {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--night-accent-hi);
+}
+.install-pct {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--night-card-hi);
+}
+.install-bar {
+  height: 10px;
+  border-radius: 999px;
+}
+.install-stage {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.install-stats {
+  font-size: 11.5px;
+  color: var(--night-muted);
+  min-height: 1em;
+}
+.install-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.install-steps .pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--night-muted);
+  background: color-mix(in srgb, var(--night-ink) 5%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.install-steps .pill.is-done {
+  color: var(--night-ink);
+  background: color-mix(in srgb, var(--night-accent) 85%, transparent);
+}
+.install-steps .pill.is-now {
+  color: var(--night-ink);
+  background: color-mix(in srgb, var(--night-accent) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--night-accent) 90%, transparent);
+}
+.install-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.install-foot .dim:first-child {
+  flex: 1;
+  min-width: 160px;
+  font-size: 11px;
+}

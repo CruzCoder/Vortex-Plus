@@ -32,13 +32,59 @@ class DownloadUpdatesTests(unittest.TestCase):
         self.assertIn('self.action(events)', launcher)
         self.assertIn('if let Err(error) = result', launcher)
 
-    def test_download_ui_and_missing_metrics_are_not_fabricated(self):
+    def test_install_view_shows_real_bytes_and_no_invented_metrics(self):
         pages = read('crates/horizon-client/src/android/launcher_pages.rs')
-        block = pages.split('fn draw_my3_progress_view(',1)[1].split('fn draw_cross_road(',1)[0]
-        for v in ('GradientDirection::Horizontal', 'timeline_y', '"Resume"', '"Cancel"', 'pause_action', 'cancel_action'):
+        block = pages.split('fn draw_install_view(',1)[1].split('fn draw_cross_road(',1)[0]
+        # The bar, the two actions the view exposes, and the live line are all in the view.
+        for v in ('pause_action', 'cancel_action', '"Resume"', '"Pause"', 'view.bytes',
+                  'view.speed', 'view.eta_secs', 'view.steps', 'view.stage'):
             self.assertIn(v, block)
+        # Nothing is fabricated: the old placeholder strings and the guessed total are gone, and
+        # the sizes come from the source's file record.
         self.assertNotIn('55.3 * f64::from(overall)', pages)
-        self.assertIn('Speed unavailable', pages)
+        self.assertNotIn('Speed unavailable', pages)
+        self.assertNotIn('ETA unavailable', pages)
+        catalog = read('crates/horizon-client/src/android/catalog.rs')
+        self.assertIn('pub downloading_total_bytes:', catalog)
+        self.assertIn('pub downloading_done_bytes:', catalog)
+        self.assertIn('total_bytes.store(file.size, Ordering::Relaxed);', catalog)
+        self.assertIn('fn eta_secs(', catalog)
+
+    def test_installer_has_a_card_for_each_addon_kind_and_a_done_state(self):
+        pages = read('crates/horizon-client/src/android/launcher_pages.rs')
+        self.assertIn('fn draw_install_done(', pages)
+        self.assertIn('Action::OpenInstalledFolder(', pages)
+        self.assertIn('DismissInstallReceipt', pages)
+        for word in ('"Shader pack"', '"Resource pack"', '"Mod"'):
+            self.assertIn(word, pages)
+        # The dialog installs in place: the project modal becomes the same progress card.
+        modal = pages.split('fn draw_project_modal(', 1)[1]
+        self.assertIn('if busy_here {', modal)
+        self.assertIn('Action::PauseCatalogDownload', modal)
+        # The gallery draws the same card, so the design and the code cannot drift apart.
+        screens = read('design/night-screens/screens.js')
+        self.assertIn('const installCard =', screens)
+        self.assertIn('Installs into ${folder}', screens)
+        self.assertIn('the game reads this file', screens)
+        self.assertIn('["s13", () => frame(install())],', screens)
+
+    def test_a_download_is_usable_after_it_is_installed(self):
+        catalog = read('crates/horizon-client/src/android/catalog.rs')
+        # A resource pack is selected in the game's pack list, a shader pack is picked, so the
+        # file the player downloaded is the file the game loads.
+        self.assertIn('settings.resource_packs.push(id);', catalog)
+        self.assertIn('settings.horizon.shader_pack = name;', catalog)
+        # Compatibility no longer neuters every pack by default; the guard still rescues a device.
+        self.assertIn('pub shader_compatibility: bool,', catalog)
+        config = catalog.split('impl Default for Config {', 1)[1].split('impl Config', 1)[0]
+        self.assertIn('shader_compatibility: false,', config)
+        launcher = read('crates/horizon-client/src/android/launcher.rs')
+        self.assertIn('catalog.config.shader_compatibility = true;', launcher)
+        # A pack zipped one folder deep, or unpacked into its own folder, is still read.
+        packs = read('crates/horizon-client-render/src/packs.rs')
+        self.assertIn('pub fn inspect(path: &Path) -> Result<Pack, Unreadable>', packs)
+        self.assertIn('single_nested_meta', packs)
+        self.assertIn('fn nested_meta(zip: &Zip)', packs)
 
     def test_cancel_keeps_worker_until_cooperative_stop(self):
         launcher = read('crates/horizon-client/src/android/launcher.rs')

@@ -445,10 +445,44 @@ impl Pack {
 }
 fn read_meta(source: &Source) -> Option<serde_json::Value> {
     let bytes = match source {
-        Source::Dir(d) => fs::read(d.join("pack.mcmeta")).ok()?,
-        Source::Zip(z) => Zip::open(z).ok()?.read("pack.mcmeta").ok()?,
+        Source::Dir(d) => fs::read(d.join("pack.mcmeta")).ok().or_else(|| {
+            // A pack unpacked with its own folder inside the one it was put into
+            // (`resourcepacks/BSL/BSL/pack.mcmeta`) still has a pack.mcmeta: find it rather than
+            // letting the pack vanish from the list with no explanation.
+            single_nested_meta(d).and_then(|dir| fs::read(dir.join("pack.mcmeta")).ok())
+        })?,
+        Source::Zip(z) => nested_meta(&Zip::open(z).ok()?)?,
     };
     parse_meta(&bytes)
+}
+/// The one sub-folder of `dir` holding a `pack.mcmeta`, when the pack was zipped a level deep.
+fn single_nested_meta(dir: &Path) -> Option<PathBuf> {
+    let mut found = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && p.join("pack.mcmeta").is_file());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+/// `pack.mcmeta` from the archive's root, or from the single top-level folder it was zipped
+/// inside — the shape most downloaded packs have, which used to make the pack unreadable.
+fn nested_meta(zip: &Zip) -> Option<Vec<u8>> {
+    if let Ok(bytes) = zip.read("pack.mcmeta") {
+        return Some(bytes);
+    }
+    let prefix = zip
+        .names()
+        .filter_map(|name| name.split_once('/'))
+        .filter(|(head, tail)| *tail == "pack.mcmeta" && !head.is_empty() && !head.contains('/'))
+        .map(|(head, _)| head.to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut prefixes = prefix.into_iter();
+    let head = prefixes.next()?;
+    if prefixes.next().is_some() {
+        return None;
+    }
+    zip.read(&format!("{head}/pack.mcmeta")).ok()
 }
 /// The first JSON value of a `pack.mcmeta`: what follows it is ignored, as some packs sign the
 /// file with a comment after the closing brace. Gson reads past a UTF-8 byte order mark;
@@ -461,6 +495,72 @@ fn parse_meta(bytes: &[u8]) -> Option<serde_json::Value> {
 }
 fn pack(id: String, title: Text, source: Source) -> Option<Pack> {
     pack_for(id, title, source, RESOURCE_FORMAT)
+}
+/// A pack zip or folder with no readable `pack.mcmeta`, and why: the launcher shows this instead
+/// of a download that quietly does nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    /// No `pack.mcmeta` at the root or in a single top-level folder.
+    NoMeta,
+    /// A `pack.mcmeta` whose JSON is not a pack's: the `pack` object is missing.
+    NotAPack,
+    /// More than one top-level folder has a `pack.mcmeta`: which one is the pack is ambiguous.
+    Ambiguous,
+    /// The file could not be opened as a zip, or the folder read.
+    Unreadable,
+}
+impl Unreadable {
+    /// The sentence the launcher puts beside the file name.
+    pub fn why(&self) -> &'static str {
+        match self {
+            Self::NoMeta => "no pack.mcmeta inside: not a resource pack as the game reads them",
+            Self::NotAPack => "pack.mcmeta has no \"pack\" object",
+            Self::Ambiguous => "more than one pack.mcmeta inside: zip the pack itself, not a folder of packs",
+            Self::Unreadable => "the ZIP could not be opened: the download is probably truncated",
+        }
+    }
+}
+/// Read `path` as a pack and say what is wrong when it is not one: the same checks `discover`
+/// makes, but explaining the failure instead of skipping the file.
+pub fn inspect(path: &Path) -> Result<Pack, Unreadable> {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let source = if path.is_dir() {
+        Source::Dir(path.to_path_buf())
+    } else if name.ends_with(".zip") {
+        Source::Zip(path.to_path_buf())
+    } else {
+        return Err(Unreadable::Unreadable);
+    };
+    let meta = read_meta_strict(&source)?;
+    if !meta["pack"].is_object() {
+        return Err(Unreadable::NotAPack);
+    }
+    pack_for(format!("file/{name}"), Text::literal(name), source, RESOURCE_FORMAT)
+        .ok_or(Unreadable::NotAPack)
+}
+/// [`read_meta`], but distinguishing "no file" from "more than one candidate".
+fn read_meta_strict(source: &Source) -> Result<serde_json::Value, Unreadable> {
+    let bytes = match source {
+        Source::Dir(d) => fs::read(d.join("pack.mcmeta"))
+            .ok()
+            .or_else(|| single_nested_meta(d).and_then(|dir| fs::read(dir.join("pack.mcmeta")).ok()))
+            .ok_or(Unreadable::NoMeta)?,
+        Source::Zip(z) => {
+            let zip = Zip::open(z).map_err(|_| Unreadable::Unreadable)?;
+            nested_meta(&zip).ok_or_else(|| {
+                // The file is readable but the metadata is not where a pack keeps it: either the
+                // pack was re-zipped one folder deep twice, or it isn't a pack at all.
+                if zip.names().any(|n| n.ends_with("/pack.mcmeta")) {
+                    Unreadable::Ambiguous
+                } else {
+                    Unreadable::NoMeta
+                }
+            })?
+        }
+    };
+    parse_meta(&bytes).ok_or(Unreadable::NotAPack)
 }
 /// A pack whose compatibility is against `format`.
 fn pack_for(id: String, title: Text, source: Source, format: (i64, i64)) -> Option<Pack> {

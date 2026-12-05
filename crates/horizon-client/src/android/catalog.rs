@@ -499,6 +499,8 @@ pub enum Page {
     Skins,
     Music,
     SkinOnline,
+    /// Vortex Settings: the three built-in features and the battery saver, in the launcher.
+    Vortex,
 }
 impl Page {
     pub const ALL: [Self; 10] = [
@@ -529,6 +531,7 @@ impl Page {
             Page::Skins => "Skins",
             Page::Music => "Musics",
             Page::SkinOnline => "Skin Online",
+            Page::Vortex => "Vortex Settings",
         }
     }
     pub fn is_catalog(self) -> bool {

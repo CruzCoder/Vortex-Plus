@@ -1035,6 +1035,7 @@ fn page_icon(page: Page) -> Icon {
         Page::Skins => Icon::Skins,
         Page::Music => Icon::Music,
         Page::SkinOnline => Icon::Skins,
+        Page::Vortex => Icon::Settings,
     }
 }
 
@@ -1982,6 +1983,12 @@ impl Launcher {
         if r.suspended {
             return Ok(());
         }
+        // The power saver works while the launcher is in front: it keeps a static page from
+        // waking the GPU sixty times a second and dims the wallpaper's animation. It writes only
+        // the hidden saver file; no page, layout or control of the launcher changes.
+        // The same game home the Settings row saves to, so both sides read one file.
+        let home = self.catalog.config.game_home(&self.home);
+        crate::launcher_power_tick(&home, self.focused, self.bg_poster.is_some());
         // Essential launcher controls must not depend on receiving enough redraws
         // to finish a startup animation. Slow devices can otherwise remain with
         // a partially visible navigation bar and no Play button.
@@ -2067,6 +2074,28 @@ impl Launcher {
         } else if self.catalog.page == Page::Music {
             ui.h = full_h;
             self.draw_music_fullscreen(&mut ui, w, full_h, ime_top_dp);
+        } else if self.catalog.page == Page::Vortex {
+            // Vortex Settings' own page, inside the same content rectangle every page gets, so
+            // the dock, the header and the sheet stay the launcher's.
+            let settings = crate::vortex_launcher_settings(&self.home);
+            let line = crate::vortex_page::status_line(&settings);
+            // The same content column every page opens in (the dock owns the right edge).
+            let content_x = (w * 0.34).max(260.0);
+            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
+            // The page reports its cards here and the launcher records them as its own actions,
+            // so the click map stays in this file and the page stays free of it.
+            let mut cards = Vec::new();
+            crate::vortex_page::draw(
+                &mut ui,
+                content_x,
+                content_w,
+                h,
+                &settings,
+                &line,
+                &mut cards,
+            );
+            self.targets
+                .extend(cards.into_iter().map(|(rect, row)| (rect, Action::VortexRow(row))));
         } else if self.catalog.page == Page::SkinOnline {
             ui.h = full_h;
             self.skin_online.draw(
@@ -8919,7 +8948,17 @@ impl Launcher {
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
                 let gesture_on = c.gesture_controls || touch_cfg.gesture_controls;
 
-                let rows: [(&str, &str, SettingControl<'_>); 14] = [
+                // Vortex Settings' own row: the way into the new page. It is one row, at the top of
+                // this list; every row below it is exactly as it was.
+                let vortex_summary = crate::vortex_page::summary(&crate::vortex_launcher_settings(
+                    &self.catalog.config.game_home(&self.home),
+                ));
+                let rows: [(&str, &str, SettingControl<'_>); 15] = [
+                    (
+                        "Vortex Settings",
+                        "Battery saver, health indicator, emotes and the armor HUD",
+                        SettingControl::Button(&vortex_summary, Action::OpenVortexSettings, true),
+                    ),
                     (
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
@@ -10914,6 +10953,21 @@ impl Launcher {
             }
             Some(Action::DismissInstallReceipt) => {
                 self.catalog.install_receipt = None;
+            }
+            Some(Action::OpenVortexSettings) => {
+                self.catalog.page = Page::Vortex;
+                self.catalog.scroll = 0.0;
+                self.anim.trigger_page_transition();
+            }
+            Some(Action::VortexRow(row)) => {
+                let home = self.catalog.config.game_home(&self.home);
+                let mut settings = crate::vortex_launcher_settings(&home);
+                row.apply(&mut settings);
+                // Saved at once, to the same file the game reads: the next Play sees it.
+                self.catalog.status = match settings.save(&home) {
+                    Ok(()) => format!("{}: {}", row.title(), row.value(&settings)),
+                    Err(error) => format!("Could not save Vortex Settings: {error}"),
+                };
             }
             Some(Action::OpenInstalledFolder(folder)) => {
                 // The system Files app shows the real folder, so what "installed" means is

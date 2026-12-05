@@ -510,6 +510,16 @@ impl Game<'_> {
         m.extra.crouching = crouching;
         // Guests and server players take their pose from DATA_POSE, not here.
         m.extra.avatar_pose = pose;
+        // Vortex Settings' emotes: the local player's own model takes the emote's pose while one
+        // is playing, and stands normally the tick it ends. Nothing is written to `pose`, so the
+        // network state a server sees is untouched.
+        if let Some(emote) = self.emote_pose() {
+            m.body_yaw = m.yaw;
+            if emote.seated {
+                m.extra.crouching = true;
+            }
+            m.head_pitch = (m.head_pitch + emote.head_pitch).clamp(-90.0, 90.0);
+        }
         m.extra.passenger = riding;
         m.extra.previous_velocity = m.velocity;
         m.velocity = velocity;

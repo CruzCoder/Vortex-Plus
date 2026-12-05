@@ -1118,7 +1118,9 @@ impl Launcher {
                 crate::catalog::SettingsCategory::Account => LauncherSection::Account,
                 _ => LauncherSection::Settings,
             },
-            Page::ControlsStudio | Page::Compiler | Page::Installed => LauncherSection::Settings,
+            Page::ControlsStudio | Page::Compiler | Page::Installed | Page::Vortex => {
+                LauncherSection::Settings
+            }
         };
         presence::set_detailed(
             Status::Launcher(section),
@@ -1677,6 +1679,9 @@ impl ApplicationHandler for Launcher {
     }
     fn suspended(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
+        // Power saver: the battery listener is re-armed after a resume, and its Activity
+        // reference refreshed. A failure here must not affect the suspend path.
+        crate::power_saver::start();
         self.flush_pending_saves(true);
         if self.game.is_some() {
             self.run_game_guarded(events, |g| g.suspended(events));
@@ -1922,7 +1927,10 @@ impl ApplicationHandler for Launcher {
             {
                 16
             } else {
-                50
+                // Power saver: a page that is not moving may rest a little longer. It only ever asks
+                // for a wait between 33 and 100 ms in place of this branch's 50, so nothing that
+                // animates (the 16 ms branch) can be slowed by it.
+                (crate::launcher_wait().as_millis() as u64).clamp(33, 100)
             };
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(frame_ms),

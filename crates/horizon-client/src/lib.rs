@@ -66,6 +66,13 @@ pub mod fire_render;
 pub mod first_person;
 pub mod flatgen;
 pub mod friends_screen;
+/// Vortex Settings: the power saver, built-in emotes and the health indicator (additive; see
+/// `docs/vortex-suite.md` for the injection points).
+pub mod vortex_suite;
+/// The emote wheel's layout and hit-testing (additive; `game/vortex_suite.rs` plays it).
+pub mod vortex_emotes_wheel;
+/// The Vortex Settings screen, drawn in the pause menu's own idiom.
+pub mod vortex_settings_screen;
 pub mod furnace;
 pub mod game_mode_switcher;
 pub mod game_rules_screen;

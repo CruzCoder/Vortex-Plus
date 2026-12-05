@@ -427,8 +427,9 @@ pub(super) enum Action {
     PauseCatalogDownload,
     /// Close the card an install leaves behind.
     DismissInstallReceipt,
-    /// Show `shaderpacks` / `resourcepacks` / `horizon-mods` in the system file manager.
-    OpenInstalledFolder(String),
+    /// Show `shaderpacks` / `resourcepacks` / `horizon-mods` in the system file manager. A
+    /// `&'static str` from `receipt.folder_name`, so `Action` stays `Copy` for every other target.
+    OpenInstalledFolder(&'static str),
     /// Open Vortex Settings, from the row in Settings.
     OpenVortexSettings,
     /// Press one of its cards, by index into `vortex_page::ROWS`.
@@ -1435,7 +1436,7 @@ fn draw_install_done(
     let open_rect = ui.button_pill([ox, by, open_w, bh], Some(Icon::Folder), "Open folder", 0.0, 1.0);
     let done_rect = ui.button_pill([dx, by, done_w, bh], None, "Done", 0.0, 1.0);
     targets.push((play_rect, Action::Play));
-    targets.push((open_rect, Action::OpenInstalledFolder(receipt.folder.clone())));
+    targets.push((open_rect, Action::OpenInstalledFolder(receipt.folder_name())));
     targets.push((done_rect, Action::DismissInstallReceipt));
 }
 
@@ -7748,6 +7749,9 @@ impl Launcher {
         }) else {
             return;
         };
+        // Read before the modal is borrowed mutably: `busy` takes the whole catalog, and the
+        // body below holds `&mut self.catalog.project_modal` for its whole length.
+        let catalog_busy = self.catalog.busy();
         let Some(modal) = &mut self.catalog.project_modal else {
             return;
         };
@@ -8013,9 +8017,6 @@ impl Launcher {
         // Modal Bottom Action Bar
         ui.rounded(mx + 16.0, my + mh - 56.0, mw - 32.0, 1.0, 0.0, my3_border());
 
-        // Read before `modal` is used: `busy` takes the whole catalog, which is already borrowed
-        // mutably through `project_modal`.
-        let catalog_busy = self.catalog.busy();
         let busy_here = catalog_busy
             && self.catalog.downloading.as_ref().is_some_and(|(_, id)| *id == modal.project.id);
         if busy_here {
@@ -10983,10 +10984,12 @@ impl Launcher {
                 // The system Files app shows the real folder, so what "installed" means is
                 // something the player can check rather than take on trust.
                 let home = self.catalog.config.game_home(&self.home);
-                let dir = home.join(&folder);
+                // The receipt's own folder when it is one of the three, its literal name otherwise
+                // (a data pack and a world download keep the name they were installed under).
+                let dir = home.join(folder);
                 let doc = crate::document_store::folder_id(
                     self.catalog.config.profile,
-                    match folder.as_str() {
+                    match folder {
                         "resourcepacks" => "packs",
                         "shaderpacks" => "shaders",
                         "horizon-mods" | "horizon-native-mods" => "mods",

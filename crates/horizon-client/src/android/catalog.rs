@@ -589,6 +589,19 @@ impl Verdict {
     }
 }
 
+impl InstallReceipt {
+    /// The folder as one of the three names the launcher's handler knows, so the action a card
+    /// records is a plain `&'static str` and `Action` stays `Copy`.
+    pub fn folder_name(&self) -> &'static str {
+        match self.folder.as_str() {
+            "resourcepacks" => "resourcepacks",
+            "shaderpacks" => "shaderpacks",
+            "horizon-native-mods" => "horizon-native-mods",
+            _ => "horizon-mods",
+        }
+    }
+}
+
 /// What an install left behind, for the card that shows when it finishes: the pack or mod's
 /// name, the folder it went into, and the one thing left to do.
 #[derive(Clone, Default, PartialEq, Eq)]

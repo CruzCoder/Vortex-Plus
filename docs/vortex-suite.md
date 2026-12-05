@@ -196,10 +196,10 @@ saves on press, and the game re-reads at launch. Nothing needs a restart.
 
 ---
 
-## 5. The APK build's two existing errors
+## 5. Two errors in the launcher that the APK job caught
 
-`Vortex+ · APK` fails on this branch, and it failed the same way on the commit this work started
-from (`9e01091`), before a line of this feature existed. Two errors in
+The `Vortex+ · APK` job was red on this branch, and it was red the same way on the commit this work
+started from (`9e01091`), before a line of this feature existed. Two errors in
 `crates/horizon-client/src/android/launcher_pages.rs`:
 
 ```
@@ -207,17 +207,20 @@ E0204 the trait `Copy` cannot be implemented for this type   (Action, line 407)
 E0502 cannot borrow `self.catalog` as immutable              (busy_here, ~line 7983)
 ```
 
-`Action` derives `Copy` and has a `String` variant (`OpenInstalledFolder`), and the install modal
-holds `&mut self.catalog.project_modal` while asking `self.catalog.busy()`. Both are in the
-installer that shipped in `9e01091`; neither is touched by this feature. They are left alone here
-on purpose, so this branch does not quietly change code the feature does not need, and so the
-diff stays reviewable. Fixing them is two small edits (`Clone` in place of `Copy`, and reading
-`busy()` before the modal borrow) and belongs in its own change.
+* `Action` derives `Copy` but carries `OpenInstalledFolder(String)`.
+* the install modal holds `&mut self.catalog.project_modal` for its whole body and then asks
+  `self.catalog.busy()`.
 
-Everything this feature adds was brought to a clean build against the same compiler: the errors
-the APK job reported for these files (`geometry`'s return type, the missing `Action` variants,
-`anyhow` in the game binary, the two borrows in `perspective.rs` and the modal, the JNI closure's
-type) are fixed. `tools/check_public_tree.py` and `tests/test_android_release_audit.py` both pass.
+Both are fixed here, because the launcher has to build before any of this can be tried:
+
+* the receipt's folder travels as a `&'static str` (`InstallReceipt::folder_name()` maps it to one
+  of the three folder names, and the handler's `match` only ever compared those), so `Action`
+  stays `Copy` and no other target changes;
+* `busy()` is read as one `bool` before the modal borrow starts, which is what the borrow checker
+  asks for and is also one call instead of one per frame.
+
+The fix is two small edits and is worth reading on its own; the feature does not depend on it
+beyond needing an APK to install.
 
 ## 6. Testing
 

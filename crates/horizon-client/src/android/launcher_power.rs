@@ -1,5 +1,5 @@
-//! The launcher's half of the battery saver: it keeps the battery listener alive while the launcher
-//! is in front, and gives the foreground window a reason to rest when nothing on it is moving.
+//! The launcher's half of the battery saver: it gives the foreground window a reason to rest when
+//! nothing on it is moving.
 //!
 //! This is separate from `game/vortex_suite.rs` on purpose. The game side owns the in-game plan
 //! (fps cap, render distance, effects); this side owns only what a launcher window can do without
@@ -33,11 +33,6 @@ pub fn level_for(home: &Path) -> PowerLevel {
 /// The launcher's own frame pacing is unchanged: this only asks it to wait longer while the window
 /// is not in front or the page has nothing moving.
 pub fn launcher_power_tick(home: &Path, focused: bool, animating: bool) {
-    // The game side needs the listener whenever the launcher is in front, so Play has a reading.
-    #[cfg(target_os = "android")]
-    if focused {
-        crate::power_saver::start();
-    }
     let level = level_for(home);
     if level == PowerLevel::Performance {
         WAIT.with(|w| *w.borrow_mut() = Duration::from_millis(12));

@@ -17,17 +17,19 @@ launcher page; all three read and write one file.
 | `crates/horizon-client/src/vortex_settings_screen.rs` | Rust | The in-game **Vortex Settings** screen (six toggle rows + the saver's live line + Done). Pure drawing and hit-testing, 5 tests. |
 | `crates/horizon-client/src/vortex_emotes_wheel.rs` | Rust | The emote wheel: geometry, wedge hit-testing, drawing. Touch-first, 3 tests. |
 | `crates/horizon-client/src/game/vortex_suite.rs` | Rust | The only file that touches `Game`: applies the power plan to `Settings`, draws the armour HUD, the health suffix, the emote button and the wheel, and holds `VortexSuiteState`. |
-| `crates/horizon-client/src/android/power_saver.rs` | Rust | JNI bridge to the Java class below (battery %, charging, `THERMAL_STATUS_*`, screen interactive). Every call is failure-tolerant. |
+| `crates/horizon-client/src/android/power_saver.rs` | Rust | Reads `BatteryManager` and `PowerManager` straight from Rust through JNI — same shape as `android/platform.rs`'s vibrator. Battery %, charging, `getCurrentThermalStatus()`, `isInteractive()`. Every call is failure-tolerant. |
 | `crates/horizon-client/src/android/launcher_power.rs` | Rust | The launcher's half: keeps the battery listener alive while the launcher is in front and lets a still page rest. It can only ever ask for a *longer* wait than the 50 ms the launcher already used. |
 | `crates/horizon-client/src/android/vortex_page.rs` | Rust | The launcher's **Vortex Settings** page (six cards), inside the launcher's existing page sheet. 5 tests. |
-| `packaging/android/java/dev/horizon/android/powersaver/VortexPowerSaver.java` | Java | `BatteryManager` + `PowerManager` (`addThermalStatusListener`, Android 10+). Sticky battery broadcast, no polling, every call in try/catch. |
+**No Java file.** This repository tracks its own `.java` bridges only by exact path in
+`tools/check_public_tree.py`; a new class would mean a new exception there and a failed
+`Check public source and packaging boundaries` job. Reading the two system services directly from
+Rust needs none, so the feature ships as Rust only.
 
 Language note: the launcher is **not** Java/Kotlin and **not** Pojav-based. It is a Rust client
 (`crates/horizon-client`, wgpu renderer) with a thin Java `NativeActivity`
-(`packaging/android/java/dev/horizon/android/HorizonActivity.java`) for Android services. The two
-new pieces that need Android APIs are therefore Java-only (the power listener) and Rust-JNI
-(everything else). The game targets **Minecraft 26.3** (`horizon_core::version`), i.e. the
-`RESOURCE_PACK_FORMAT (97, 1)` era.
+(`packaging/android/java/dev/horizon/android/HorizonActivity.java`). Android services are reached
+from Rust through JNI, and this change follows the same route. The game targets **Minecraft 26.3**
+(`horizon_core::version`), i.e. the `RESOURCE_PACK_FORMAT (97, 1)` era.
 
 ---
 
@@ -98,10 +100,9 @@ pub(crate) fn power_store() -> …                                       // new
 pub(crate) fn vortex_launcher_settings(…) -> SuiteSettings             // new
 ```
 
-### `crates/horizon-client/src/android/launcher.rs` (two hooks)
+### `crates/horizon-client/src/android/launcher.rs` (one hook)
 
-* `fn suspended`: `crate::power_saver::start();` (re-arms the listener after a resume).
-* the frame pacer's `else` branch: `(crate::launcher_wait().as_millis() as u64).clamp(33, 100)`
+* the frame pacer's quiet `else` branch: `(crate::launcher_wait().as_millis() as u64).clamp(33, 100)`
   in place of the literal `50`. It cannot slow anything that animates (that branch is `16`).
 
 ### `crates/horizon-client/src/android/launcher_pages.rs` (launcher page)
@@ -116,22 +117,10 @@ pub(crate) fn vortex_launcher_settings(…) -> SuiteSettings             // new
 
 `Page::Vortex` variant and its `name()` arm — nothing else.
 
-### Java (one line, optional)
+### Java
 
-The listener is started from Rust (`start()` on the launcher's first focused frame). If you would
-rather start it from Java, add one line in `HorizonActivity.onCreate`:
-
-```java
-dev.horizon.android.powersaver.VortexPowerSaver.start(this);
-```
-
-and one in `onDestroy`:
-
-```java
-dev.horizon.android.powersaver.VortexPowerSaver.stop(this);
-```
-
-Neither is required; the class is idempotent and tolerates being started twice.
+None. There is nothing to add to `HorizonActivity`: the readings are taken in Rust, and there is no
+listener to start or stop.
 
 ---
 
@@ -152,8 +141,9 @@ Neither is required; the class is idempotent and tolerates being started twice.
   launcher's frame pacer rests at 100 ms; the plan caps to 30 fps when only dimmed.
 * **Load** — the fps cap and distance cuts are the load controls; the chunk/upload budgets are the
   game's own and are not touched.
-* **APIs** — `BatteryManager` (sticky `ACTION_BATTERY_CHANGED`: level, scale, status) and
-  `PowerManager.addThermalStatusListener` (Android 10+), plus `isInteractive()`.
+* **APIs** — `BatteryManager` (the sticky `ACTION_BATTERY_CHANGED` intent's `level` / `scale` /
+  `status` / `plugged` extras, read with a `null` receiver: no receiver object, no callback) and
+  `PowerManager.getCurrentThermalStatus()` plus `isInteractive()`. No polling, no listener.
 * **Levels** — Ultra Saver / Balanced / **Performance** (default: Balanced). Performance changes
   nothing at all.
 * **No new UI** — the only visible additions are the two rows described below. The saver itself is

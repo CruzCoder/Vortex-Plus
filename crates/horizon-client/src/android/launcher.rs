@@ -1679,9 +1679,6 @@ impl ApplicationHandler for Launcher {
     }
     fn suspended(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
-        // Power saver: the battery listener is re-armed after a resume, and its Activity
-        // reference refreshed. A failure here must not affect the suspend path.
-        crate::power_saver::start();
         self.flush_pending_saves(true);
         if self.game.is_some() {
             self.run_game_guarded(events, |g| g.suspended(events));

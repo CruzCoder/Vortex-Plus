@@ -21,7 +21,7 @@ const HUB_FRACTION: f32 = 0.28;
 /// phone the game runs on, and never wider than the screen.
 pub fn geometry((w, h): (f32, f32)) -> ((f32, f32), f32) {
     let radius = (w.min(h) * 0.34).clamp(54.0, 130.0);
-    ((w / 2.0).floor(), (h / 2.0).floor(), radius)
+    (((w / 2.0).floor(), (h / 2.0).floor()), radius)
 }
 
 /// The emote under a point, or `None` for the hub or outside the wheel. The hub returns `None`

@@ -501,6 +501,10 @@ pub enum Page {
     SkinOnline,
     /// Vortex Settings: the three built-in features and the battery saver, in the launcher.
     Vortex,
+    /// The Minecraft Helper: a bubble chat with an Ask box.
+    Helper,
+    /// The theme shelf, reached from Settings and from the page the theme row already opens.
+    ThemeShelf,
 }
 impl Page {
     pub const ALL: [Self; 10] = [
@@ -532,6 +536,8 @@ impl Page {
             Page::Music => "Musics",
             Page::SkinOnline => "Skin Online",
             Page::Vortex => "Vortex Settings",
+            Page::Helper => "Minecraft Helper",
+            Page::ThemeShelf => "Themes",
         }
     }
     pub fn is_catalog(self) -> bool {
@@ -1096,6 +1102,10 @@ pub struct Catalog {
     pub music_scroll: f32,
     pub music_status: String,
     pub music_return_page: Page,
+    /// Where the Helper and the theme shelf go back to. They are reached from more than one page,
+    /// so each remembers its own.
+    pub chat_return_page: Page,
+    pub theme_shelf_return_page: Page,
     pub skin_online_query: String,
     pub skin_online_return_page: Page,
     pub music_fetched_initial: bool,
@@ -1216,6 +1226,8 @@ impl Catalog {
             music_scroll: 0.0,
             music_status: String::new(),
             music_return_page: Page::Play,
+            chat_return_page: Page::Play,
+            theme_shelf_return_page: Page::Settings,
             skin_online_query: String::new(),
             skin_online_return_page: Page::Play,
             music_fetched_initial: false,
@@ -4129,6 +4141,9 @@ impl Catalog {
             Some("music_query") => &mut self.music_query,
             Some("skin_online_search") => &mut self.skin_online_query,
             Some("music_new_playlist") => &mut self.music_new_playlist_name,
+            // The Helper's fields never arrive here: they are its own `ChatState`, so the launcher
+            // edits them in its keyboard path (`Launcher::edit_text`) and they stay out of this
+            // catalogue.
             _ => &mut self.query,
         };
         match out {

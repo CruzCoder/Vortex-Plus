@@ -434,6 +434,21 @@ pub(super) enum Action {
     OpenVortexSettings,
     /// Press one of its cards, by index into `vortex_page::ROWS`.
     VortexCard(u8),
+    /// The Minecraft Helper page: open it, and what was pressed on it.
+    OpenHelper,
+    /// Leave the Helper for the page it was opened from.
+    CloseHelper,
+    HelperAsk,
+    HelperSend,
+    HelperSuggestion(u8),
+    HelperClear,
+    /// The conversation's two page keys: `-1` one screen up, `1` one screen down.
+    HelperScrollPage(i8),
+    /// The theme shelf: open it, and one card on it.
+    OpenThemeShelf,
+    ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
+    /// The three Helper fields, in the shape every other text field in the launcher uses.
+    HelperField(&'static str),
     CancelCatalogDownload,
     Search,
     ShaderSource(crate::shader_catalog::Origin),
@@ -1041,6 +1056,8 @@ fn page_icon(page: Page) -> Icon {
         Page::Music => Icon::Music,
         Page::SkinOnline => Icon::Skins,
         Page::Vortex => Icon::Settings,
+        Page::Helper => Icon::Terminal,
+        Page::ThemeShelf => Icon::Monitor,
     }
 }
 
@@ -2078,7 +2095,12 @@ impl Launcher {
             );
         } else if self.catalog.page == Page::Music {
             ui.h = full_h;
-            self.draw_music_fullscreen(&mut ui, w, full_h, ime_top_dp);
+            // The music page is full-bleed by design (its sheet is the whole surface), so it keeps
+            // the screen; the dock's own column is drawn over it afterwards.
+            self.draw_music_stage(&mut ui, w, full_h, ime_top_dp);
+            // Sort, downloads and save-to-playlist are the page's own modals: the stage does not
+            // draw them, so they are asked for separately (they clear `targets` when they open).
+            self.draw_music_modals(&mut ui, w, full_h, ime_top_dp);
         } else if self.catalog.page == Page::Vortex {
             // Vortex Settings' own page, inside the same content rectangle every page gets, so
             // the dock, the header and the sheet stay the launcher's.
@@ -2101,6 +2123,16 @@ impl Launcher {
             );
             self.targets
                 .extend(cards.into_iter().map(|(rect, index)| (rect, Action::VortexCard(index))));
+        } else if self.catalog.page == Page::Helper {
+            // The Helper's own page, drawn by `vortex_pages::chat`, with its Ask box in the
+            // launcher's own text-field idiom.
+            let content_x = (w * 0.34).max(260.0);
+            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
+            self.draw_helper_page(&mut ui, content_x, content_w, h);
+        } else if self.catalog.page == Page::ThemeShelf {
+            let content_x = (w * 0.34).max(260.0);
+            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
+            self.draw_theme_shelf(&mut ui, content_x, content_w, h);
         } else if self.catalog.page == Page::SkinOnline {
             ui.h = full_h;
             self.skin_online.draw(
@@ -2249,6 +2281,8 @@ impl Launcher {
             Page::Replays,
             Page::Skins,
             Page::Settings,
+            // The Helper is a place of its own, not a Settings sub-page: it is one tap away.
+            Page::Helper,
         ];
         // Every section runs down the right edge as one column of pills, in a line: the scene
         // keeps the middle of the screen and the pages open in the column beside the scene.
@@ -6113,6 +6147,10 @@ impl Launcher {
         ui.set_clip(None);
     }
 
+    /// The page the new stage replaced. It stays as the reference for what the stage must keep
+    /// doing (search, tabs, paging, downloads); nothing draws it now, so it is allowed to sit
+    /// unused until the two have been compared side by side and it can be deleted.
+    #[allow(dead_code)]
     fn draw_music_fullscreen(
         &mut self,
         ui: &mut Ui,
@@ -6899,254 +6937,6 @@ impl Launcher {
             Action::MusicStepVolume(0.15),
             false,
         );
-
-        // Sort By Modal
-        if self.catalog.music_sort_modal {
-            self.targets.clear();
-            self.list_targets.clear();
-            self.list_view = None;
-            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
-            let mw = (w - 36.0).clamp(280.0, 360.0);
-            let mh = 278.0;
-            let mx = (w - mw) * 0.5;
-            let my = ((full_h - mh) * 0.5).max(12.0);
-            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-            ui.border(mx, my, mw, mh, 20.0, my3_accent());
-            ui.text(Face::SemiBold, 16.5, mx + 18.0, my + 16.0, my3_text(), "Sort Songs By");
-            button(
-                ui,
-                &mut self.targets,
-                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
-                "Close",
-                Action::MusicCloseSort,
-                false,
-            );
-            for (si, sort_opt) in MusicSort::ALL.iter().enumerate() {
-                let ry = my + 58.0 + si as f32 * 48.0;
-                let selected = self.catalog.music_sort == *sort_opt;
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + 18.0, ry, mw - 36.0, 40.0],
-                    sort_opt.label(),
-                    Action::MusicSetSort(*sort_opt),
-                    selected,
-                );
-            }
-        } else if self.catalog.music_downloads_modal {
-            // Concurrent Song Downloads Progress Modal
-            self.targets.clear();
-            self.list_targets.clear();
-            self.list_view = None;
-            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
-            let mw = (w - 36.0).clamp(320.0, 480.0);
-            let mh = (full_h - 36.0).clamp(240.0, 390.0);
-            let mx = (w - mw) * 0.5;
-            let my = ((full_h - mh) * 0.5).max(12.0);
-            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-            ui.border(mx, my, mw, mh, 20.0, my3_accent());
-            ui.text(
-                Face::SemiBold,
-                16.5,
-                mx + 18.0,
-                my + 16.0,
-                my3_text(),
-                "Song Downloads",
-            );
-            button(
-                ui,
-                &mut self.targets,
-                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
-                "Close",
-                Action::MusicCloseDownloads,
-                false,
-            );
-            if downloads.iter().any(|d| d.done) {
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + mw - 196.0, my + 12.0, 102.0, 30.0],
-                    "Clear Done",
-                    Action::MusicClearFinishedDownloads,
-                    false,
-                );
-            }
-            if downloads.is_empty() {
-                ui.text(
-                    Face::Regular,
-                    12.5,
-                    mx + 18.0,
-                    my + 68.0,
-                    my3_muted(),
-                    "No active or recent song downloads. Tap the Download icon on any song!",
-                );
-            } else {
-                let mut dy = my + 56.0;
-                for dl in downloads.iter().rev() {
-                    if dy + 54.0 > my + mh - 14.0 {
-                        break;
-                    }
-                    ui.rounded(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_bg());
-                    ui.border(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_border());
-                    let title_fit = ui.fit_text(Face::SemiBold, 12.5, &dl.title, mw - 160.0);
-                    ui.text(Face::SemiBold, 12.5, mx + 26.0, dy + 6.0, my3_text(), &title_fit);
-                    let status_txt = if let Some(err) = &dl.error {
-                        format!("Failed: {err}")
-                    } else if dl.done {
-                        format!("Saved ({})", format_bytes(dl.downloaded_bytes))
-                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
-                        format!(
-                            "{} / {}",
-                            format_bytes(dl.downloaded_bytes),
-                            format_bytes(tot)
-                        )
-                    } else {
-                        format!("{}...", format_bytes(dl.downloaded_bytes))
-                    };
-                    let st_fit = ui.fit_text(Face::Regular, 10.5, &status_txt, 140.0);
-                    ui.text(
-                        Face::Regular,
-                        10.5,
-                        mx + mw - 156.0,
-                        dy + 7.0,
-                        my3_muted(),
-                        &st_fit,
-                    );
-                    let prog_w = mw - 52.0;
-                    let frac = if dl.done && dl.error.is_none() {
-                        1.0
-                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
-                        (dl.downloaded_bytes as f32 / tot as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.35
-                    };
-                    ui.rounded(mx + 26.0, dy + 31.0, prog_w, 6.0, 3.0, my3_surface());
-                    ui.rounded(
-                        mx + 26.0,
-                        dy + 31.0,
-                        (prog_w * frac).max(6.0),
-                        6.0,
-                        3.0,
-                        my3_accent(),
-                    );
-                    dy += 54.0;
-                }
-            }
-        } else if let Some(track) = self.catalog.music_save_modal.clone() {
-            // Save-to-Playlist Modal Window (opened by tapping "+" beside a song's icon)
-            self.targets.clear();
-            self.list_targets.clear();
-            self.list_view = None;
-            ui.rounded(
-                0.0,
-                0.0,
-                w,
-                full_h,
-                0.0,
-                horizon_client::hud::rgba(6, 5, 12, 195),
-            );
-            let mw = (w - 36.0).clamp(320.0, 480.0);
-            let mh = (full_h - 32.0).clamp(260.0, 390.0);
-            let mx = (w - mw) * 0.5;
-            let max_my = ime_top_dp.map_or(full_h - mh - 12.0, |t| (t - mh - 10.0).max(10.0));
-            let my = ((full_h - mh) * 0.5).min(max_my).max(10.0);
-            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-            ui.border(mx, my, mw, mh, 20.0, my3_accent());
-
-            ui.text(
-                Face::SemiBold,
-                16.5,
-                mx + 18.0,
-                my + 16.0,
-                my3_text(),
-                "Save Song to Playlist",
-            );
-            button(
-                ui,
-                &mut self.targets,
-                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
-                "Close",
-                Action::MusicCloseSave,
-                false,
-            );
-
-            let t_fit = ui.fit_text(Face::Medium, 13.0, &track.title, mw - 36.0);
-            let a_fit = ui.fit_text(
-                Face::Regular,
-                11.0,
-                &format!("{} • {}", track.artist, format_duration(track.duration_secs)),
-                mw - 36.0,
-            );
-            ui.text(Face::Medium, 13.0, mx + 18.0, my + 46.0, my3_accent(), &t_fit);
-            ui.text(Face::Regular, 11.0, mx + 18.0, my + 64.0, my3_muted(), &a_fit);
-
-            // User playlist choices (exclude virtual Downloaded / Exported Music's)
-            let list_y = my + 90.0;
-            let list_h = (mh - 196.0).max(76.0);
-            let row_step = 42.0;
-            let mut row_idx = 0usize;
-            for (pi, pl) in playlists.iter().enumerate() {
-                if internet_music::is_virtual_playlist(&pl.name) {
-                    continue;
-                }
-                let ry = list_y + row_idx as f32 * row_step;
-                if ry + 36.0 > list_y + list_h {
-                    break;
-                }
-                row_idx += 1;
-                let already = pl
-                    .tracks
-                    .iter()
-                    .any(|t| t.id == track.id || t.stream_url == track.stream_url);
-                let label = if already {
-                    format!("{} ({}) • Saved", pl.name, pl.tracks.len())
-                } else {
-                    format!("{} ({})", pl.name, pl.tracks.len())
-                };
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + 18.0, ry, mw - 36.0, 36.0],
-                    &label,
-                    Action::MusicAddToPlaylist(pi),
-                    already,
-                );
-            }
-
-            // Create New Playlist + Add
-            let create_label_y = my + mh - 94.0;
-            ui.text(
-                Face::Medium,
-                12.0,
-                mx + 18.0,
-                create_label_y,
-                my3_text(),
-                "Or create a new playlist:",
-            );
-            let input_y = my + mh - 70.0;
-            let btn_w = 122.0;
-            let inp_w = (mw - 44.0 - btn_w).max(120.0);
-            let new_pl_rect = ui.text_field(
-                mx + 18.0,
-                input_y,
-                inp_w,
-                36.0,
-                "",
-                &self.catalog.music_new_playlist_name,
-                "Playlist name...",
-                self.catalog.editing == Some("music_new_playlist"),
-            );
-            self.targets
-                .push((new_pl_rect, Action::Field("music_new_playlist")));
-            button(
-                ui,
-                &mut self.targets,
-                [mx + 24.0 + inp_w, input_y, btn_w, 36.0],
-                "Create & Save",
-                Action::MusicCreateAndAdd,
-                true,
-            );
-        }
     }
 
     /// Modal dialogs for the Integrated Mini File Manager:
@@ -8961,11 +8751,21 @@ impl Launcher {
                 let vortex_summary = crate::vortex_page::summary(&crate::vortex_launcher_settings(
                     &self.catalog.config.game_home(&self.home),
                 ));
-                let rows: [(&str, &str, SettingControl<'_>); 15] = [
+                let helper_summary = if self.chat.config.ready() {
+                    "Connected: ask about crafting, redstone, servers and mods".to_owned()
+                } else {
+                    "Ask about Minecraft; add an endpoint for full answers".to_owned()
+                };
+                let rows: [(&str, &str, SettingControl<'_>); 16] = [
                     (
                         "Vortex Settings",
                         "Battery saver, health indicator, emotes and the armor HUD",
                         SettingControl::Button(&vortex_summary, Action::OpenVortexSettings, true),
+                    ),
+                    (
+                        "Minecraft Helper",
+                        "A chat page that answers Minecraft questions, on the device or from your own endpoint",
+                        SettingControl::Button(&helper_summary, Action::OpenHelper, true),
                     ),
                     (
                         "Launcher UI scale (Phone DPI)",
@@ -9355,6 +9155,14 @@ impl Launcher {
                     my3_accent(),
                     "PRESET THEMES",
                 );
+                // The shelf is the same presets with room to show them; the grid above is the
+                // quick row, this is the page.
+                let shelf_r = [content_x, cy - 6.0, content_w.min(200.0), 22.0];
+                if shelf_r[1] + shelf_r[3] >= list_top && shelf_r[1] <= list_bottom {
+                    ui.text(Face::Medium, 10.5, shelf_r[0], shelf_r[1] + 4.0, my3_muted(), "Open the shelf ›");
+                    self.targets.push((shelf_r, Action::OpenThemeShelf));
+                }
+                self.list_targets.push((shelf_r, Action::OpenThemeShelf));
                 cy += 22.0;
                 let p_cols = if compact { 2 } else { 4 };
                 let p_gap = 8.0;
@@ -11941,6 +11749,14 @@ impl Launcher {
                 if page == Page::Settings && self.catalog.page == Page::Settings {
                     self.catalog.settings_category = SettingsCategory::Overview;
                 }
+                if page == Page::Helper {
+                    // Opening the Helper from the dock is the same visit as from Settings: the
+                    // conversation starts at its newest bubble and the page's own keys are live.
+                    self.chat_scroll = 0.0;
+                    if self.catalog.page != Page::Helper {
+                        self.catalog.chat_return_page = self.catalog.page;
+                    }
+                }
                 self.catalog.page = page;
                 self.catalog.scroll = 0.0;
                 self.error = None;
@@ -13228,6 +13044,78 @@ impl Launcher {
                 if !crate::platform::open_url(crate::updater::OWNER_GITHUB_URL) {
                     self.catalog.status = "Could not open GitHub link on this device.".into();
                 }
+            }
+            Some(Action::OpenHelper) => {
+                if self.catalog.page != Page::Helper {
+                    self.catalog.chat_return_page = self.catalog.page;
+                }
+                self.catalog.page = Page::Helper;
+                self.catalog.scroll = 0.0;
+                self.chat_scroll = 0.0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+            }
+            Some(Action::CloseHelper) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.catalog.page = self.catalog.chat_return_page;
+                self.catalog.scroll = 0.0;
+                self.chat_scroll = 0.0;
+                self.anim.trigger_page_transition();
+            }
+            Some(Action::HelperAsk) => {
+                self.catalog.editing = Some("helper_ask");
+                crate::platform::show(&self.chat.typed);
+            }
+            Some(Action::HelperSend) => self.ask_helper(None),
+            Some(Action::HelperSuggestion(i)) => {
+                if let Some(question) = crate::vortex_pages::chat::SUGGESTIONS.get(i as usize) {
+                    let question = (*question).to_owned();
+                    self.ask_helper(Some(question));
+                }
+            }
+            Some(Action::HelperClear) => {
+                self.chat.clear(&self.home);
+                self.chat_scroll = 0.0;
+                self.catalog.status = "Cleared the Helper's conversation.".into();
+            }
+            Some(Action::HelperScrollPage(d)) => {
+                // One screenful of conversation per press; `draw_helper_page` clamps the result to
+                // the conversation's real height, so a press can never scroll past the last bubble.
+                self.chat_scroll = (self.chat_scroll - d as f32 * 240.0).max(0.0);
+            }
+            Some(Action::HelperField(name)) => {
+                self.catalog.editing = Some(name);
+                let initial = match name {
+                    "helper_url" => self.chat.config.base_url.clone(),
+                    "helper_model" => self.chat.config.model.clone(),
+                    _ => self.chat.config.api_key.clone(),
+                };
+                if name == "helper_key" {
+                    crate::platform::show_secret(&initial);
+                } else {
+                    crate::platform::show(&initial);
+                }
+            }
+            Some(Action::OpenThemeShelf) => {
+                if self.catalog.page != Page::ThemeShelf {
+                    self.catalog.theme_shelf_return_page = self.catalog.page;
+                }
+                self.catalog.page = Page::ThemeShelf;
+                self.catalog.scroll = 0.0;
+                self.catalog.editing = None;
+                crate::platform::hide();
+            }
+            Some(Action::ThemeShelfPick(preset)) => {
+                // The same path the Settings theme row takes: one preset, applied everywhere.
+                self.catalog.config.theme.apply_preset(preset);
+                self.catalog.config.use_wallpaper_background = false;
+                crate::native_ime::wallpaper_stop();
+                self.wallpaper_has_frame = false;
+                horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
+                self.anim.trigger_theme_pulse();
+                self.mark_config_dirty();
+                self.catalog.status = format!("Applied '{}' theme.", preset.label());
             }
             Some(Action::FmCloseModal) => {
                 self.catalog.fm_modal = None;
@@ -14701,5 +14589,589 @@ fn decode_custom_gif(
         rows: ROWS,
         frames,
         delays_ms,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vortex pages: the Helper, the theme shelf and the new music stage
+//
+// One impl block for the three, so the new pages are all in one place to read and none of them
+// had to be threaded through the 13 000 lines above.
+// ---------------------------------------------------------------------------------------------
+
+impl Launcher {
+    /// The Helper's page: a bubble conversation with an Ask box, plus its own three settings
+    /// fields (base URL, model, key) in one quiet row above the conversation so the page is a chat
+    /// and not a settings form.
+    ///
+    /// The page draws from its own `(0, 0)` and is told where its column starts, so the targets it
+    /// reports and the bubbles it draws are the same rectangles by construction.
+    fn draw_helper_page(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
+        // The page's own coordinates start at its column; `chat::draw` is told where that column
+        // is and places everything itself, so the targets below are the drawn ones exactly.
+        let size = (content_w.max(160.0), h - 20.0);
+        let origin = [content_x, 52.0];
+        ui.clipped([content_x, 52.0, size.0, size.1 - 52.0], |ui| {
+            crate::vortex_pages::chat::draw(
+                ui,
+                origin,
+                &self.chat.messages,
+                &self.chat.typed,
+                self.chat.thinking,
+                self.chat_scroll,
+                size,
+            );
+        });
+        let placed = |rect: [f32; 4]| [rect[0] + origin[0], rect[1] + origin[1], rect[2], rect[3]];
+        for (rect, press) in
+            crate::vortex_pages::chat::controls(size, crate::vortex_pages::chat::SUGGESTIONS.len())
+        {
+            let action = helper_press_action(press);
+            self.targets.push((placed(rect), action));
+        }
+        // The conversation scrolls with the launcher's own drag path: its maximum is the whole
+        // conversation less one screenful, measured with the same wrap budget the page draws with.
+        let max_scroll = crate::vortex_pages::chat::scroll_view(
+            &self.chat.messages,
+            size,
+            &mut |text, width| {
+                let per_line = (width / 6.2).max(8.0) as usize;
+                let chars: Vec<char> = text.chars().collect();
+                if chars.is_empty() {
+                    vec![String::new()]
+                } else {
+                    chars.chunks(per_line).map(|c| c.iter().collect()).collect()
+                }
+            },
+        )[2];
+        let column = crate::vortex_pages::chat::column(size);
+        self.chat_scroll = self.chat_scroll.clamp(0.0, max_scroll);
+        self.list_view = Some([
+            column[1] + origin[1],
+            column[1] + origin[1] + column[3],
+            max_scroll,
+        ]);
+
+        // The settings row: one pill per field, showing whether the Helper is connected, with the
+        // key never in the clear. Tapping one edits it through the same OSK as every other field.
+        let connected = self.chat.config.ready();
+        let skin = crate::vortex_pages::Skin::from_theme(horizon_client::ui_theme::active_theme());
+        let [_, row_y, _, _] = crate::vortex_pages::chat::settings_row(size);
+        let row_y = row_y + origin[1];
+        let pill_w = ((size.0 - 28.0) / 3.0).max(70.0);
+        // The settings row is the launcher's (it owns the OSK and the fields); it sits in the
+        // page's column, so its origin is added here exactly as `chat::draw`'s is.
+        let unset = |value: &str| {
+            if value.trim().is_empty() {
+                "not set".to_owned()
+            } else {
+                value.to_owned()
+            }
+        };
+        // The row is drawn first and its rectangles kept, then pushed: a closure that borrowed
+        // `self.targets` would have to borrow all of `self`, and the pills read `self.chat`.
+        let mut pills = Vec::with_capacity(3);
+        let mut field = |i: usize, label: &str, value: &str, action: Action| {
+            let rect = [origin[0] + 14.0 + i as f32 * (pill_w + 4.0), row_y, pill_w - 4.0, 34.0];
+            ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, color::with_alpha(skin.text, 0.05));
+            ui.border(rect[0], rect[1], rect[2], rect[3], 10.0, skin.line);
+            ui.text(Face::Medium, 9.5, rect[0] + 8.0, row_y + 4.0, skin.muted, label);
+            let value = ui.fit_text(Face::Regular, 10.5, value, rect[2] - 16.0);
+            ui.text(Face::Regular, 10.5, rect[0] + 8.0, row_y + 20.0, skin.text, &value);
+            pills.push((rect, action));
+        };
+        let endpoint = unset(&self.chat.config.base_url);
+        let model = unset(&self.chat.config.model);
+        let key = if self.chat.config.api_key.trim().is_empty() {
+            "not set".to_owned()
+        } else {
+            "set, hidden".to_owned()
+        };
+        field(0, "Endpoint", &endpoint, Action::HelperField("helper_url"));
+        field(1, "Model", &model, Action::HelperField("helper_model"));
+        field(2, "Key", &key, Action::HelperField("helper_key"));
+        self.targets.extend(pills);
+        if connected {
+            ui.icon(Icon::Check, origin[0] + size.0 - 20.0, row_y - 16.0, 12.0, skin.accent);
+        }
+    }
+
+    /// The theme shelf: every preset as a live swatch, one tap to apply.
+    fn draw_theme_shelf(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
+        // Back to whichever page opened the shelf (Settings, usually).
+        ui.icon(Icon::ArrowLeft, content_x, 15.0, 18.0, my3_text());
+        ui.text(Face::Medium, 13.5, content_x + 24.0, 15.0, my3_text(), "Back");
+        self.targets.push((
+            [content_x, 8.0, 76.0, 30.0],
+            Action::Page(self.catalog.theme_shelf_return_page),
+        ));
+        ui.text(Face::SemiBold, 20.0, content_x + 92.0, 12.0, my3_text(), "Themes");
+        ui.text(
+            Face::Regular,
+            10.5,
+            content_x,
+            72.0,
+            my3_muted(),
+            "Tap a card: the whole launcher takes its colours at once.",
+        );
+        let columns = if content_w >= 420.0 { 3 } else { 2 };
+        let card_h = 72.0;
+        let shelf_top = 92.0;
+        let rects = crate::vortex_launcher_kit::theme_gallery::layout(
+            content_x,
+            shelf_top,
+            content_w,
+            columns,
+            card_h,
+            10.0,
+        );
+        let active = self.catalog.config.theme.preset;
+        for ([x, y, w, ch], preset) in &rects {
+            let swatch = crate::vortex_launcher_kit::theme_gallery::Swatch::of(*preset);
+            // The card is the swatch: its own background, a strip of its surface and its accent,
+            // so a player sees the theme rather than reading its name.
+            ui.rounded(*x, *y, *w, *ch, 14.0, swatch.bg);
+            ui.rounded(*x + 8.0, *y + 8.0, *w - 16.0, 22.0, 8.0, swatch.surface);
+            ui.rounded(*x + 8.0, *y + 36.0, (*w * 0.42).max(24.0), 8.0, 4.0, swatch.accent);
+            ui.border(
+                *x,
+                *y,
+                *w,
+                *ch,
+                14.0,
+                if *preset == active { swatch.accent } else { color::with_alpha(swatch.text, 0.16) },
+            );
+            let label = ui.fit_text(Face::Medium, 11.0, preset.label(), *w - 20.0);
+            ui.text(Face::Medium, 11.0, *x + 10.0, *y + 48.0, swatch.text, &label);
+            if *preset == active {
+                ui.icon(Icon::Check, *x + *w - 22.0, *y + 10.0, 13.0, swatch.accent);
+            }
+            self.targets.push(([*x, *y, *w, *ch], Action::ThemeShelfPick(*preset)));
+        }
+        // Every card is laid out inside `content_w`, so none of them reaches the dock.
+        let used = crate::vortex_launcher_kit::theme_gallery::height(columns, card_h, 10.0);
+        let note_y = shelf_top + used + 14.0;
+        if note_y + 30.0 < h {
+            let note = if active == horizon_client::ui_theme::ThemePreset::Custom {
+                "Custom is on: Settings › Theme sets its three colours."
+            } else {
+                "Solid, gradient and live backgrounds are in Settings › Theme."
+            };
+            ui.text(Face::Regular, 10.0, content_x, note_y, my3_muted(), note);
+        }
+    }
+
+    /// The music page's three modals (sort, downloads, save-to-playlist). The old page drew them
+    /// inline; the new stage is drawn first and these are laid over it, so they are asked for by
+    /// name and never inherited by accident. Each clears `targets` when it opens, so the page's own
+    /// controls cannot be pressed through it.
+    fn draw_music_modals(&mut self, ui: &mut Ui, w: f32, full_h: f32, ime_top_dp: Option<f32>) {
+        use horizon_client::internet_music::{self, format_bytes, MusicSort};
+        // Every value the modals read, because the old page's whole preamble lived in the stage
+        // this was split out of.
+        let playlists = internet_music::playlists();
+        let downloads = internet_music::active_downloads();
+        // Sort By Modal
+        if self.catalog.music_sort_modal {
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
+            let mw = (w - 36.0).clamp(280.0, 360.0);
+            let mh = 278.0;
+            let mx = (w - mw) * 0.5;
+            let my = ((full_h - mh) * 0.5).max(12.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+            ui.text(Face::SemiBold, 16.5, mx + 18.0, my + 16.0, my3_text(), "Sort Songs By");
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseSort,
+                false,
+            );
+            for (si, sort_opt) in MusicSort::ALL.iter().enumerate() {
+                let ry = my + 58.0 + si as f32 * 48.0;
+                let selected = self.catalog.music_sort == *sort_opt;
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + 18.0, ry, mw - 36.0, 40.0],
+                    sort_opt.label(),
+                    Action::MusicSetSort(*sort_opt),
+                    selected,
+                );
+            }
+        } else if self.catalog.music_downloads_modal {
+            // Concurrent Song Downloads Progress Modal
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(0.0, 0.0, w, full_h, 0.0, horizon_client::hud::rgba(6, 5, 12, 195));
+            let mw = (w - 36.0).clamp(320.0, 480.0);
+            let mh = (full_h - 36.0).clamp(240.0, 390.0);
+            let mx = (w - mw) * 0.5;
+            let my = ((full_h - mh) * 0.5).max(12.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+            ui.text(
+                Face::SemiBold,
+                16.5,
+                mx + 18.0,
+                my + 16.0,
+                my3_text(),
+                "Song Downloads",
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseDownloads,
+                false,
+            );
+            if downloads.iter().any(|d| d.done) {
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + mw - 196.0, my + 12.0, 102.0, 30.0],
+                    "Clear Done",
+                    Action::MusicClearFinishedDownloads,
+                    false,
+                );
+            }
+            if downloads.is_empty() {
+                ui.text(
+                    Face::Regular,
+                    12.5,
+                    mx + 18.0,
+                    my + 68.0,
+                    my3_muted(),
+                    "No active or recent song downloads. Tap the Download icon on any song!",
+                );
+            } else {
+                let mut dy = my + 56.0;
+                for dl in downloads.iter().rev() {
+                    if dy + 54.0 > my + mh - 14.0 {
+                        break;
+                    }
+                    ui.rounded(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_bg());
+                    ui.border(mx + 16.0, dy, mw - 32.0, 48.0, 12.0, my3_card_border());
+                    let title_fit = ui.fit_text(Face::SemiBold, 12.5, &dl.title, mw - 160.0);
+                    ui.text(Face::SemiBold, 12.5, mx + 26.0, dy + 6.0, my3_text(), &title_fit);
+                    let status_txt = if let Some(err) = &dl.error {
+                        format!("Failed: {err}")
+                    } else if dl.done {
+                        format!("Saved ({})", format_bytes(dl.downloaded_bytes))
+                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
+                        format!(
+                            "{} / {}",
+                            format_bytes(dl.downloaded_bytes),
+                            format_bytes(tot)
+                        )
+                    } else {
+                        format!("{}...", format_bytes(dl.downloaded_bytes))
+                    };
+                    let st_fit = ui.fit_text(Face::Regular, 10.5, &status_txt, 140.0);
+                    ui.text(
+                        Face::Regular,
+                        10.5,
+                        mx + mw - 156.0,
+                        dy + 7.0,
+                        my3_muted(),
+                        &st_fit,
+                    );
+                    let prog_w = mw - 52.0;
+                    let frac = if dl.done && dl.error.is_none() {
+                        1.0
+                    } else if let Some(tot) = dl.total_bytes.filter(|t| *t > 0) {
+                        (dl.downloaded_bytes as f32 / tot as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.35
+                    };
+                    ui.rounded(mx + 26.0, dy + 31.0, prog_w, 6.0, 3.0, my3_surface());
+                    ui.rounded(
+                        mx + 26.0,
+                        dy + 31.0,
+                        (prog_w * frac).max(6.0),
+                        6.0,
+                        3.0,
+                        my3_accent(),
+                    );
+                    dy += 54.0;
+                }
+            }
+        } else if let Some(track) = self.catalog.music_save_modal.clone() {
+            // Save-to-Playlist Modal Window (opened by tapping "+" beside a song's icon)
+            self.targets.clear();
+            self.list_targets.clear();
+            self.list_view = None;
+            ui.rounded(
+                0.0,
+                0.0,
+                w,
+                full_h,
+                0.0,
+                horizon_client::hud::rgba(6, 5, 12, 195),
+            );
+            let mw = (w - 36.0).clamp(320.0, 480.0);
+            let mh = (full_h - 32.0).clamp(260.0, 390.0);
+            let mx = (w - mw) * 0.5;
+            let max_my = ime_top_dp.map_or(full_h - mh - 12.0, |t| (t - mh - 10.0).max(10.0));
+            let my = ((full_h - mh) * 0.5).min(max_my).max(10.0);
+            ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
+            ui.border(mx, my, mw, mh, 20.0, my3_accent());
+
+            ui.text(
+                Face::SemiBold,
+                16.5,
+                mx + 18.0,
+                my + 16.0,
+                my3_text(),
+                "Save Song to Playlist",
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [mx + mw - 86.0, my + 12.0, 70.0, 30.0],
+                "Close",
+                Action::MusicCloseSave,
+                false,
+            );
+
+            let t_fit = ui.fit_text(Face::Medium, 13.0, &track.title, mw - 36.0);
+            let a_fit = ui.fit_text(
+                Face::Regular,
+                11.0,
+                &format!("{} • {}", track.artist, format_duration(track.duration_secs)),
+                mw - 36.0,
+            );
+            ui.text(Face::Medium, 13.0, mx + 18.0, my + 46.0, my3_accent(), &t_fit);
+            ui.text(Face::Regular, 11.0, mx + 18.0, my + 64.0, my3_muted(), &a_fit);
+
+            // User playlist choices (exclude virtual Downloaded / Exported Music's)
+            let list_y = my + 90.0;
+            let list_h = (mh - 196.0).max(76.0);
+            let row_step = 42.0;
+            let mut row_idx = 0usize;
+            for (pi, pl) in playlists.iter().enumerate() {
+                if internet_music::is_virtual_playlist(&pl.name) {
+                    continue;
+                }
+                let ry = list_y + row_idx as f32 * row_step;
+                if ry + 36.0 > list_y + list_h {
+                    break;
+                }
+                row_idx += 1;
+                let already = pl
+                    .tracks
+                    .iter()
+                    .any(|t| t.id == track.id || t.stream_url == track.stream_url);
+                let label = if already {
+                    format!("{} ({}) • Saved", pl.name, pl.tracks.len())
+                } else {
+                    format!("{} ({})", pl.name, pl.tracks.len())
+                };
+                button(
+                    ui,
+                    &mut self.targets,
+                    [mx + 18.0, ry, mw - 36.0, 36.0],
+                    &label,
+                    Action::MusicAddToPlaylist(pi),
+                    already,
+                );
+            }
+
+            // Create New Playlist + Add
+            let create_label_y = my + mh - 94.0;
+            ui.text(
+                Face::Medium,
+                12.0,
+                mx + 18.0,
+                create_label_y,
+                my3_text(),
+                "Or create a new playlist:",
+            );
+            let input_y = my + mh - 70.0;
+            let btn_w = 122.0;
+            let inp_w = (mw - 44.0 - btn_w).max(120.0);
+            let new_pl_rect = ui.text_field(
+                mx + 18.0,
+                input_y,
+                inp_w,
+                36.0,
+                "",
+                &self.catalog.music_new_playlist_name,
+                "Playlist name...",
+                self.catalog.editing == Some("music_new_playlist"),
+            );
+            self.targets
+                .push((new_pl_rect, Action::Field("music_new_playlist")));
+            button(
+                ui,
+                &mut self.targets,
+                [mx + 24.0 + inp_w, input_y, btn_w, 36.0],
+                "Create & Save",
+                Action::MusicCreateAndAdd,
+                true,
+            );
+        }
+    }
+
+    /// The music page's new stage: a now-playing card over a shelf of the results, with one control
+    /// bar. It reads the same catalogue fields the old page did and reports the same actions, so
+    /// playback, downloads and playlists are unchanged.
+    fn draw_music_stage(&mut self, ui: &mut Ui, w: f32, h: f32, ime_top_dp: Option<f32>) {
+        use horizon_client::internet_music;
+        if !self.catalog.music_fetched_initial
+            && !self.catalog.music_searching
+            && self.catalog.music_results.is_empty()
+        {
+            self.catalog.search_music(&self.home);
+        }
+        let snap = internet_music::snapshot();
+        // The badge counts what is still coming down, not what has finished.
+        let downloads = internet_music::active_downloads()
+            .iter()
+            .filter(|job| !job.done)
+            .count();
+        let rows: Vec<crate::vortex_pages::music::Row> = self
+            .catalog
+            .music_results
+            .iter()
+            .map(|track| crate::vortex_pages::music::Row {
+                id: track.id.clone(),
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                duration_secs: track.duration_secs,
+                // Saved means on disk, not merely previewed: the catalogue's icon cache holds
+                // artwork for results that were never downloaded.
+                downloaded: horizon_client::internet_music::is_track_downloaded(track),
+                playing: snap.current_title == track.title && snap.current_artist == track.artist,
+            })
+            .collect();
+        let view = crate::vortex_pages::music::View {
+            rows: &rows,
+            tab_discover: !self.catalog.music_tab_playlists,
+            query: &self.catalog.music_query,
+            status: &self.catalog.music_status,
+            page: self.catalog.music_page,
+            has_next: self.catalog.music_has_next,
+            now_title: &snap.current_title,
+            now_artist: &snap.current_artist,
+            position_ms: snap.position_ms,
+            duration_ms: snap.duration_ms,
+            playing: snap.playing,
+            muted: snap.muted,
+            volume: snap.volume,
+            buffering: snap.buffering,
+            downloads,
+            scroll: self.catalog.music_scroll,
+        };
+        // The page is drawn only above the keyboard, so the Ask/Search field it opens stays
+        // visible while it is typed into.
+        let h = ime_top_dp.map_or(h, |top| h.min(top));
+        let size = (w, h);
+        let rows_len = rows.len();
+        // The artwork the catalogue already decoded, keyed by track id.
+        let icons = &self.catalog.music_icons;
+        let mut art = |ui: &mut Ui, key: &str, x: f32, y: f32, side: f32| -> bool {
+            match icons.get(key) {
+                Some((iw, ih, rgba)) => ui.image(key, *iw, *ih, rgba, x, y, side, side),
+                None => false,
+            }
+        };
+        // The music page is full-bleed: it owns the whole screen and the dock is drawn over it.
+        crate::vortex_pages::music::draw(ui, [0.0, 0.0], &view, size, &mut art);
+        // The page module draws the controls; their rects are recorded here so the launcher's own
+        // hit testing (and the keyboard focus) sees them exactly as drawn.
+        for (rect, press) in crate::vortex_pages::music::controls(size) {
+            if let Some(action) = music_press_action(press) {
+                self.targets.push((rect, action));
+            }
+        }
+        // The seek bar is positional: it is cut into segments, one target each, so a press
+        // anywhere on it seeks to that point rather than only to the bar's left edge.
+        for (rect, press) in crate::vortex_pages::music::seek_targets(size) {
+            if let Some(action) = music_press_action(press) {
+                self.targets.push((rect, action));
+            }
+        }
+        // Only the cards on screen register, so a press can never hit a row that is scrolled away.
+        for (rect, press) in
+            crate::vortex_pages::music::row_targets(rows_len, size, self.catalog.music_scroll)
+        {
+            if let Some(action) = music_press_action(press) {
+                self.targets.push((rect, action));
+            }
+        }
+        // The shelf scrolls with the same drag and keyboard path as every other list.
+        self.list_view = Some(crate::vortex_pages::music::scroll_view(rows_len, size));
+    }
+}
+
+impl Launcher {
+    /// Asks the Helper a question: the page's typed one, or `question` for a suggestion pill. The
+    /// request runs on a worker (`vortex_chat::spawn_ask`) and `poll_helper_reply` turns the answer
+    /// into a bubble, so the draw thread never waits on the network.
+    fn ask_helper(&mut self, question: Option<String>) {
+        if let Some(question) = question {
+            self.chat.typed = question;
+        }
+        self.catalog.editing = None;
+        crate::platform::hide();
+        let Some((config, history)) = self.chat.send_question(&self.home) else {
+            return;
+        };
+        let asked = self
+            .chat
+            .messages
+            .last()
+            .map(|message| message.text.clone())
+            .unwrap_or_default();
+        self.chat.reply = Some(crate::vortex_chat::spawn_ask(config, history, asked));
+        self.chat_scroll = 0.0;
+    }
+}
+
+/// Turns the chat page's own press into the launcher's action. The page module owns what a press
+/// means; the launcher owns what the press does.
+fn helper_press_action(press: crate::vortex_pages::chat::Press) -> Action {
+    use crate::vortex_pages::chat::Press;
+    match press {
+        Press::Ask => Action::HelperAsk,
+        Press::Send => Action::HelperSend,
+        Press::Suggestion(i) => Action::HelperSuggestion(i as u8),
+        Press::Clear => Action::HelperClear,
+        Press::ScrollPage(d) => Action::HelperScrollPage(d),
+        Press::Close => Action::CloseHelper,
+    }
+}
+
+/// Turns the music page's own press into the launcher's action: the same one the old page used, so
+/// the queue, the downloads and the playlists behave identically.
+fn music_press_action(press: crate::vortex_pages::music::Press) -> Option<Action> {
+    use crate::vortex_pages::music::Press;
+    Some(match press {
+        Press::Play(i) => Action::MusicPlayResult(i),
+        Press::Download(i) => Action::MusicDownloadResult(i),
+        Press::Save(i) => Action::MusicOpenSaveResult(i),
+        Press::Prev => Action::MusicPrev,
+        Press::Next => Action::MusicNext,
+        Press::TogglePause => Action::MusicTogglePause,
+        Press::Mute => Action::MusicToggleMute,
+        Press::Volume(d) => Action::MusicStepVolume(d),
+        Press::Seek(frac) => Action::MusicSeekFrac(frac),
+        Press::Search => Action::MusicSearch,
+        Press::TypeQuery => Action::Field("music_query"),
+        Press::TabDiscover => Action::MusicTab(false),
+        Press::TabPlaylists => Action::MusicTab(true),
+        Press::OpenDownloads => Action::MusicOpenDownloads,
+        Press::Sort => Action::MusicOpenSort,
+        Press::Page(d) if d < 0 => Action::MusicPrevPage,
+        Press::Page(_) => Action::MusicNextPage,
+        Press::Close => Action::CloseMusic,
     })
 }

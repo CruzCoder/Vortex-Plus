@@ -253,7 +253,7 @@ impl Game<'_> {
 
     /// A key on the Vortex Settings screen. Escape and Done go back to the pause menu, where the
     /// screen was opened from.
-    pub(super) fn vortex_settings_key(&mut self, key: winit::keyboard::KeyCode) -> anyhow::Result<()> {
+    pub(super) fn vortex_settings_key(&mut self, key: winit::keyboard::KeyCode) -> horizon_client::Result<()> {
         use winit::keyboard::KeyCode;
         let nav = match key {
             KeyCode::Escape => Nav::Escape,

@@ -452,6 +452,8 @@ impl Game<'_> {
         // another player's does (`villager::sleep_pose`).
         let bed = self.sleeping.map_or(0, |head| self.bed_facing(head));
         let spectator = self.spectator();
+        // Read before the model is borrowed mutably; `emote_pose` takes `&self`.
+        let emote = self.emote_pose();
         let Some(m) = self.player_model.as_mut() else {
             return;
         };
@@ -513,7 +515,7 @@ impl Game<'_> {
         // Vortex Settings' emotes: the local player's own model takes the emote's pose while one
         // is playing, and stands normally the tick it ends. Nothing is written to `pose`, so the
         // network state a server sees is untouched.
-        if let Some(emote) = self.emote_pose() {
+        if let Some(emote) = emote {
             m.body_yaw = m.yaw;
             if emote.seated {
                 m.extra.crouching = true;

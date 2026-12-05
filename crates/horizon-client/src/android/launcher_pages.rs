@@ -432,7 +432,7 @@ pub(super) enum Action {
     /// Open Vortex Settings, from the row in Settings.
     OpenVortexSettings,
     /// Press one of its cards.
-    VortexRow(crate::vortex_page::Row),
+    VortexRow(u8),
     CancelCatalogDownload,
     Search,
     ShaderSource(crate::shader_catalog::Origin),
@@ -2099,7 +2099,7 @@ impl Launcher {
                 &mut cards,
             );
             self.targets
-                .extend(cards.into_iter().map(|(rect, row)| (rect, Action::VortexRow(row))));
+                .extend(cards.into_iter().map(|(rect, index)| (rect, Action::VortexRow(index))));
         } else if self.catalog.page == Page::SkinOnline {
             ui.h = full_h;
             self.skin_online.draw(
@@ -8013,7 +8013,10 @@ impl Launcher {
         // Modal Bottom Action Bar
         ui.rounded(mx + 16.0, my + mh - 56.0, mw - 32.0, 1.0, 0.0, my3_border());
 
-        let busy_here = self.catalog.busy()
+        // Read before `modal` is used: `busy` takes the whole catalog, which is already borrowed
+        // mutably through `project_modal`.
+        let catalog_busy = self.catalog.busy();
+        let busy_here = catalog_busy
             && self.catalog.downloading.as_ref().is_some_and(|(_, id)| *id == modal.project.id);
         if busy_here {
             // The dialog does not close under the player: it turns into the install, with the
@@ -10963,7 +10966,10 @@ impl Launcher {
                 self.catalog.scroll = 0.0;
                 self.anim.trigger_page_transition();
             }
-            Some(Action::VortexRow(row)) => {
+            Some(Action::VortexRow(index)) => {
+                let Some(row) = crate::vortex_page::ROWS.get(index as usize).copied() else {
+                    return Ok(());
+                };
                 let home = self.catalog.config.game_home(&self.home);
                 let mut settings = crate::vortex_launcher_settings(&home);
                 row.apply(&mut settings);

@@ -144,7 +144,7 @@ pub fn draw(
     h: f32,
     settings: &SuiteSettings,
     power_line: &str,
-    targets: &mut Vec<([f32; 4], Row)>,
+    targets: &mut Vec<([f32; 4], u8)>,
 ) {
     let theme = horizon_client::ui_theme::active_theme();
     let title_size = (h * 0.045).clamp(19.0, 26.0);
@@ -173,7 +173,11 @@ pub fn draw(
         &sub,
     );
 
-    for (rect, row) in row_rects(content_x, content_w, h).into_iter().zip(ROWS) {
+    for (i, (rect, row)) in row_rects(content_x, content_w, h)
+        .into_iter()
+        .zip(ROWS)
+        .enumerate()
+    {
         let [x, y, w, rh] = rect;
         // The launcher's card: a glass plate with a 1 px hairline, no fill of its own.
         ui.glass([x, y, w, rh], 16.0, 0.4);
@@ -220,7 +224,8 @@ pub fn draw(
             if on { theme.accent_text } else { theme.text_primary },
             &fitted,
         );
-        targets.push(([x, y, w, rh], row));
+        // The index, not the row: the launcher's click action stays a plain `Copy` value.
+        targets.push(([x, y, w, rh], i as u8));
     }
 }
 

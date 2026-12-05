@@ -101,7 +101,7 @@ impl VortexSuiteState {
     }
 }
 
-impl Game {
+impl Game<'_> {
     /// The game home, for the settings file: `options.txt`'s folder.
     fn vortex_home() -> Option<std::path::PathBuf> {
         Self::options_path().parent().map(std::path::Path::to_path_buf)

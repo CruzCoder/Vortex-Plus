@@ -429,6 +429,10 @@ pub(super) enum Action {
     DismissInstallReceipt,
     /// Show `shaderpacks` / `resourcepacks` / `horizon-mods` in the system file manager.
     OpenInstalledFolder(String),
+    /// Open Vortex Settings, from the row in Settings.
+    OpenVortexSettings,
+    /// Press one of its cards.
+    VortexRow(crate::vortex_page::Row),
     CancelCatalogDownload,
     Search,
     ShaderSource(crate::shader_catalog::Origin),

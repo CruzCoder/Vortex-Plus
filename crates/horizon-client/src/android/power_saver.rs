@@ -22,7 +22,7 @@
 //! treats unknown as plugged in and cool, so a device that cannot answer is never throttled on a
 //! guess. No call here can panic or throw into the game loop.
 
-use crate::vortex_suite::PowerReading;
+use horizon_client::vortex_suite::PowerReading;
 use jni::JavaVM;
 use jni::objects::{JObject, JValue};
 use std::cell::RefCell;
@@ -53,13 +53,12 @@ fn with_env<R>(f: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> Option<R>) 
         // AndroidApp keeps the VM and activity alive for this callback.
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
         let mut env = vm.attach_current_thread().ok()?;
-        let result = env
-            .with_local_frame(24, |env| {
-                let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-                Ok(f(env, &activity))
-            })
-            .ok()?;
-        result
+        env.with_local_frame(24, |env| {
+            let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+            Ok(f(env, &activity))
+        })
+        .ok()
+        .flatten()
     })
 }
 

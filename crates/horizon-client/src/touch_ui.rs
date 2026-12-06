@@ -4097,9 +4097,9 @@ impl TouchUi {
         // Sidebar Brand Header: Vortex+ Icon + "Vortex+" + "Control Hub"
         let brand_x = dx + 12.0;
         let brand_y = dy + 10.0;
-        ui.rounded(brand_x, brand_y + 2.0, 22.0, 22.0, 6.0, accent);
-        ui.fill(brand_x + 2.0, brand_y + 2.0, 18.0, 1.0, accent_edge);
-        ui.icon(Icon::HorizonLogo, brand_x + 4.0, brand_y + 6.0, 14.0, accent_fg);
+        // The mark carries its own colours from the sheet, so it sits on the sidebar's own
+        // surface rather than on a tinted tile.
+        ui.vortex_logo(brand_x + 11.0, brand_y + 13.0, 22.0, 1.0);
         ui.text(Face::SemiBold, 12.2, brand_x + 28.0, brand_y, text_c, "Vortex+");
         ui.text(Face::Regular, 9.2, brand_x + 28.0, brand_y + 15.0, muted_c, "Control Hub");
 

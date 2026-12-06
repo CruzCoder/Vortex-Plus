@@ -2149,13 +2149,11 @@ impl Launcher {
         let account_name = self.login.profile.clone().unwrap_or_else(|| self.catalog.config.name.clone());
         // Brand and account enter first, followed by the avatar and navigation.
         ui.set_stagger_transition((reveal * 3.0).min(1.0), 0.0, 0.0);
-        // The brand pill carries the V itself (the intro's mark, not a "V+" glyph pair) beside
-        // the launcher's name; the account pill below it keeps the avatar and the player name.
+        // The brand pill carries the sheet's own rainbow mark (the app icon's, keyed off its black
+        // plate so it sits on the glass) beside the launcher's name; the account pill below it
+        // keeps the avatar and the player name.
         ui.glass([12.0, 8.0, BRAND_W, 40.0], 20.0, 0.6);
-        // The brand pill carries the varsity V on its own lit tile (the intro's mark), the name in
-        // the design's weight, and the build line under it.
-        ui.rounded(19.0, 15.0, 26.0, 26.0, 9.0, my3_accent());
-        ui.vortex_logo(20.0, 16.0, 24.0, 1.0);
+        ui.vortex_logo(29.0, 28.0, 30.0, 1.0);
         ui.text(Face::SemiBold, 15.5, 52.0, 12.0, my3_text(), "Vortex+");
         ui.text(Face::Regular, 8.6, 52.5, 30.0,
             color::with_alpha(my3_muted(), 0.92), &format!("ANDROID {}", crate::backend::VERSION));
@@ -10429,13 +10427,28 @@ impl Launcher {
                 let installed_ver = crate::updater::installed_version_name();
                 let status = crate::updater::get_status();
 
+                // The brand sheet's lockup over the updates: the rainbow V with its plus, and the
+                // wordmark under it, so the launcher's About page shows the app's own logo.
+                let brand_h = 106.0;
+                ui.rounded(content_x, list_top, content_w, brand_h, 16.0, my3_card_bg());
+                ui.border(content_x, list_top, content_w, brand_h, 16.0, my3_card_border());
+                let mark = (brand_h * 0.60).clamp(44.0, 66.0);
+                ui.vortex_logo(content_x + content_w * 0.5, list_top + 10.0 + mark * 0.5, mark, 1.0);
+                let word_w = (content_w - 48.0).clamp(120.0, 300.0);
+                ui.vortex_wordmark(
+                    content_x + (content_w - word_w) * 0.5,
+                    list_top + 16.0 + mark,
+                    word_w,
+                    0.96,
+                );
+
                 // Option 1: Check for updates / Download & Install directly in the launcher
                 let update_card_h = if matches!(status, crate::updater::UpdateStatus::Downloading { .. }) {
                     112.0
                 } else {
                     94.0
                 };
-                let uc_y = list_top;
+                let uc_y = list_top + brand_h + 12.0;
                 ui.rounded(content_x, uc_y, content_w, update_card_h, 16.0, my3_card_bg());
                 ui.border(content_x, uc_y, content_w, update_card_h, 16.0, my3_card_border());
 

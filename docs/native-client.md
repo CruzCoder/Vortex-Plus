@@ -266,9 +266,10 @@ only talk to a fake Discord: `lab.game_env` sets `HORIZON_NO_DISCORD=1`, and
 `HORIZON_DISCORD_IPC_DIR` (title, world, Nether and quit on both single-player
 paths; a LAN host and guest; the switch; a Discord started after the game).
 `DISCORD_APP_ID` is the Discord application the card is posted under; its Rich
-Presence assets are `vortex` (the large V — the brand sheet's varsity letter, drawn
-from the same geometry as the intro and the brand pill, and shipped as
-`rich-presence-icon.png` in every release) and `overworld`, `nether`, `end` (the small dimension pictures),
+Presence assets are `vortex` (the large V — the brand sheet's rainbow V and its plus, keyed out
+of `docs/media/brand/vortex-launcher-plus.png` and shipped as `rich-presence-icon.png` in every
+release, the same cut the app icon and the launcher's own logo use) and `overworld`, `nether`,
+`end` (the small dimension pictures),
 uploaded under those names in the developer portal.
 
 On a phone there is no Discord IPC socket, but the Discord Android app does
@@ -864,7 +865,8 @@ seven client tests and all-target client Clippy passed. Full gameplay parity and
 playable Linux release acceptance on the target machine remain pending.
 
 The phone's home is the launcher's shape (the Home screenshot in every release):
-the brand pill in the top left carries the V and **Vortex+** in place of the old
+the brand pill in the top left carries the sheet's rainbow mark — the app icon's
+logo, keyed off its black plate so it sits on the glass — and **Vortex+** in place of the old
 "V+" glyph pair, the player's account pill sits under it, and every section —
 Play, Worlds, Mods, Packs, Studio, Shaders, Installs, Replays, Skins, Settings —
 runs down the right edge as one column of pills (a dock, not a bottom bar), so the

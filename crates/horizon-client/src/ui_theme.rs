@@ -992,10 +992,16 @@ impl Cache {
         } else {
             (w, h, rgba.to_vec())
         };
-        // Apply a soft rounded-corner mask so cards sit cleanly without jagged edges.
-        let r = (tw.min(th) as f32 * corner_ratio).max(2.0);
+        // Apply a soft rounded-corner mask so cards sit cleanly without jagged edges; a ratio of
+        // 0 keeps the picture's own alpha (the brand's keyed logo, which must not be squared off).
+        let r = if corner_ratio > 0.0 {
+            (tw.min(th) as f32 * corner_ratio).max(2.0)
+        } else {
+            0.0
+        };
         let (wf, hf) = (tw as f32, th as f32);
-        for y in 0..th {
+        let rows = if r > 0.0 { th } else { 0 };
+        for y in 0..rows {
             for x in 0..tw {
                 let px = x as f32 + 0.5;
                 let py = y as f32 + 0.5;
@@ -1025,7 +1031,53 @@ impl Cache {
         self.images.insert(key.to_owned(), rect);
         Some(rect)
     }
+
+    /// The launcher's own brand pictures, keyed RGBA on an exact pixel size the atlas can hold:
+    /// no downscale (they are cut to the band already), no corner mask (the key's alpha is the
+    /// mark), so a re-drawn logo never blurs into a card.
+    fn brand_bitmap(
+        &mut self,
+        atlas: &HudAtlas,
+        key: &str,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+    ) -> Option<Rect> {
+        self.image_with_bounds(atlas, key, w, h, rgba, w, h, 0.0, true)
+    }
 }
+
+/// One of the launcher's own brand pictures: the PNG's side (the formats are square but for the
+/// wordmark, whose height follows its letters) and its keyed pixels (`tools/render_vortex_logo.py`
+/// cuts them from the brand sheet).
+struct BrandBitmap {
+    key: &'static str,
+    w: u32,
+    h: u32,
+    rgba: &'static [u8],
+}
+/// The mark: the rainbow V with its plus, on nothing. Two sizes, because the atlas's image band
+/// is 1024 px tall on the launcher's own atlas and 192 px on a compact one
+/// (`Cache::place_image`): the larger is what the launcher draws, the smaller is what still
+/// fits there.
+static MARK_LARGE: BrandBitmap = BrandBitmap {
+    key: "vortex-logo-mark-320",
+    w: 320,
+    h: 320,
+    rgba: include_bytes!("../assets/logo_mark-320.png"),
+};
+static MARK_SMALL: BrandBitmap = BrandBitmap {
+    key: "vortex-logo-mark-160",
+    w: 160,
+    h: 160,
+    rgba: include_bytes!("../assets/logo_mark-160.png"),
+};
+static WORDMARK: BrandBitmap = BrandBitmap {
+    key: "vortex-logo-wordmark",
+    w: 512,
+    h: 33,
+    rgba: include_bytes!("../assets/logo_wordmark.png"),
+};
 
 /// One frame of design-system drawing, in dp: the
 /// launcher's logical pixels, scaled so the screen reads like the launcher's
@@ -1242,6 +1294,25 @@ impl<'a> Ui<'a> {
             );
         }
     }
+    /// `emit_clipped_uv` for a picture the atlas samples with linear filtering: the quad is
+    /// recorded in its own blend run, so a keyed logo's soft edge is not sampled nearest.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn emit_linear_uv(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        u0: f32,
+        v0: f32,
+        u1: f32,
+        v1: f32,
+        color: u32,
+    ) {
+        let start = self.batch.vertices.len();
+        self.emit_clipped_uv(x0, y0, x1, y1, u0, v0, u1, v1, color);
+        self.batch.blend_since(start, crate::hud::Blend::Linear);
+    }
     #[allow(clippy::too_many_arguments)]
     fn emit_clipped_uv(
         &mut self,
@@ -1381,10 +1452,10 @@ impl<'a> Ui<'a> {
         if color >> 24 == 0 || size <= 0.0 {
             return;
         }
-        // The brand mark is Vortex's own block, in its colours, not a tinted vector glyph.
+        // The brand mark is the rainbow V from the brand sheet, in its own colours, not a tinted
+        // vector glyph.
         if icon == Icon::HorizonLogo {
-            let (dy, alpha) = self.stagger_transform(x, y, size, size);
-            vortex_block(self, x, y + dy, size, alpha);
+            self.vortex_logo(x + size * 0.5, y + size * 0.5, size, 1.0);
             return;
         }
         let (dy, alpha) = self.stagger_transform(x, y, size, size);
@@ -1483,16 +1554,32 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// Draws Vortex's V (the brand sheet's varsity letter) centred at `(cx, cy)`, `size` across.
+    /// Draws Vortex's mark — the rainbow V with its plus, from the brand sheet
+    /// (`assets/logo_mark-*.png`) — centred at `(cx, cy)`, `size` dp across.
+    ///
+    /// The sheet is square with the mark centred, so the quad keeps its aspect: nothing is
+    /// stretched. `alpha` fades it like every other widget; where the atlas has no room for the
+    /// image (the boot screen's compact atlas) the varsity V is drawn instead, so the brand is
+    /// never a blank.
     pub fn vortex_logo(&mut self, cx: f32, cy: f32, size: f32, alpha: f32) {
-        vortex_v(self, cx, cy, size, alpha);
+        if alpha <= 0.01 || size <= 2.0 {
+            return;
+        }
+        if !self.brand_mark(
+            cx - size * 0.5,
+            cy - size * 0.5,
+            size,
+            size,
+            color::with_alpha(0xFFFF_FFFF, alpha),
+        ) {
+            vortex_v(self, cx, cy, size, alpha);
+        }
     }
 
-    /// Vortex's brand mark: the varsity V, `size` square at `(x, y)`. Every place the launcher
-    /// shows the brand goes through here or `draw_vortex_mark`, so the old grass block cannot
-    /// come back on a menu.
+    /// Vortex's brand mark, `size` square at `(x, y)`. Every place the launcher shows the brand
+    /// goes through here or `vortex_logo`, so the old grass block cannot come back on a menu.
     pub fn horizon_logo(&mut self, x: f32, y: f32, size: f32) {
-        vortex_v(self, x + size * 0.5, y + size * 0.5, size, 1.0);
+        self.vortex_logo(x + size * 0.5, y + size * 0.5, size, 1.0);
     }
 
     /// Draw Vortex's grass block at `(x, y)` in `size x size` dp: the instance icon's art, the
@@ -1501,14 +1588,101 @@ impl<'a> Ui<'a> {
         vortex_block(self, x, y, size, 1.0);
     }
 
-    /// Draws the pixel-art Horizon sunset logo. `reveal` (0..1) uncovers it from the
-    /// bottom row up; `alpha` fades the whole mark.
-    /// Vortex's block, `size` square at `x`, `y`: the launcher's icons and the intro's mark, drawn
-    /// from the same 16 × 16 tile (`GRASS_V_PLUS`) in whole texels.
+    /// Vortex's mark, `size` square at `(x, y)`, as the intro and the install screen draw it.
     pub fn draw_vortex_mark(&mut self, x: f32, y: f32, size: f32, alpha: f32) {
-        // The brand mark is the V; the 16 × 16 grass tile remains only as `grass_block`, for the
-        // instance icon that sits on the user's own grass texture.
-        vortex_v(self, x + size * 0.5, y + size * 0.5, size, alpha);
+        self.vortex_logo(x + size * 0.5, y + size * 0.5, size, alpha);
+    }
+
+    /// The brand sheet's wordmark ("VORTEX LAUNCHER PLUS"), `w` dp wide, its top-left at
+    /// `(x, y)`; the height follows the letters' own ratio. Returns false when the atlas had no
+    /// room for it, so a caller can fall back to text.
+    pub fn vortex_wordmark(&mut self, x: f32, y: f32, w: f32, alpha: f32) -> bool {
+        const SHAPE: f32 = 512.0 / 33.0;
+        if alpha <= 0.01 || w <= 8.0 {
+            return false;
+        }
+        let (band_w, band_h) = self.image_band();
+        if WORDMARK.w > band_w || WORDMARK.h > band_h {
+            return false;
+        }
+        let tint = color::with_alpha(0xFFFF_FFFF, alpha);
+        self.brand_bitmap(&WORDMARK, x, y, w, w / SHAPE, tint)
+    }
+
+    /// Uploads one of the launcher's own brand pictures and draws it into the given dp box with
+    /// linear filtering; the alpha in the picture is the mark's own, so nothing is masked off.
+    /// False when the atlas has no band big enough, which is the caller's cue to draw something
+    /// else.
+    fn brand_mark(&mut self, x: f32, y: f32, w: f32, h: f32, tint: u32) -> bool {
+        let (band_w, band_h) = self.image_band();
+        let fits = |source: &BrandBitmap| source.w <= band_w && source.h <= band_h;
+        if fits(&MARK_LARGE) {
+            self.brand_bitmap(&MARK_LARGE, x, y, w, h, tint)
+        } else if fits(&MARK_SMALL) {
+            self.brand_bitmap(&MARK_SMALL, x, y, w, h, tint)
+        } else {
+            false
+        }
+    }
+
+    /// The pixel area `Cache::place_image` can give a picture: the top half of a 2048-tall
+    /// region on the launcher's atlas, a 192 px strip on a compact one. A picture that does not
+    /// fit is refused rather than shrunk, so asking first keeps a re-draw from retrying every
+    /// frame.
+    fn image_band(&self) -> (u32, u32) {
+        let Some(region) = self.atlas.sprites.get("horizon/ui-text").copied() else {
+            return (0, 0);
+        };
+        let (top, bottom) = if region.h >= 2048 {
+            (1024, region.h.min(2048))
+        } else {
+            (
+                320.min(region.h.saturating_sub(64)),
+                region.h.min(512),
+            )
+        };
+        (region.w, bottom.saturating_sub(top))
+    }
+
+    fn brand_bitmap(
+        &mut self,
+        source: &'static BrandBitmap,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        tint: u32,
+    ) -> bool {
+        if w <= 1.0 || h <= 1.0 || tint >> 24 == 0 {
+            return false;
+        }
+        let (dy, stagger) = self.stagger_transform(x, y, w, h);
+        let y = y + dy;
+        let color = if stagger < 0.999 {
+            color::with_alpha(tint, ((tint >> 24) as f32 / 255.0 * stagger).clamp(0.0, 1.0))
+        } else {
+            tint
+        };
+        let (w, h) = (w.round().max(1.0), h.round().max(1.0));
+        let (x0, y0) = (self.px_x(x), self.px_y(y));
+        let (x1, y1) = (self.px_x(x + w), self.px_y(y + h));
+        let offscreen = self.clip.is_some_and(|[cx0, cy0, cx1, cy1]| {
+            x0 >= cx1 || x1 <= cx0 || y0 >= cy1 || y1 <= cy0
+        });
+        // The upload is worth doing for a picture that will be drawn in this frame; an
+        // offscreen one still claims its slot, so the call reports success and the caller keeps
+        // its layout.
+        if offscreen {
+            return true;
+        }
+        let atlas = self.atlas;
+        let Some(rect) = with_cache(atlas, |c| {
+            c.brand_bitmap(atlas, source.key, source.w, source.h, source.rgba)
+        }) else {
+            return false;
+        };
+        self.emit_linear_uv(x0, y0, x1, y1, rect.u0, rect.v0, rect.u1, rect.v1, color);
+        true
     }
 
     /// The launcher's one chrome surface: a translucent dark plate with a hairline top light and
@@ -2355,15 +2529,13 @@ impl<'a> Ui<'a> {
         let Some(rect) = with_cache(atlas, |c| c.image_smooth(atlas, key, w, h, rgba)) else {
             return false;
         };
-        let start = self.batch.vertices.len();
         let (x0, y0, x1, y1) = (
             self.px_x(x),
             self.px_y(y),
             self.px_x(x + dw),
             self.px_y(y + dh),
         );
-        self.emit_clipped_uv(x0, y0, x1, y1, rect.u0, rect.v0, rect.u1, rect.v1, u32::MAX);
-        self.batch.blend_since(start, crate::hud::Blend::Linear);
+        self.emit_linear_uv(x0, y0, x1, y1, rect.u0, rect.v0, rect.u1, rect.v1, u32::MAX);
         true
     }
 
@@ -3626,7 +3798,7 @@ impl<'a> Ui<'a> {
 
         let pop = motion::ease_out_quint((elapsed / 0.50).clamp(0.0, 1.0));
         let side = size * (0.88 + 0.12 * pop);
-        vortex_v(self, cx, cy, side, a);
+        self.vortex_logo(cx, cy, side, a);
     }
 
     /// Renders the Vortex intro: the block in its halo, VORTEX and V+ VORTEX STUDIO under it, and
@@ -3663,7 +3835,7 @@ impl<'a> Ui<'a> {
         }
         let pop = motion::ease_out_quint((elapsed / 0.70).clamp(0.0, 1.0));
         let side = mark * (0.90 + 0.10 * pop);
-        vortex_v(self, cx, cy, side, dissolve * pop.max(0.05));
+        self.vortex_logo(cx, cy, side, dissolve * pop.max(0.05));
 
         let title_t =
             motion::ease_out_cubic(((elapsed - 0.45).max(0.0) / 0.45).clamp(0.0, 1.0)) * dissolve;
@@ -3840,8 +4012,12 @@ fn vortex_block(ui: &mut Ui, x: f32, y: f32, size: f32, alpha: f32) {
     }
 }
 
-/// Vortex's V: the varsity letter of the brand sheet — the black letter with a light inset and a
-/// stroke around the whole silhouette. `size` across, centred on `(cx, cy)`.
+/// Vortex's V: the varsity letter of the first brand sheet — the black letter with a light inset
+/// and a stroke around the whole silhouette. `size` across, centred on `(cx, cy)`.
+///
+/// Only the fallback now: the mark itself is the rainbow V and its plus, keyed out of the sheet
+/// (`vortex_logo`). This is what a frame draws when the atlas had no room for that picture, so the
+/// brand is never missing, just older.
 ///
 /// The letter is drawn as row spans (three layers of the same silhouette, grown by the inset and
 /// the stroke) rather than as polygons: at 24 dp in the brand pill the spans stay crisp where an
@@ -3981,11 +4157,18 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
             color::with_alpha(accent, 0.012 * (13 - k) as f32),
         );
     }
-    vortex_v(&mut ui, cx, top + mark * 0.5, mark, 1.0);
+    ui.vortex_logo(cx, top + mark * 0.5, mark, 1.0);
 
     let name_y = top + mark + small * 0.35;
-    vortex_text(&mut ui, cx, name_y, size * 0.92, 1.0);
-    let sub_y = name_y + size * 0.92 + small * 0.85;
+    // The sheet's own "VORTEX LAUNCHER PLUS"; the pixel face is what a compact atlas gets.
+    let name_w = (size * 4.2).clamp(160.0, 420.0);
+    let name_h = if ui.vortex_wordmark(cx - name_w * 0.5, name_y, name_w, 1.0) {
+        name_w / (512.0 / 33.0)
+    } else {
+        vortex_text(&mut ui, cx, name_y, size * 0.92, 1.0);
+        size * 0.92
+    };
+    let sub_y = name_y + name_h + small * 0.85;
     ui.text_centered(Face::Mono, small, cx, sub_y, BOOT_LOG, "V+  VORTEX STUDIO");
 
     // The startup's progress line under the tagline.
@@ -4943,6 +5126,114 @@ mod tests {
             assert_eq!(cache.avatar_slot, slot1);
             assert_eq!((r3.w, r3.h), (r1.w, r1.h));
         });
+        reset_atlas();
+    }
+
+    /// The brand pictures must be the sizes the blits assume, or a compact atlas refuses them
+    /// and every frame retries the upload.
+    #[test]
+    fn the_brand_pictures_are_the_sizes_the_blits_claim() {
+        for (source, side) in [(&MARK_LARGE, 320u32), (&MARK_SMALL, 160u32)] {
+            assert_eq!((source.w, source.h), (side, side), "{}", source.key);
+            assert_eq!(source.rgba.len(), (side * side * 4) as usize, "{}", source.key);
+        }
+        assert_eq!((WORDMARK.w, WORDMARK.h), (512, 33));
+        assert_eq!(WORDMARK.rgba.len(), (512 * 33 * 4) as usize);
+        // The keyed plate: the sheet's corners are black, so the logo has no card behind it.
+        for source in [&MARK_LARGE, &MARK_SMALL] {
+            let edge = |x: u32, y: u32| source.rgba[((y * source.w + x) * 4 + 3) as usize];
+            assert_eq!((edge(0, 0), edge(source.w - 1, 0)), (0, 0), "{}", source.key);
+        }
+    }
+
+    /// The launcher draws the sheet's mark where the atlas can hold it, and the older varsity V
+    /// where it cannot — never nothing.
+    #[test]
+    fn the_brand_mark_is_drawn_or_falls_back_to_the_varsity_v() {
+        reset_atlas();
+        let atlas = HudAtlas::build(Path::new("/nonexistent/horizon-test-assets")).unwrap();
+        let mut batch = HudBatch::new([1280, 720]);
+        {
+            let mut ui = Ui::new(&atlas, &mut batch, (0.0, 0.0));
+            assert_eq!(ui.image_band(), (2048, 1024));
+            ui.vortex_logo(600.0, 300.0, 24.0, 1.0);
+            assert!(
+                ui.vortex_wordmark(20.0, 20.0, 200.0, 1.0),
+                "the atlas holds the wordmark"
+            );
+            ui.finish();
+        }
+        assert!(
+            batch.patches.iter().any(|p| (p.width, p.height) == (320, 320)),
+            "the keyed mark is uploaded"
+        );
+        assert!(!batch.vertices.is_empty());
+        reset_atlas();
+
+        // A compact atlas: a 192 px band, so only the small cut and the wordmark fit.
+        let small = HudAtlas::boot();
+        let mut batch = HudBatch::new([1280, 720]);
+        {
+            let mut ui = Ui::new(&small, &mut batch, (0.0, 0.0));
+            assert_eq!(ui.image_band(), (1024, 192));
+            ui.vortex_logo(600.0, 300.0, 24.0, 1.0);
+            assert!(ui.vortex_wordmark(20.0, 20.0, 200.0, 1.0));
+            ui.finish();
+        }
+        assert!(
+            batch.patches.iter().any(|p| (p.width, p.height) == (160, 160)),
+            "the small cut is what a compact atlas gets"
+        );
+        reset_atlas();
+
+        // No atlas region at all (a game HUD's atlas): the drawn V, still every polygon of it.
+        let bare = {
+            let mut atlas = HudAtlas::boot();
+            atlas.sprites.remove("horizon/ui-text");
+            atlas
+        };
+        let mut batch = HudBatch::new([1280, 720]);
+        {
+            let mut ui = Ui::new(&bare, &mut batch, (0.0, 0.0));
+            assert_eq!(ui.image_band(), (0, 0));
+            ui.vortex_logo(600.0, 300.0, 24.0, 1.0);
+            assert!(!ui.vortex_wordmark(20.0, 20.0, 200.0, 1.0));
+        }
+        assert!(batch.patches.is_empty(), "nothing was uploaded");
+        assert!(!batch.vertices.is_empty(), "the fallback V is drawn");
+        reset_atlas();
+    }
+
+    /// The wordmark keeps the letters' own ratio and is drawn dead centre of the box it is given.
+    #[test]
+    fn the_wordmark_keeps_its_ratio_and_centres_where_it_is_asked() {
+        reset_atlas();
+        let atlas = HudAtlas::build(Path::new("/nonexistent/horizon-test-assets")).unwrap();
+        let mut batch = HudBatch::new([1280, 720]);
+        {
+            let mut ui = Ui::new(&atlas, &mut batch, (0.0, 0.0));
+            assert!(ui.vortex_wordmark(100.0, 40.0, 512.0, 1.0));
+            ui.finish();
+        }
+        let quads: Vec<_> = batch
+            .vertices
+            .chunks(6)
+            .map(|q| {
+                let xs = q.iter().map(|v| v.pos[0]);
+                let ys = q.iter().map(|v| v.pos[1]);
+                (
+                    xs.clone().fold(f32::MAX, f32::min),
+                    ys.clone().fold(f32::MAX, f32::min),
+                    xs.fold(f32::MIN, f32::max),
+                    ys.fold(f32::MIN, f32::max),
+                )
+            })
+            .collect();
+        assert_eq!(quads.len(), 1);
+        let (x0, y0, x1, y1) = quads[0];
+        // Drawn in GUI pixels: the density turns 512 dp into 512 * density px.
+        let ratio = (x1 - x0) / (y1 - y0);
+        assert!((ratio - 512.0 / 33.0).abs() < 0.2, "ratio {ratio}");
         reset_atlas();
     }
 

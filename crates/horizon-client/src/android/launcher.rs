@@ -1139,7 +1139,11 @@ impl Launcher {
             let name = crate::catalog::truncate_player_name(&name);
             if !name.is_empty() {
                 self.catalog.config.name = name.clone();
-                self.mark_config_dirty();
+                // Written now: the launcher reloads its config from disk a few lines after
+                // this (the game may have changed it too), and a pending save would be lost.
+                if let Err(error) = self.catalog.config.save(&self.home) {
+                    log::warn!("Vortex In Game Switcher: the profile name was not saved: {error}");
+                }
             }
             switched_to = Some(name.clone());
             accounts

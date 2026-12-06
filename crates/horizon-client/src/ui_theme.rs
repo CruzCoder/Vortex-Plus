@@ -4161,7 +4161,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
 
     let name_y = top + mark + small * 0.35;
     // The sheet's own "VORTEX LAUNCHER PLUS"; the pixel face is what a compact atlas gets.
-    let name_w = (size * 4.2).clamp(160.0, 420.0);
+    let name_w = (size * 4.2).clamp(160.0, 420.0).min((ui.w * 0.8).max(160.0));
     let name_h = if ui.vortex_wordmark(cx - name_w * 0.5, name_y, name_w, 1.0) {
         name_w / (512.0 / 33.0)
     } else {
@@ -5204,9 +5204,10 @@ mod tests {
         reset_atlas();
     }
 
-    /// The wordmark keeps the letters' own ratio and is drawn dead centre of the box it is given.
+    /// The wordmark keeps the letters' own ratio: a 512-dp-wide wordmark is 33 dp tall, so a
+    /// caller can place the line under it without measuring the picture.
     #[test]
-    fn the_wordmark_keeps_its_ratio_and_centres_where_it_is_asked() {
+    fn the_wordmark_keeps_the_letters_own_ratio() {
         reset_atlas();
         let atlas = HudAtlas::build(Path::new("/nonexistent/horizon-test-assets")).unwrap();
         let mut batch = HudBatch::new([1280, 720]);

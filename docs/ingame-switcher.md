@@ -48,3 +48,17 @@ the access token stays in the launcher's keychain and its session files.
 
 The tab is the eleventh entry of the Control Hub's own sidebar, drawn in the hub's black and
 white idiom: the launcher's UI is unchanged.
+
+## Download
+
+The APK that carries this tab is on the release page:
+[`v1.2.0`](https://github.com/CruzCoder/Vortex-Plus/releases/tag/v1.2.0) —
+
+| APK | For |
+| --- | --- |
+| [`Vortex+For64Bit.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BFor64Bit.apk) | 64-bit ARM phones (most devices) |
+| [`Vortex+For32Bit.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BFor32Bit.apk) | 32-bit ARM phones |
+| [`Vortex+Universal.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BUniversal.apk) | every ABI in one file |
+
+Build `f1fea88` (this page's commit) is the one uploaded at 14:07Z; the same version re-uploads
+in place, so the links always serve the newest build of 1.2.0.

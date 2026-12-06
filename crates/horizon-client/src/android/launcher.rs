@@ -1057,6 +1057,10 @@ impl Launcher {
         self.pending_replay = None;
         self.pending_world = None;
         self.pending_server = None;
+        // The Vortex In Game Switcher's choice, made inside the game: applied before the
+        // launcher shows itself again, so Play starts the account the player picked and the
+        // account pill and Wardrobe already show them.
+        self.apply_switcher_request();
         let dp_enabled = self.game_settings().extras.discord_presence;
         self.discord_presence_enabled = dp_enabled;
         crate::discord_presence_android::register_sink(false);
@@ -1101,6 +1105,67 @@ impl Launcher {
             self.start_wallpaper();
         }
     }
+    /// Reads the game's switch request (`horizon-switch-request.json`) once and makes the
+    /// launcher play as that account or offline name. A name the launcher can't use is said in
+    /// the status line, never silently dropped.
+    fn apply_switcher_request(&mut self) {
+        let game_home = self.catalog.config.game_home(&self.home);
+        let Some(request) = horizon_client::ingame_switcher::take_request(&game_home) else {
+            return;
+        };
+        let mut accounts = crate::account::Accounts::load();
+        let mut offline_note = String::new();
+        let result = if let Some(key) = request.account {
+            match accounts
+                .accounts
+                .iter()
+                .find(|a| a.key() == key)
+                .cloned()
+            {
+                Some(account) => {
+                    accounts.selected = Some(account.key());
+                    accounts
+                        .save()
+                        .map(|()| format!("Switched to {} from the in-game switcher.", account.name))
+                }
+                None => Err("The in-game switcher picked an account that isn't signed in.".into()),
+            }
+        } else if let Some(name) = request.offline {
+            accounts.selected = None;
+            accounts.offline_selected = Some(name.clone());
+            // Play passes this name as `--name`, so the profile's own name follows the switch;
+            // `horizon-player.txt` (written by the game) keeps it for a launch without `--name`.
+            let name = crate::catalog::truncate_player_name(&name);
+            if !name.is_empty() {
+                self.catalog.config.name = name.clone();
+                self.mark_config_dirty();
+            }
+            offline_note = format!("Switched to offline {name} from the in-game switcher.");
+            accounts.save().map(|()| offline_note.clone())
+        } else {
+            Ok(String::new())
+        };
+        match result {
+            Ok(note) => {
+                if !note.is_empty() {
+                    self.catalog.status = note;
+                }
+                self.invalidate_settings_cache();
+                self.session_ready = false;
+                self.prepared_session = None;
+                self.session_worker = None;
+                self.login.refresh_status();
+                self.refresh_wardrobe_account();
+                if !offline_note.is_empty() {
+                    // An offline name's skin comes from the launcher's own gallery, not from
+                    // Mojang: hand it to the next game now, so the switch carries the look.
+                    self.wardrobe.write_appearance("", &game_home);
+                }
+            }
+            Err(error) => self.catalog.status = error,
+        }
+    }
+
     pub(super) fn sync_discord_presence(&self) {
         use horizon_client::discord_presence::{
             self as presence, LauncherSection, PresenceDetails, Status,

@@ -43,6 +43,9 @@ pub struct TouchUi {
     pub hub_scroll_drag: Option<(u64, f32, f32, bool)>,
     pub presets_modal_open: bool,
     pub preset_dialog: Option<PresetDialogState>,
+    /// Vortex In Game Switcher: the accounts, the note under them and the offline name being
+    /// typed. The Account tab reads and draws it; the game applies a choice.
+    pub switcher: crate::ingame_switcher::Panel,
     pub cached_presets: Vec<crate::touch::PresetMeta>,
     pub cached_presets_style: Option<crate::touch::ControlStyle>,
     pub sensitivity_dragging: bool,
@@ -151,6 +154,7 @@ impl Default for TouchUi {
             page_anim: Cell::new(0.0),
             hub_scroll_drag: None,
             presets_modal_open: false,
+            switcher: Default::default(),
             preset_dialog: None,
             cached_presets: Vec::new(),
             cached_presets_style: None,
@@ -308,6 +312,18 @@ pub enum InGameMenuAction {
     UpdateVoltExtras(crate::extras::VoltExtras),
     VoltQuickAction(crate::extras::VoltQuickAction),
     FocusVoltExtrasSearch,
+    /// Vortex In Game Switcher: play as the signed-in account with this key (its UUID).
+    SwitchToAccount(String),
+    /// Play as this offline name (kept in the launcher's list the first time).
+    SwitchToOffline(String),
+    /// Type a new offline name: the game shows the keyboard for `AddingOfflineName`.
+    BeginAddOffline,
+    /// The typed name is done; the game hides the keyboard.
+    FinishAddOffline,
+    /// Allow or block mods from outside Vortex+ (the game reloads its mod list).
+    SetThirdPartyMods(bool),
+    /// Import a skin from Android's files (a PNG); it is worn once the player picks it.
+    ImportSwitcherSkin,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2070,7 +2086,7 @@ fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) 
 
 struct HubSidebarRects {
     quick_studio: [f32; 4],
-    tabs: [[f32; 4]; 10],
+    tabs: [[f32; 4]; 11],
     done_btn: [f32; 4],
     close_x: [f32; 4],
     mode_badge: [f32; 4],
@@ -2085,8 +2101,8 @@ fn hub_sidebar_rects(dx: f32, dy: f32, dw: f32, dh: f32, side_w: f32) -> HubSide
     let tabs_top = quick_studio[1] + quick_studio[3] + 7.0;
     let tabs_avail = (done_y - 7.0 - tabs_top).max(120.0);
     let gap = 4.0;
-    let tab_h = ((tabs_avail - gap * 9.0) / 10.0).clamp(14.0, 30.0);
-    let mut tabs = [[0.0f32; 4]; 10];
+    let tab_h = ((tabs_avail - gap * 10.0) / 11.0).clamp(11.0, 30.0);
+    let mut tabs = [[0.0f32; 4]; 11];
     for (i, slot) in tabs.iter_mut().enumerate() {
         *slot = [
             dx + pad,
@@ -3186,6 +3202,11 @@ impl TouchUi {
                         if next_tab == 9 {
                             self.volt_extras_config_mod = None;
                         }
+                        if next_tab == 10 {
+                            // Who plays can change while the game runs (the launcher, another
+                            // game): the Account tab reads the list again every time it opens.
+                            crate::ingame_switcher::refresh(&mut self.switcher);
+                        }
                     }
                     return Some(InGameMenuAction::Close);
                 }
@@ -3905,6 +3926,66 @@ impl TouchUi {
                     }
                 }
             }
+            10 => {
+                // Vortex In Game Switcher: one row per account or offline name, the add row,
+                // the third-party mods switch, and the credit line under them.
+                let body_y = body_top - self.hub_scroll;
+                let row_y = body_y + 40.0;
+                let shown = self.switcher.rows.len();
+                for (idx, row) in self.switcher.rows.iter().enumerate() {
+                    let ry = row_y + idx as f32 * 52.0;
+                    if inside([cx, ry, cw, 46.0]) {
+                        if row.active {
+                            return Some(InGameMenuAction::Close);
+                        }
+                        return Some(if row.offline {
+                            InGameMenuAction::SwitchToOffline(row.key.clone())
+                        } else {
+                            InGameMenuAction::SwitchToAccount(row.key.clone())
+                        });
+                    }
+                }
+                let add_y = row_y + shown as f32 * 52.0 + 2.0;
+                if inside([cx, add_y, cw, 40.0]) {
+                    self.switcher.adding = Some(String::new());
+                    self.switcher.note.clear();
+                    return Some(InGameMenuAction::BeginAddOffline);
+                }
+                let typing_y = add_y + 8.0;
+                let field = [cx, typing_y, cw - 74.0, 42.0];
+                let done = [cx + cw - 68.0, typing_y + 6.0, 68.0, 32.0];
+                if self.switcher.adding.is_some() {
+                    if inside(field) {
+                        return Some(InGameMenuAction::BeginAddOffline);
+                    }
+                    if inside(done) {
+                        let Some(name) = self.switcher.adding.take() else {
+                            return Some(InGameMenuAction::Close);
+                        };
+                        let name = name.trim().to_owned();
+                        if crate::ingame_switcher::valid_offline_name(&name) {
+                            return Some(InGameMenuAction::SwitchToOffline(name));
+                        }
+                        self.switcher.note =
+                            "An offline name is 3 to 16 letters, digits or _.".to_owned();
+                        return Some(InGameMenuAction::FinishAddOffline);
+                    }
+                    return Some(InGameMenuAction::Close);
+                }
+                let switch_y = typing_y + 50.0;
+                if inside([cx, switch_y, cw, 52.0]) {
+                    return Some(InGameMenuAction::SetThirdPartyMods(
+                        !self.switcher.third_party,
+                    ));
+                }
+                if inside([cx, switch_y + 58.0, cw, 44.0]) {
+                    // The picker takes the window: the hub steps out of its way, and the
+                    // landing import is reported when it arrives.
+                    self.switcher.pending_skin = true;
+                    self.floating_menu = false;
+                    return Some(InGameMenuAction::ImportSwitcherSkin);
+                }
+            }
             _ => {}
         }
 
@@ -4118,7 +4199,7 @@ impl TouchUi {
         );
 
         // 10 Category Tabs in Sidebar (Vortex rounded plates + crisp active outline)
-        let tabs: [(Icon, &str); 10] = [
+        let tabs: [(Icon, &str); 11] = [
             (Icon::HorizonLogo, "Recommended"),
             (Icon::Gamepad, "Controls"),
             (Icon::Crosshair, "Aiming"),
@@ -4129,6 +4210,7 @@ impl TouchUi {
             (Icon::Settings, "Overlay"),
             (Icon::Music, "Music"),
             (Icon::Mods, "Vortex+ Extras"),
+            (Icon::Skins, "Accounts"),
         ];
         for (ti, (ic, lbl)) in tabs.iter().enumerate() {
             let active = self.hub_tab == ti as u8;
@@ -4243,6 +4325,10 @@ impl TouchUi {
                     50.0 + (rows as f32) * 54.0
                 }
             },
+            10 => {
+                let n = self.switcher.rows.len().max(1);
+                40.0 + (n as f32) * 52.0 + 8.0 + 40.0 + 58.0 + 50.0 + 40.0
+            }
             _ if self.music_search_tab => {
                 284.0 + 76.0 + (music_search_snap.results.len().max(1) as f32) * 50.0 + 48.0
             }
@@ -6259,6 +6345,252 @@ impl TouchUi {
                         "Next",
                     );
                 }
+            }
+            10 => {
+                // Vortex In Game Switcher — Built by Vortex Team. The list is the launcher's
+                // accounts and offline names; a tap is answered by the game, which saves the
+                // choice and hands the window back to the launcher to start the next game.
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y,
+                    muted_c,
+                    "VORTEX IN GAME SWITCHER  •  BUILT BY VORTEX TEAM",
+                );
+                let current = self
+                    .switcher
+                    .active()
+                    .map_or("the game's own name", |r| r.name.as_str());
+                ui.text_clipped(
+                    Face::Regular,
+                    8.8,
+                    cx,
+                    body_y + 14.0,
+                    cw,
+                    muted_c,
+                    &format!("Playing as {current} — tap a name to switch on the next launch"),
+                );
+                let row_y = body_y + 40.0;
+                if self.switcher.rows.is_empty() {
+                    ui.rounded(cx, row_y, cw, 46.0, 11.0, card_bg);
+                    ui.border(cx, row_y, cw, 46.0, 11.0, border_c);
+                    ui.text(
+                        Face::SemiBold,
+                        11.0,
+                        cx + 14.0,
+                        row_y + 8.0,
+                        text_c,
+                        "No accounts in the launcher yet",
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        9.2,
+                        cx + 14.0,
+                        row_y + 26.0,
+                        cw - 28.0,
+                        muted_c,
+                        "Sign in on the launcher's Account page, or add an offline name below",
+                    );
+                }
+                for (idx, row) in self.switcher.rows.iter().enumerate() {
+                    let ry = row_y + idx as f32 * 52.0;
+                    if ry + 46.0 < body_top || ry > body_top + body_h {
+                        continue;
+                    }
+                    ui.rounded(cx, ry, cw, 46.0, 11.0, if row.active { card_sel } else { card_bg });
+                    ui.border(
+                        cx,
+                        ry,
+                        cw,
+                        46.0,
+                        11.0,
+                        if row.active { accent } else { border_c },
+                    );
+                    ui.avatar_head_2d(cx + 10.0, ry + 8.0, 30.0, &row.name);
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        11.0,
+                        cx + 48.0,
+                        ry + 7.0,
+                        (cw - 48.0 - (if row.active { 74.0 } else { 18.0 })).max(40.0),
+                        text_c,
+                        &row.name,
+                    );
+                    ui.text(
+                        Face::Regular,
+                        9.0,
+                        cx + 48.0,
+                        ry + 25.0,
+                        muted_c,
+                        row.provider,
+                    );
+                    if row.active {
+                        let bw = 62.0;
+                        let bx = cx + cw - bw - 10.0;
+                        ui.rounded(bx, ry + 10.0, bw, 26.0, 8.0, accent);
+                        ui.border(bx, ry + 10.0, bw, 26.0, 8.0, accent_hi);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.2,
+                            [bx, ry + 10.0, bw, 26.0],
+                            accent_fg,
+                            "Playing",
+                        );
+                    } else {
+                        ui.icon(
+                            Icon::ArrowRight,
+                            cx + cw - 30.0,
+                            ry + 16.0,
+                            14.0,
+                            accent_hi,
+                        );
+                    }
+                }
+                let add_y = row_y + self.switcher.rows.len() as f32 * 52.0 + 2.0;
+                ui.rounded(cx, add_y, cw, 40.0, 10.0, well_bg);
+                ui.border(cx, add_y, cw, 40.0, 10.0, accent);
+                ui.icon(Icon::Plus, cx + 12.0, add_y + 11.0, 16.0, accent_hi);
+                ui.text(
+                    Face::SemiBold,
+                    10.4,
+                    cx + 34.0,
+                    add_y + 12.0,
+                    text_c,
+                    "Add an offline name",
+                );
+                let typing_y = add_y + 8.0;
+                if let Some(typed) = self.switcher.adding.clone() {
+                    let field = [cx, typing_y, cw - 74.0, 42.0];
+                    ui.rounded(field[0], field[1], field[2], field[3], 10.0, card_bg);
+                    ui.border(
+                        field[0],
+                        field[1],
+                        field[2],
+                        field[3],
+                        10.0,
+                        accent_hi,
+                    );
+                    let shown = if typed.is_empty() {
+                        "Name (3–16 letters, digits or _)".to_owned()
+                    } else {
+                        typed.clone()
+                    };
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        10.6,
+                        field[0] + 12.0,
+                        field[1] + 13.0,
+                        field[2] - 24.0,
+                        if typed.is_empty() { muted_c } else { text_c },
+                        &shown,
+                    );
+                    let done = [cx + cw - 68.0, typing_y + 6.0, 68.0, 32.0];
+                    ui.rounded(done[0], done[1], done[2], done[3], 9.0, accent);
+                    ui.centered_fit(Face::SemiBold, 10.4, done, accent_fg, "Done");
+                } else if !self.switcher.note.is_empty() {
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.8,
+                        cx,
+                        typing_y + 8.0,
+                        cw,
+                        muted_c,
+                        &self.switcher.note.clone(),
+                    );
+                } else {
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.8,
+                        cx,
+                        typing_y + 8.0,
+                        cw,
+                        muted_c,
+                        "Offline names play without a Microsoft account; they keep their own skin",
+                    );
+                }
+                let switch_y = typing_y + 50.0;
+                let on = self.switcher.third_party;
+                ui.rounded(cx, switch_y, cw, 52.0, 11.0, card_bg);
+                ui.border(cx, switch_y, cw, 52.0, 11.0, border_c);
+                ui.text(
+                    Face::SemiBold,
+                    10.8,
+                    cx + 14.0,
+                    switch_y + 8.0,
+                    text_c,
+                    "Third-party mods",
+                );
+                ui.text_clipped(
+                    Face::Regular,
+                    9.0,
+                    cx + 14.0,
+                    switch_y + 27.0,
+                    (cw - 84.0).max(60.0),
+                    muted_c,
+                    if on {
+                        "Allowed: .jar, .hmod and .hnmod from outside Vortex+ load too"
+                    } else {
+                        "Blocked: only Vortex+ Extras and its own mods load"
+                    },
+                );
+                let sw_x = cx + cw - 54.0;
+                let sw_y = switch_y + 15.0;
+                ui.rounded(sw_x, sw_y, 40.0, 22.0, 11.0, if on { accent } else { well_bg });
+                ui.border(
+                    sw_x,
+                    sw_y,
+                    40.0,
+                    22.0,
+                    11.0,
+                    if on { accent_hi } else { border_c },
+                );
+                ui.rounded(
+                    if on { sw_x + 21.0 } else { sw_x + 3.0 },
+                    sw_y + 3.0,
+                    16.0,
+                    16.0,
+                    8.0,
+                    accent_fg,
+                );
+                let skin_y = switch_y + 58.0;
+                ui.rounded(cx, skin_y, cw, 44.0, 10.0, well_bg);
+                ui.border(cx, skin_y, cw, 44.0, 10.0, border_c);
+                ui.icon(Icon::Skins, cx + 12.0, skin_y + 13.0, 18.0, accent_hi);
+                ui.text(
+                    Face::SemiBold,
+                    10.4,
+                    cx + 38.0,
+                    skin_y + 7.0,
+                    text_c,
+                    "Import a skin",
+                );
+                ui.text_clipped(
+                    Face::Regular,
+                    8.8,
+                    cx + 38.0,
+                    skin_y + 24.0,
+                    (cw - 108.0).max(60.0),
+                    muted_c,
+                    if self.switcher.pending_skin {
+                        "Choose a skin PNG in Android Files…"
+                    } else {
+                        "A 64×64 PNG from Files: it is worn on the next launch"
+                    },
+                );
+                ui.icon(Icon::ArrowRight, cx + cw - 30.0, skin_y + 15.0, 14.0, accent_hi);
+                ui.text_clipped(
+                    Face::Regular,
+                    8.6,
+                    cx,
+                    skin_y + 50.0,
+                    cw,
+                    muted_c,
+                    &format!(
+                        "{}  •  a switch starts a new game with the chosen player",
+                        crate::ingame_switcher::CREDIT
+                    ),
+                );
             }
             9 => {
                 let draw_volt_mod_emblem = |ui: &mut Ui<'_>, idx: u8, ix: f32, iy: f32| {

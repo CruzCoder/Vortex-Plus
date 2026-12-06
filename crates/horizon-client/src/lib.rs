@@ -73,6 +73,10 @@ pub mod vortex_suite;
 pub mod vortex_emotes_wheel;
 /// The Vortex Settings screen, drawn in the pause menu's own idiom.
 pub mod vortex_settings_screen;
+/// Vortex In Game Switcher: the launcher's accounts listed in the game, the offline names,
+/// the skin and cape hand-off and the third-party mods switch. Its GUI is the Control Hub's
+/// Account tab (`touch_ui`).
+pub mod ingame_switcher;
 pub mod furnace;
 pub mod game_mode_switcher;
 pub mod game_rules_screen;

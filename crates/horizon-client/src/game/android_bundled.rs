@@ -495,6 +495,23 @@ fn ensure_dynamic_mods_loaded(game: &Game<'_>, force: bool) {
 
     let roots = candidate_profile_roots();
 
+    // Third-party mods off (the Account tab's switch, `horizon-third-party.txt`): the game
+    // loads none of the files one puts in `mods/` itself; Vortex+ Extras and the built-in
+    // native mods are the game's own and stay. Nothing is deleted: turning it back on reloads
+    // them with the next scan.
+    let third_party = roots
+        .iter()
+        .next()
+        .is_none_or(|root| horizon_client::ingame_switcher::third_party(root));
+    if !third_party {
+        // Nothing outside Vortex+ loads. The cached parses are dropped as well, so the next
+        // scan (the switch back on) reads and compiles the files again from disk.
+        guard.mods.clear();
+        guard.file_cache.clear();
+        guard.last_scan = Some(now);
+        return;
+    }
+
     // Sync ModList from disk if LIVE_MOD_STATE hasn't been populated yet
     for root in &roots {
         if root.join(horizon_client::mod_list::FILE).is_file() {

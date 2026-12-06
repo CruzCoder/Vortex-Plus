@@ -604,15 +604,18 @@ jobs:
         run: |
           if gh release view v1.2.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # The release of this version is refreshed in place, so the latest APKs always
-            # carry the newest build of it. The tag stays where it was first created.
-            gh release upload v1.2.0 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            # carry the newest build of it. The tag itself stays where it was first created, but
+            # the release's recorded commit is moved: without `--target` a refreshed APK keeps
+            # being attributed to the commit the tag was made on, not the code inside it.
             gh release edit v1.2.0 \
+              --target "$GITHUB_SHA" \
               --latest \
               --title "Vortex+ 1.2.0" \
               --notes-file release-notes.md \
               --draft=false \
               --prerelease=false \
               --repo "$GITHUB_REPOSITORY"
+            gh release upload v1.2.0 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create v1.2.0 release-assets/* \
               --target "$GITHUB_SHA" \

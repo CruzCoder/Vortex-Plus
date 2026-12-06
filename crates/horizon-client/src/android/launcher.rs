@@ -133,6 +133,9 @@ pub(super) struct Launcher {
     pub(super) chat: crate::vortex_chat::ChatState,
     /// Where the conversation is scrolled to, in dp from the newest bubble.
     pub(super) chat_scroll: f32,
+    /// How many messages the page last drew, so a bubble that just arrived can be brought into
+    /// view once instead of the page re-scrolling under a player who is reading back.
+    pub(super) chat_seen: usize,
     /// When the install page's Steve and Alex started idling: their breath and wave run from it.
     pub(super) install_characters_at: Instant,
     pub(super) cached_game_settings: Option<(PathBuf, horizon_client::settings::Settings)>,
@@ -960,6 +963,7 @@ impl Launcher {
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
+            chat_seen: chat.messages.len(),
             chat,
             chat_scroll: 0.0,
             install_characters_at: Instant::now(),
@@ -1937,6 +1941,13 @@ impl ApplicationHandler for Launcher {
             return;
         }
         let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
+        // A page with something still moving (the Helper's bubbles, its dots, its caret) asks for
+        // the next frame itself; every other screen is drawn when something changes, as before.
+        if self.anim.chat_page && !suspended && self.focused {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
         // Background launcher windows cannot present, so avoid repeatedly
         // waking the GPU/CPU until focus or surface availability returns.
         if !suspended && self.focused {
@@ -2024,6 +2035,7 @@ impl Launcher {
             Ok(answer) => {
                 self.chat.receive(answer, &self.home);
                 self.chat_scroll = 0.0;
+                self.anim.chat_changed();
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -2032,6 +2044,7 @@ impl Launcher {
                     &self.home,
                 );
                 self.chat_scroll = 0.0;
+                self.anim.chat_changed();
             }
         }
     }

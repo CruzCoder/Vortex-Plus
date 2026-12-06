@@ -316,3 +316,34 @@ be threaded through it.
   `list_view` path as every other list, so a drag on the shelf does not move the dock.
 * Both new pages are clipped to their column: the dock owns the right edge, and nothing the page
   draws can land under it.
+
+### The chat page moves
+
+The Helper's page is the one screen in the launcher that animates while nobody is touching it, so it
+owns a clock instead of borrowing the page transition:
+
+* `AnimState::chat_since` is a single seconds-since-the-conversation-changed counter, advanced by the
+  same `AnimState::step` that drives the rest of the launcher and reset by `AnimState::chat_changed`.
+  `chat::Beat { since, focused }` hands it to the page, which draws from it and nothing else.
+* A new bubble **rises 10 dp and fades in** over `chat::ENTER` (260 ms, eased out), and the page
+  scrolls itself to that bubble once (it compares the message count with `Launcher::chat_seen`, so a
+  player who has scrolled back is not yanked forward again).
+* While a reply is in flight the page draws a **thinking bubble of three dots** that bob out of step
+  (`chat::dot_lift`, `chat::dot_alpha`), the header's state line pulses, and Send reads *Wait…*. The
+  placeholder's height (`chat::THINKING_H`) is counted by `chat::max_scroll`, so the conversation does
+  not jump when the answer replaces it.
+* The Ask box shows a **blinking caret** after the typed text, only while its field has the keyboard.
+* `AnimState::chat_page` is set by the page each frame while any of that is still moving, and
+  `about_to_wait` requests the next frame only then — the rest of the launcher still redraws on
+  change, as before. Everything goes through `ui_theme::motion::reduced_motion`: with it on, the
+  entrance is instant, the dots are still, and the caret is solid.
+
+A page wider than `chat::PANEL_MIN` (620 dp) also gets a **companion panel** beside the conversation:
+five numbered, tappable questions (`chat::TIPS`) that send themselves, and a count of what has been
+asked. A phone's column is under that width, so it keeps the whole page for the bubbles and the
+suggestion strip.
+
+The page's fixed regions come from one `chat::controls` list, read back by name (`chat::at::{ASK,
+SEND, SUGGESTION, …}`); the drawing and the hit-test rectangles are then the same rectangles by
+construction. `chat::suggestion_row` sizes the four pills to the column — a 560 dp page fits all four
+at about 128 dp each rather than running the last one off the edge.

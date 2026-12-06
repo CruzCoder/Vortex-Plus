@@ -819,6 +819,161 @@ pub mod chat {
     use super::*;
     use crate::vortex_launcher_kit::helper::{Message, Speaker};
 
+    /// The page's own clock, owned by the launcher (`AnimState::chat_since`): how long ago the
+    /// conversation changed, so a new bubble can rise into place, the thinking dots can bob and
+    /// the Ask box's caret can blink — all from one number, and all still under the phone's
+    /// reduced-motion setting.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Beat {
+        pub since: f32,
+        /// The Ask box has the keyboard, so it shows the caret.
+        pub focused: bool,
+    }
+
+    /// How long a new bubble takes to rise and fade in. Short enough that an answer feels
+    /// immediate, long enough that it reads as arriving rather than appearing.
+    pub const ENTER: f32 = 0.26;
+
+    /// A new bubble's entrance, `0.0` to `1.0`, eased out so it decelerates into place.
+    pub fn entrance(since: f32) -> f32 {
+        if horizon_client::ui_theme::motion::reduced_motion() {
+            return 1.0;
+        }
+        let t = (since / ENTER).clamp(0.0, 1.0);
+        1.0 - (1.0 - t) * (1.0 - t)
+    }
+
+    /// The cheat sheet beside the conversation, for a page wide enough to have one: the questions
+    /// a player asks most, in the order they ask them. Tapping one asks the Helper.
+    pub const TIPS: [&str; 5] = [
+        "Why is my FPS low?",
+        "How do I install shaders?",
+        "How do I add mods?",
+        "How do I join a friend's world?",
+        "What does the Helper need?",
+    ];
+
+    /// Below this column width the conversation takes the whole page: a phone's page is ~560 dp
+    /// and a side panel would leave the bubbles too narrow to read.
+    pub const PANEL_MIN: f32 = 620.0;
+
+    /// Whether this column has room for [`companion`]. The launcher asks before drawing, and the
+    /// page asks before reserving the room, so both agree.
+    pub fn has_companion(size: (f32, f32)) -> bool {
+        size.0 >= PANEL_MIN && size.1 >= 420.0
+    }
+
+    /// Where the conversation's column ends: the page's width, less the companion panel and the
+    /// gutter when there is one. Everything in the page is drawn and hit-tested inside this.
+    pub fn body_width(size: (f32, f32)) -> f32 {
+        if has_companion(size) {
+            size.0 - (size.0 * 0.30).clamp(190.0, 300.0) - 16.0
+        } else {
+            size.0
+        }
+    }
+
+    /// The companion panel's rectangles: `[heading, caption]`, the five rows, and the footnote.
+    /// `size` is the **whole page**, before [`body_width`] narrows the conversation.
+    pub fn companion(size: (f32, f32)) -> ([f32; 4], Vec<([f32; 4], Press)>, [f32; 4]) {
+        let (w, h) = size;
+        let body = body_width(size);
+        let panel_w = w - body - 16.0;
+        let x = body + 16.0;
+        let top = column(size)[1];
+        let height = (h - top - 12.0).max(120.0);
+        let head = [x, top, panel_w, 24.0];
+        let mut rows = Vec::with_capacity(TIPS.len());
+        let mut y = top + 28.0;
+        let row_h = 42.0;
+        for i in 0..TIPS.len() {
+            // The last row keeps whatever room is left, so the panel always fills its column
+            // instead of floating as a short stack of cards.
+            let left = (height - (y - top) - 40.0).max(row_h);
+            let this = row_h.min(left);
+            rows.push(([x, y, panel_w, this], Press::Suggestion(i)));
+            y += this + 8.0;
+        }
+        let foot = [x, (top + height - 26.0).max(y), panel_w, 22.0];
+        (head, rows, foot)
+    }
+
+    /// Draws the companion panel: a quiet cheat sheet, not a second conversation. The rows are
+    /// the questions, numbered so they read as a list rather than a pile of buttons.
+    pub fn draw_companion(ui: &mut Shift<'_, '_>, size: (f32, f32), skin: Skin, beat: Beat, sent: usize) {
+        let (head, rows, foot) = companion(size);
+        ui.text(Face::SemiBold, 12.5, head[0], head[1], skin.text, "Ask the Helper");
+        ui.text(
+            Face::Regular,
+            10.0,
+            head[0],
+            head[1] + 15.0,
+            skin.muted,
+            "Tap a question to send it",
+        );
+        for (i, ([x, y, rw, rh], _)) in rows.iter().enumerate() {
+            // The rows rise in one after another, on the page's own clock.
+            let t = entrance(beat.since + 0.05 * i as f32);
+            let y = y + (1.0 - t) * 8.0;
+            ui.rounded(*x, y, *rw, *rh, 12.0, color::with_alpha(skin.text, 0.05));
+            ui.border(*x, y, *rw, *rh, 12.0, fade(skin.line, t));
+            ui.rounded(*x + 8.0, y + 8.0, 18.0, 18.0, 9.0, color::with_alpha(skin.accent, 0.18));
+            ui.centered_fit(
+                Face::Medium,
+                9.5,
+                [*x + 8.0, y + 8.0, 18.0, 18.0],
+                skin.accent_text,
+                &(i + 1).to_string(),
+            );
+            let line = ui.fit_text(Face::Regular, 11.5, TIPS[i], *rw - 40.0);
+            ui.text(Face::Regular, 11.5, *x + 32.0, y + 9.0, fade(skin.text, t), &line);
+        }
+        ui.text(
+            Face::Regular,
+            9.5,
+            foot[0],
+            foot[1],
+            fade(skin.muted, 0.85),
+            &if sent == 1 {
+                "1 question in this conversation".to_owned()
+            } else {
+                format!("{sent} questions in this conversation")
+            },
+        );
+    }
+
+    /// One thinking dot's lift in dp, so the three bob out of step.
+    pub fn dot_lift(since: f32, i: usize) -> f32 {
+        if horizon_client::ui_theme::motion::reduced_motion() {
+            return 0.0;
+        }
+        (since * 7.0 - i as f32 * 0.9).sin() * 1.6
+    }
+
+    /// One thinking dot's alpha, a slow pulse rather than a blink.
+    pub fn dot_alpha(since: f32, i: usize) -> f32 {
+        if horizon_client::ui_theme::motion::reduced_motion() {
+            return 0.75;
+        }
+        (0.45 + 0.4 * (since * 7.0 - i as f32 * 0.9).sin().abs()).clamp(0.3, 0.95)
+    }
+
+    /// The caret is on for the first two thirds of its period, so it reads as a blink and not a
+    /// flicker. Reduced motion leaves it solid.
+    pub fn caret_on(since: f32) -> bool {
+        horizon_client::ui_theme::motion::reduced_motion() || (since % 1.06) < 0.62
+    }
+
+    /// The thinking placeholder's height, so the scroll maths reserve its room before the answer
+    /// arrives and the conversation does not jump down when it does.
+    pub const THINKING_H: f32 = 44.0;
+
+    /// A colour with its own alpha scaled by `t`, for an element that is fading in.
+    fn fade(color: u32, t: f32) -> u32 {
+        let a = ((color >> 24) as f32 / 255.0 * t.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        horizon_client::ui_theme::color::with_alpha(color, a)
+    }
+
     /// What the player pressed on the chat page.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Press {
@@ -846,6 +1001,19 @@ pub mod chat {
         (column * 0.78).clamp(120.0, 520.0)
     }
 
+    /// The positions [`controls`] returns, by name. The list is built in this order and read back
+    /// by these indices, so a page that wants the Ask box cannot land on a scroll button.
+    pub mod at {
+        pub const CLOSE: usize = 0;
+        pub const CLEAR: usize = 1;
+        pub const PAGE_UP: usize = 2;
+        pub const PAGE_DOWN: usize = 3;
+        pub const ASK: usize = 4;
+        pub const SEND: usize = 5;
+        /// The first suggestion pill; the rest follow one 148 dp plus gap apart.
+        pub const SUGGESTION: usize = 6;
+    }
+
     /// The page's fixed regions: the header, the suggestion strip and the Ask box.
     pub fn controls(size: (f32, f32), suggestions: usize) -> Vec<([f32; 4], Press)> {
         let (w, h) = size;
@@ -853,22 +1021,38 @@ pub mod chat {
         let mut out = Vec::with_capacity(8 + suggestions);
         out.push(([pad, 12.0, 74.0, 30.0], Press::Close));
         out.push(([w - pad - 66.0, 12.0, 66.0, 30.0], Press::Clear));
-        // The gap between the header words and Clear is dead space; the two page keys live there.
-        out.push(([w - pad - 66.0 - 38.0, 14.0, 30.0, 26.0], Press::ScrollPage(-1)));
-        out.push(([w - pad - 66.0 - 72.0, 14.0, 30.0, 26.0], Press::ScrollPage(1)));
+        // The gap between the header words and Clear is dead space; the two page keys live there,
+        // up on the left of the pair and down on the right.
+        out.push(([w - pad - 66.0 - 72.0, 14.0, 30.0, 26.0], Press::ScrollPage(-1)));
+        out.push(([w - pad - 66.0 - 38.0, 14.0, 30.0, 26.0], Press::ScrollPage(1)));
         // The Ask box and its Send button sit at the foot.
         let box_h = 42.0;
         let box_y = h - box_h - 12.0;
         let send_w = 66.0;
         out.push(([pad, box_y, w - pad * 2.0 - send_w - 8.0, box_h], Press::Ask));
         out.push(([w - pad - send_w, box_y, send_w, box_h], Press::Send));
-        // The suggestions sit just above it, in one scrolling row of equal pills.
-        let pill_w = 148.0;
+        // The suggestions sit just above it, in one row of equal pills. The row is measured
+        // against the column: a phone's page is narrower than four comfortable pills, so the
+        // pills share the width and, if that makes them too small to read, the row drops one.
+        let count = suggestions.min(SUGGESTIONS.len());
+        let (count, pill_w) = suggestion_row(w, pad, count);
         let pill_y = box_y - 40.0;
-        for i in 0..suggestions.min(SUGGESTIONS.len()) {
+        for i in 0..count {
             out.push(([pad + i as f32 * (pill_w + 8.0), pill_y, pill_w, 30.0], Press::Suggestion(i)));
         }
         out
+    }
+
+    /// How many suggestion pills fit and how wide each is. Never zero: one pill is always shown.
+    pub fn suggestion_row(w: f32, pad: f32, count: usize) -> (usize, f32) {
+        let mut count = count.max(1);
+        loop {
+            let width = (w - pad * 2.0 - (count.saturating_sub(1)) as f32 * 8.0) / count as f32;
+            if width >= 88.0 || count == 1 {
+                return (count, width.clamp(60.0, 148.0));
+            }
+            count -= 1;
+        }
     }
 
     /// The height of the settings strip under the header: the three fields the Helper answers
@@ -897,6 +1081,41 @@ pub mod chat {
         pub height: f32,
     }
 
+    /// Wraps one message onto at most [`LINES`] lines, with the caller's measurer. Both the drawing
+    /// and the scroll maths go through this, so a bubble's height is the same number in each.
+    pub fn wrap_with(
+        text: &str,
+        width: f32,
+        measure: &mut dyn FnMut(&str) -> f32,
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut current = String::new();
+        for word in text.split_whitespace() {
+            if current.is_empty() {
+                current.push_str(word);
+            } else if measure(&format!("{current} {word}")) <= width {
+                current.push(' ');
+                current.push_str(word);
+            } else {
+                lines.push(std::mem::take(&mut current));
+                current.push_str(word);
+            }
+            if lines.len() >= LINES {
+                break;
+            }
+        }
+        if !current.is_empty() && lines.len() < LINES {
+            lines.push(current);
+        }
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines
+    }
+
+    /// How many lines a bubble may take: enough for a real answer, short of a wall of text.
+    pub const LINES: usize = 4;
+
     /// Lays the conversation out. `wrap` is the caller's text measurer (`Ui::fit_text`), handed in
     /// so this function needs no atlas and can be tested with a plain character count.
     pub fn layout<'a>(
@@ -924,6 +1143,15 @@ pub mod chat {
         [column[1], column[1] + column[3], maximum]
     }
 
+    /// The conversation's maximum scroll for a layout the caller already has, plus the thinking
+    /// placeholder when an answer is on its way (the page draws one more bubble then, so the
+    /// scroll has to know about it). `layout` is the caller's, done with its own measurer.
+    pub fn max_scroll(bubbles: &[Bubble<'_>], size: (f32, f32), thinking: bool) -> f32 {
+        let column = column(size);
+        let extra = if thinking { THINKING_H + 8.0 } else { 0.0 };
+        (transport_height(bubbles) + extra - column[3]).max(0.0)
+    }
+
     /// The total height the bubbles take, for the scroll's clamp.
     pub fn transport_height(bubbles: &[Bubble<'_>]) -> f32 {
         bubbles.iter().map(|bubble| bubble.height + 8.0).sum()
@@ -931,8 +1159,8 @@ pub mod chat {
 
     /// Draws the page. `size` is the page's own column and `origin` where it starts on screen;
     /// every coordinate below is the page's. `typed` is the Ask box's text, `thinking` whether a
-    /// request is in flight, and `scroll` the conversation's offset (the caller clamps it with
-    /// [`scroll_view`]).
+    /// request is in flight, `scroll` the conversation's offset (the caller clamps it with
+    /// [`max_scroll`]), and `beat` the page's own clock for the entrance, the dots and the caret.
     pub fn draw(
         ui: &mut Ui,
         origin: [f32; 2],
@@ -940,61 +1168,107 @@ pub mod chat {
         typed: &str,
         thinking: bool,
         scroll: f32,
+        beat: Beat,
         size: (f32, f32),
     ) {
         let skin = Skin::from_theme(horizon_client::ui_theme::active_theme());
-        let (w, h) = size;
+        // The conversation owns the body; a wide page gives the rest to the companion panel, so
+        // every coordinate below is measured against the body, not the whole column.
+        let whole = size;
+        let body = body_width(size);
+        let w = body;
+        let size = (body, size.1);
         let pad = 14.0;
         // The page sits on the launcher's own sheet; the bubbles and the Ask box are what this
         // module owns, so it draws no background of its own. `Shift` places it in the column.
         let mut ui = Shift::new(ui, origin);
+        // Every fixed region, resolved once: the header's controls, the Ask box, Send and the
+        // suggestion pills are all read from this list, so drawing and hit-testing cannot drift.
+        let regions = controls(size, SUGGESTIONS.len());
+        // The cheat sheet is the page's own furniture: drawn from the same clock, behind the same
+        // reduced-motion rule, and hit-tested by the launcher from `companion`.
+        // The cheat sheet is laid out against the whole page, not the narrowed body.
+        if has_companion((body, size_h)) && has_companion(whole) {
+            let sent = messages.iter().filter(|m| m.speaker == Speaker::You).count();
+            draw_companion(&mut ui, whole, skin, beat, sent);
+        }
+
+        // A narrow column cannot hold the badge and the name centred beside it, so the header
+        // folds into one line of mark, name and the two page keys on the right.
+        let compact = w < 430.0;
 
         // The header: the Helper's own badge, its name, and the two quiet controls.
         ui.rounded(pad, 12.0, 78.0, 30.0, 8.0, 0x00000000);
         ui.icon(Icon::ArrowLeft, pad, 17.0, 18.0, skin.text);
         ui.text(Face::Medium, 13.0, pad + 24.0, 18.0, skin.text, "Back");
-        let badge = [w * 0.5 - 92.0, 10.0, 30.0, 30.0];
-        ui.rounded(badge[0], badge[1], badge[2], badge[3], 9.0, color::with_alpha(skin.accent, 0.20));
-        draw_helper_face(&mut ui, badge[0] + 6.0, badge[1] + 6.0, 18.0, skin.accent);
-        ui.text(Face::SemiBold, 15.5, badge[0] + 38.0, 16.0, skin.text, "Minecraft Helper");
+        let badge = if compact {
+            [pad + 74.0 + 10.0, 11.0, 28.0, 28.0]
+        } else {
+            [w * 0.5 - 92.0, 10.0, 30.0, 30.0]
+        };
+        ui.rounded(badge[0], badge[1], badge[2], badge[3], badge[2] * 0.3, color::with_alpha(skin.accent, 0.20));
+        if !compact {
+            draw_helper_face(&mut ui, badge[0] + 6.0, badge[1] + 6.0, 18.0, skin.accent);
+        }
+        let name_size = if compact { 13.0 } else { 15.5 };
+        let name = if compact { "Helper" } else { "Minecraft Helper" };
+        let name_y = if compact { 17.0 } else { 16.0 };
+        ui.text(
+            Face::SemiBold,
+            name_size,
+            badge[0] + badge[2] + 8.0,
+            name_y,
+            skin.text,
+            name,
+        );
         let state = if thinking { "thinking…" } else { "ask me anything" };
-        ui.text(Face::Regular, 10.0, badge[0] + 38.0, 33.0, skin.muted, state);
-        ui.centered_fit(Face::Medium, 11.5, [w - pad - 66.0, 12.0, 66.0, 30.0], skin.muted, "Clear");
+        let state_ink = if thinking {
+            let pulse = if horizon_client::ui_theme::motion::reduced_motion() {
+                0.85
+            } else {
+                0.55 + 0.35 * (beat.since * 4.4).sin().abs()
+            };
+            fade(skin.accent_text, pulse)
+        } else {
+            skin.muted
+        };
+        // A narrow column keeps the header to one line: the state is a second line only when
+        // there is room for it.
+        if !compact {
+            ui.text(Face::Regular, 10.0, badge[0] + badge[2] + 8.0, 33.0, state_ink, state);
+        }
+        // The two page keys: a chevron each, drawn from strokes so they match the page's own
+        // weight. Up reads the older part of the conversation, down the newer.
+        for at in [at::PAGE_UP, at::PAGE_DOWN] {
+            let [rx, ry, rw, rh] = regions[at];
+            let (cx, cy) = (rx + rw * 0.5, ry + rh * 0.5);
+            let ink = color::with_alpha(skin.muted, 0.85);
+            let tip = if at == at::PAGE_UP { -2.6 } else { 2.6 };
+            ui.fill(cx - 4.0, cy + tip, 8.0, 1.7, ink);
+            for dx in [-4.0f32, 2.3] {
+                ui.fill(cx + dx, cy - tip * 0.55 - if tip < 0.0 { 2.6 } else { 0.0 }, 1.7, 2.6, ink);
+            }
+        }
+        ui.centered_fit(
+            Face::Medium,
+            11.5,
+            regions[at::CLEAR],
+            skin.muted,
+            "Clear",
+        );
 
         // The bubble column, clipped so a scroll never draws over the header or the Ask box.
-        let column = column(size);
+        let column = column((w, size_h));
         ui.set_clip(column);
         let column_w = column[2];
         let bubbles = layout(messages, column_w, &mut |text, width| {
-            let fitted = ui.fit_text(Face::Regular, 12.5, text, width);
-            // The launcher's own text helper trims to the width; split on words into at most four
-            // lines so a long answer still reads as a message and not as a wall.
-            let mut lines = Vec::new();
-            let mut current = String::new();
-            for word in fitted.split_whitespace() {
-                if current.is_empty() {
-                    current.push_str(word);
-                } else if ui.measure(Face::Regular, 12.5, &format!("{current} {word}")) <= width {
-                    current.push(' ');
-                    current.push_str(word);
-                } else {
-                    lines.push(std::mem::take(&mut current));
-                    current.push_str(word);
-                }
-                if lines.len() >= 4 {
-                    break;
-                }
-            }
-            if !current.is_empty() && lines.len() < 4 {
-                lines.push(current);
-            }
-            if lines.is_empty() {
-                lines.push(String::new());
-            }
-            lines
+            wrap_with(text, width, &mut |line| ui.measure(Face::Regular, 12.5, line))
         });
         let mut y = column[1] + 4.0 - scroll;
-        for bubble in &bubbles {
+        // The newest message is the one that animates; the ones already read are still. An answer
+        // arriving is the moment this page exists for, so it is the moment worth a transition.
+        let newest = bubbles.len().saturating_sub(1);
+        for (index, bubble) in bubbles.iter().enumerate() {
             let whose = bubble.message.speaker;
             let own = whose == Speaker::You;
             let bw = bubble_width(column_w);
@@ -1004,20 +1278,24 @@ pub mod chat {
                 column[0]
             };
             let bh = bubble.height;
+            // The newest bubble rises and fades in; the rest are drawn where they are.
+            let t = if index == newest { entrance(beat.since) } else { 1.0 };
+            let y = y + (1.0 - t) * 10.0;
             let fill = match whose {
                 Speaker::You => skin.accent,
                 Speaker::Helper => color::with_alpha(skin.text, 0.07),
                 Speaker::System => color::with_alpha(skin.muted, 0.14),
             };
             // A bubble with one square corner on its speaker's side, the rest round.
-            ui.rounded(x, y, bw, bh, 16.0, fill);
+            ui.rounded(x, y, bw, bh, 16.0, fade(fill, t));
             if whose == Speaker::Helper {
-                ui.border(x, y, bw, bh, 16.0, skin.line);
+                ui.border(x, y, bw, bh, 16.0, fade(skin.line, t));
             }
             let ink = match whose {
                 Speaker::You => skin.on_accent,
                 Speaker::Helper | Speaker::System => skin.text,
             };
+            let ink = fade(ink, t);
             for (line, text) in bubble.lines.iter().enumerate() {
                 ui.text(
                     Face::Regular,
@@ -1028,35 +1306,69 @@ pub mod chat {
                     text,
                 );
             }
-            let _ = (h, pad);
+            y += bh + 8.0;
+        }
+        // While the answer is being fetched the conversation says so, in the same bubble it will
+        // arrive in: three dots that bob out of step, then the reply replaces them.
+        if thinking {
+            let bw = bubble_width(column_w);
+            let bh = THINKING_H;
+            ui.rounded(column[0], y, bw, bh, 16.0, color::with_alpha(skin.text, 0.07));
+            ui.border(column[0], y, bw, bh, 16.0, skin.line);
+            for i in 0..3usize {
+                let dot = 6.0;
+                let dx = column[0] + 16.0 + i as f32 * (dot + 7.0);
+                let dy = y + bh * 0.5 - dot * 0.5 + dot_lift(beat.since, i);
+                ui.rounded(
+                    dx,
+                    dy,
+                    dot,
+                    dot,
+                    dot * 0.5,
+                    fade(skin.muted, dot_alpha(beat.since, i)),
+                );
+            }
             y += bh + 8.0;
         }
         ui.clear_clip();
 
         // The suggestion strip: four pills, one tap to ask.
-        for (i, suggestion) in SUGGESTIONS.iter().enumerate() {
-            let [sx, sy, sw, sh] = controls(size, SUGGESTIONS.len())[4 + i].0;
+        for (i, (rect, _)) in regions[at::SUGGESTION..].iter().enumerate() {
+            let [sx, sy, sw, sh] = *rect;
             ui.rounded(sx, sy, sw, sh, sh * 0.5, color::with_alpha(skin.accent, 0.12));
-            ui.centered_fit(Face::Regular, 10.5, [sx, sy, sw, sh], skin.accent_text, suggestion);
+            ui.centered_fit(
+                Face::Regular,
+                10.5,
+                [sx, sy, sw, sh],
+                skin.accent_text,
+                SUGGESTIONS[i],
+            );
         }
 
         // The Ask box: a rounded field, the typed text or its prompt, and Send.
-        let [ax, ay, aw, ah] = controls(size, SUGGESTIONS.len())[2].0;
+        let [ax, ay, aw, ah] = regions[at::ASK].0;
         ui.rounded(ax, ay, aw, ah, ah * 0.5, color::with_alpha(skin.text, 0.07));
         ui.border(ax, ay, aw, ah, ah * 0.5, skin.line);
         let prompt = if typed.is_empty() { "Ask about crafting, redstone, servers…" } else { typed };
         let prompt = ui.fit_text(Face::Regular, 12.0, prompt, aw - 24.0);
-        ui.text(
-            Face::Regular,
-            12.0,
-            ax + 14.0,
-            ay + (ah - 12.0 * 1.45) * 0.5,
-            if typed.is_empty() { skin.muted } else { skin.text },
-            &prompt,
-        );
-        let [bx, by, bw2, bh2] = controls(size, SUGGESTIONS.len())[3].0;
+        let text_y = ay + (ah - 12.0 * 1.45) * 0.5;
+        let ink = if typed.is_empty() { skin.muted } else { skin.text };
+        let text_w = ui.text(Face::Regular, 12.0, ax + 14.0, text_y, ink, &prompt);
+        // The caret sits after the last character and only while the box has the keyboard, so the
+        // page says where typing will go without ever looking busy when it is not.
+        if beat.focused && caret_on(beat.since) {
+            let caret_x = (ax + 15.0 + text_w).min(ax + aw - 18.0);
+            ui.fill(caret_x, text_y + 2.0, 1.5, 14.4, skin.accent_text);
+        }
+        let [bx, by, bw2, bh2] = regions[at::SEND].0;
         ui.primary_pill([bx, by, bw2, bh2], bh2 * 0.5);
-        ui.centered_fit(Face::Medium, 12.0, [bx, by, bw2, bh2], skin.on_accent, if thinking { "…" } else { "Ask" });
+        ui.centered_fit(
+            Face::Medium,
+            12.0,
+            [bx, by, bw2, bh2],
+            skin.on_accent,
+            if thinking { "Wait…" } else { "Ask" },
+        );
     }
 
     /// The Helper's face: a rounded head with two eyes, drawn from shapes so it needs no icon.
@@ -1149,11 +1461,111 @@ pub mod chat {
                     assert!(*x >= 0.0 && *x + *w <= size.0 + 0.01, "{press:?} off the page");
                     assert!(*y >= 0.0 && *y <= size.1, "{press:?} off the page");
                 }
-                // The Ask box sits above the Send button's row and below the column's foot.
+                // The Ask box sits under the conversation's foot.
                 let column = column(size);
-                let ask = list[2].0;
+                let ask = list[at::ASK].0;
                 assert!(ask[1] >= column[1] + column[3] - 1.0);
             }
+        }
+
+        #[test]
+        fn the_regions_are_where_the_page_draws_them() {
+            // The bug this guards: the Ask box read as `controls()[2]`, which is the up key, so
+            // the field was painted over the header. Named indices keep drawing and hit-testing
+            // in step.
+            let size = (400.0, 600.0);
+            let list = controls(size, SUGGESTIONS.len());
+            assert!(matches!(list[at::CLOSE].1, Press::Close));
+            assert!(matches!(list[at::CLEAR].1, Press::Clear));
+            assert!(matches!(list[at::PAGE_UP].1, Press::ScrollPage(-1)));
+            assert!(matches!(list[at::PAGE_DOWN].1, Press::ScrollPage(1)));
+            assert!(matches!(list[at::ASK].1, Press::Ask));
+            assert!(matches!(list[at::SEND].1, Press::Send));
+            assert!(matches!(list[at::SUGGESTION].1, Press::Suggestion(0)));
+            // The Ask box is the wide one at the foot, and Send is to its right.
+            let ask = list[at::ASK].0;
+            let send = list[at::SEND].0;
+            assert!(ask[1] > size.1 * 0.5 && ask[2] > send[2]);
+                assert!((send[0] + send[2] - (size.0 - 14.0)).abs() < 0.01, "Send sits at the edge");
+        }
+
+        #[test]
+        fn suggestion_pills_fit_the_column_at_every_width() {
+            for w in [200.0f32, 300.0, 400.0, 560.0, 900.0] {
+                let (count, pill_w) = suggestion_row(w, 14.0, SUGGESTIONS.len());
+                assert!(count >= 1 && count <= SUGGESTIONS.len());
+                let right = 14.0 + count as f32 * (pill_w + 8.0) - 8.0;
+                assert!(right <= w - 14.0 + 0.01, "w {w}: row runs to {right}");
+                assert!(pill_w >= 60.0, "w {w}: a pill has to be tappable");
+            }
+            // A phone's page still shows more than one, and each is roomier than the next.
+            let (wide_count, wide) = suggestion_row(900.0, 14.0, 4);
+            let (narrow_count, narrow) = suggestion_row(260.0, 14.0, 4);
+            assert!(wide_count >= narrow_count);
+            assert!(wide >= narrow);
+        }
+
+        #[test]
+        fn the_companion_keeps_to_its_own_column() {
+            for size in [(560.0f32, 620.0f32), (900.0, 620.0), (1180.0, 760.0)] {
+                if !has_companion(size) {
+                    continue;
+                }
+                let body = body_width(size);
+                let (head, rows, foot) = companion(size);
+                assert!(head[0] >= body, "the panel starts after the conversation");
+                assert!(head[0] + head[2] <= size.0 + 0.01);
+                assert_eq!(rows.len(), TIPS.len());
+                for ([x, y, w, h], press) in &rows {
+                    assert!(*x >= body && *x + *w <= size.0 + 0.01);
+                    assert!(*y >= column(size)[1]);
+                    assert!(*w > 60.0 && *h >= 20.0);
+                    assert!(matches!(press, Press::Suggestion(_)));
+                }
+                let last = rows.last().unwrap().0;
+                assert!(foot[1] >= last[1] + last[3], "the footnote is under the rows");
+            }
+        }
+
+        #[test]
+        fn a_narrow_page_has_no_companion_and_keeps_its_whole_width() {
+            let size = (420.0, 620.0);
+            assert!(!has_companion(size));
+            assert_eq!(body_width(size), size.0);
+        }
+
+        #[test]
+        fn the_entrance_finishes_and_the_caret_blinks() {
+            assert!((entrance(0.0) - 0.0).abs() < 0.01);
+            assert!((entrance(ENTER) - 1.0).abs() < 0.01);
+            assert!((entrance(10.0) - 1.0).abs() < 0.01);
+            // A caret that is always on (or always off) is not a caret.
+            let on = (0..120).filter(|i| caret_on(*i as f32 * 0.05)).count();
+            assert!(on > 20 && on < 100, "caret on {on} of 120 frames");
+        }
+
+        #[test]
+        fn the_thinking_bubble_is_counted_by_the_scroll_but_not_by_the_layout() {
+            let messages = convo();
+            let size = (400.0, 380.0);
+            let bubbles = layout(&messages, column(size)[2], &mut char_wrap);
+            assert_eq!(bubbles.len(), messages.len());
+            assert!(max_scroll(&bubbles, size, true) > max_scroll(&bubbles, size, false));
+            // It never asks for scrolling past the last bubble when the page is tall enough.
+            assert_eq!(max_scroll(&bubbles, (400.0, 2000.0), true), 0.0);
+        }
+
+        #[test]
+        fn a_long_answer_wraps_instead_of_being_cut_mid_word() {
+            // A measurer of exactly six dp a character, like the tests above.
+            let text = "Five iron ingots and a chest in the top row make a hopper that pulls items";
+            let lines = wrap_with(text, 120.0, &mut |line| line.chars().count() as f32 * 6.0);
+            assert!(!lines.is_empty() && lines.len() <= LINES);
+            for line in &lines {
+                assert!(line.chars().count() as f32 * 6.0 <= 120.0 + 0.01, "{line:?}");
+            }
+            // Nothing is dropped from the front of the message.
+            assert!(text.starts_with(&lines[0]));
         }
 
         #[test]

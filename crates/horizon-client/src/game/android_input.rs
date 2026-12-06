@@ -2618,6 +2618,7 @@ impl Game<'_> {
         let root = horizon_client::ingame_switcher::wardrobe_dir(&dir);
         match crate::documents::begin_appearance(root, Kind::Skin) {
             Ok(()) => {
+                crate::documents::expect_appearance_notice();
                 self.pad.touch_ui.switcher.pending_skin = true;
                 self.pad.touch_ui.switcher.note =
                     "Choose a skin PNG (64×64) in Android Files.".to_owned();
@@ -2713,10 +2714,12 @@ impl Game<'_> {
         self.system_message(horizon_client::text::Text::literal(format!(
             "Vortex In Game Switcher: {name} plays next. Returning to the launcher…"
         )));
-        // A quit that keeps the world (a single player world's save finishes in the launcher's
-        // hand-off): the account changed, so the next game must be a fresh one.
+        // The closing save is the game's own way out: it saves the world, then `exit_app`
+        // hands the window back, and the launcher starts the next game as the chosen player.
         horizon_client::android_runtime::return_to_launcher();
-        std::process::exit(0);
+        if let Err(error) = self.begin_closing_save(true) {
+            log::warn!("Vortex In Game Switcher: the closing save failed: {error}");
+        }
     }
 
     pub(super) fn android_draw_updater_modal(&self, hud: &mut HudBatch) {

@@ -3951,7 +3951,8 @@ impl TouchUi {
                     self.switcher.note.clear();
                     return Some(InGameMenuAction::BeginAddOffline);
                 }
-                let typing_y = add_y + 8.0;
+                // The hint line sits under the add row, the typing field takes its place.
+                let typing_y = add_y + 48.0;
                 let field = [cx, typing_y, cw - 74.0, 42.0];
                 let done = [cx + cw - 68.0, typing_y + 6.0, 68.0, 32.0];
                 if self.switcher.adding.is_some() {
@@ -3972,7 +3973,7 @@ impl TouchUi {
                     }
                     return Some(InGameMenuAction::Close);
                 }
-                let switch_y = typing_y + 50.0;
+                let switch_y = typing_y + 54.0;
                 if inside([cx, switch_y, cw, 52.0]) {
                     return Some(InGameMenuAction::SetThirdPartyMods(
                         !self.switcher.third_party,
@@ -4326,8 +4327,10 @@ impl TouchUi {
                 }
             },
             10 => {
+                // Header, one row per player, the add row and its hint, the mods switch, the
+                // skin import and the credit line — the same offsets the tab draws with.
                 let n = self.switcher.rows.len().max(1);
-                40.0 + (n as f32) * 52.0 + 8.0 + 40.0 + 58.0 + 50.0 + 40.0
+                40.0 + (n as f32) * 52.0 + 2.0 + 40.0 + 8.0 + 54.0 + 52.0 + 58.0 + 44.0 + 24.0
             }
             _ if self.music_search_tab => {
                 284.0 + 76.0 + (music_search_snap.results.len().max(1) as f32) * 50.0 + 48.0
@@ -6459,7 +6462,7 @@ impl TouchUi {
                     text_c,
                     "Add an offline name",
                 );
-                let typing_y = add_y + 8.0;
+                let typing_y = add_y + 48.0;
                 if let Some(typed) = self.switcher.adding.clone() {
                     let field = [cx, typing_y, cw - 74.0, 42.0];
                     ui.rounded(field[0], field[1], field[2], field[3], 10.0, card_bg);
@@ -6493,7 +6496,7 @@ impl TouchUi {
                         Face::Regular,
                         8.8,
                         cx,
-                        typing_y + 8.0,
+                        add_y + 40.0,
                         cw,
                         muted_c,
                         &self.switcher.note.clone(),
@@ -6503,13 +6506,13 @@ impl TouchUi {
                         Face::Regular,
                         8.8,
                         cx,
-                        typing_y + 8.0,
+                        add_y + 40.0,
                         cw,
                         muted_c,
                         "Offline names play without a Microsoft account; they keep their own skin",
                     );
                 }
-                let switch_y = typing_y + 50.0;
+                let switch_y = typing_y + 54.0;
                 let on = self.switcher.third_party;
                 ui.rounded(cx, switch_y, cw, 52.0, 11.0, card_bg);
                 ui.border(cx, switch_y, cw, 52.0, 11.0, border_c);

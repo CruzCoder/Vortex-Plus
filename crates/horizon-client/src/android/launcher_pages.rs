@@ -434,6 +434,10 @@ pub(super) enum Action {
     OpenVortexSettings,
     /// Press one of its cards, by index into `vortex_page::ROWS`.
     VortexCard(u8),
+    /// One card of the clients page, by index into `vortex_launcher_kit::clients::ALL`.
+    OpenClient(u8),
+    /// Open the clients page.
+    OpenClients,
     /// The theme shelf: open it, and one card on it.
     OpenThemeShelf,
     ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
@@ -1045,6 +1049,7 @@ fn page_icon(page: Page) -> Icon {
         Page::SkinOnline => Icon::Skins,
         Page::Vortex => Icon::Settings,
         Page::ThemeShelf => Icon::Monitor,
+        Page::Clients => Icon::Gamepad,
     }
 }
 
@@ -2114,6 +2119,10 @@ impl Launcher {
             let content_x = (w * 0.34).max(260.0);
             let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
             self.draw_theme_shelf(&mut ui, content_x, content_w, h);
+        } else if self.catalog.page == Page::Clients {
+            let content_x = (w * 0.34).max(260.0);
+            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
+            self.draw_clients_page(&mut ui, content_x, content_w, h);
         } else if self.catalog.page == Page::SkinOnline {
             ui.h = full_h;
             self.skin_online.draw(
@@ -8750,11 +8759,16 @@ impl Launcher {
                 let vortex_summary = crate::vortex_page::summary(&crate::vortex_launcher_settings(
                     &self.catalog.config.game_home(&self.home),
                 ));
-                let rows: [(&str, &str, SettingControl<'_>); 15] = [
+                let rows: [(&str, &str, SettingControl<'_>); 16] = [
                     (
                         "Vortex Settings",
                         "Battery saver, health indicator, emotes and the armor HUD",
                         SettingControl::Button(&vortex_summary, Action::OpenVortexSettings, true),
+                    ),
+                    (
+                        "In-game Clients",
+                        "Feather, RK Client and the others, with the page that is always their current build",
+                        SettingControl::Button("Browse", Action::OpenClients, false),
                     ),
                     (
                         "Launcher UI scale (Phone DPI)",
@@ -13033,6 +13047,22 @@ impl Launcher {
                     self.catalog.status = "Could not open GitHub link on this device.".into();
                 }
             }
+            Some(Action::OpenClients) => {
+                self.catalog.page = Page::Clients;
+                self.catalog.scroll = 0.0;
+                self.anim.trigger_page_transition();
+            }
+            Some(Action::OpenClient(i)) => {
+                let Some(client) = crate::vortex_launcher_kit::clients::ALL.get(i as usize) else {
+                    return Ok(());
+                };
+                self.catalog.status = if crate::platform::open_url(client.url) {
+                    format!("Opening {} — the project's own page.", client.name)
+                } else {
+                    format!("No browser available to open {} at {}.", client.name, client.url)
+                }
+                .into();
+            }
             Some(Action::OpenThemeShelf) => {
                 if self.catalog.page != Page::ThemeShelf {
                     self.catalog.theme_shelf_return_page = self.catalog.page;
@@ -14536,6 +14566,82 @@ fn decode_custom_gif(
 // ---------------------------------------------------------------------------------------------
 
 impl Launcher {
+    /// The clients page: the in-game clients a player asks for by name, each with the project's
+    /// own page one tap away. Nothing here is bundled — the page says what each client is, which
+    /// game release it targets today, and opens that project's page, which is always the current
+    /// build. Vortex+ Extras is listed too, because it is the one that needs no install.
+    fn draw_clients_page(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
+        use crate::vortex_launcher_kit::clients;
+        ui.icon(Icon::ArrowLeft, content_x, 15.0, 18.0, my3_text());
+        ui.text(Face::Medium, 13.5, content_x + 24.0, 15.0, my3_text(), "Back");
+        self.targets
+            .push(([content_x, 8.0, 76.0, 30.0], Action::Page(Page::Play)));
+        ui.text(Face::SemiBold, 20.0, content_x + 92.0, 12.0, my3_text(), "Clients");
+        let subtitle = format!(
+            "Built for Minecraft {}  •  {} of {} also run on Android",
+            clients::TARGET,
+            clients::on_android_count(),
+            clients::ALL.len()
+        );
+        ui.text(Face::Regular, 10.5, content_x, 72.0, my3_muted(), &subtitle);
+        ui.text(
+            Face::Regular,
+            10.0,
+            content_x,
+            86.0,
+            color::with_alpha(my3_muted(), 0.85),
+            "Vortex+ does not bundle them: each card opens that project's own page.",
+        );
+
+        // One card per client, top to bottom, in the page's column. The list scrolls with the
+        // launcher's own drag path, like every other list here.
+        let top = 108.0;
+        let card_h = 84.0;
+        let gap = 10.0;
+        let view_top = top;
+        let view_bottom = (h - 12.0).max(view_top + card_h);
+        let visible = ((view_bottom - view_top + gap) / (card_h + gap)).floor().max(1.0) as usize;
+        let max_scroll = (clients::ALL.len().saturating_sub(visible)) as f32 * (card_h + gap);
+        let scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+        ui.set_clip(Some([content_x, view_top, content_w, view_bottom - view_top]));
+        for (index, client) in clients::rows() {
+            let y = top + index as f32 * (card_h + gap) - scroll;
+            if y + card_h < view_top - 1.0 || y > view_bottom + 1.0 {
+                continue;
+            }
+            let card = [content_x, y, content_w, card_h];
+            ui.rounded(card[0], card[1], card[2], card[3], 16.0, my3_card_bg());
+            ui.border(card[0], card[1], card[2], card[3], 16.0, my3_card_border());
+            // The badge: the client's initial in the accent, so the list reads at a glance.
+            ui.rounded(content_x + 14.0, y + 16.0, 36.0, 36.0, 11.0, my3_accent_soft());
+            let initial = client.name.chars().next().unwrap_or('C').to_string();
+            ui.text_centered(Face::SemiBold, 16.0, content_x + 32.0, y + 24.0, my3_accent(), &initial);
+            let text_x = content_x + 62.0;
+            let text_w = (content_w - 62.0 - 60.0).max(80.0);
+            let title = ui.fit_text(Face::SemiBold, 13.5, client.name, text_w);
+            ui.text(Face::SemiBold, 13.5, text_x, y + 12.0, my3_text(), &title);
+            let by = ui.fit_text(Face::Regular, 10.0, &format!("{} • {}", client.author, client.kind), text_w);
+            ui.text(Face::Regular, 10.0, text_x, y + 30.0, my3_muted(), &by);
+            let note = ui.fit_text(Face::Regular, 10.5, client.note, text_w);
+            ui.text(Face::Regular, 10.5, text_x, y + 46.0, color::with_alpha(my3_text(), 0.86), &note);
+            // What a player needs to know before tapping: targeted version, and Android.
+            let tags = if client.android {
+                format!("MC {} • Android", client.targets)
+            } else {
+                format!("MC {} • Desktop", client.targets)
+            };
+            ui.text(Face::Regular, 9.0, text_x, y + 64.0, color::with_alpha(my3_muted(), 0.9), &tags);
+            // The card's own button: the project's page, opened in the browser.
+            let button = [content_x + content_w - 52.0, y + 30.0, 38.0, 24.0];
+            ui.rounded(button[0], button[1], button[2], button[3], 12.0, my3_accent());
+            ui.text_centered(Face::Medium, 9.5, button[0] + 19.0, button[1] + 7.0, my3_on_accent(), "Get");
+            self.targets.push((card, Action::OpenClient(index as u8)));
+            self.list_targets.push((card, Action::OpenClient(index as u8)));
+        }
+        ui.set_clip(None);
+        self.list_view = Some([view_top, view_bottom, max_scroll]);
+    }
+
     /// The theme shelf: every preset as a live swatch, one tap to apply.
     fn draw_theme_shelf(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
         // Back to whichever page opened the shelf (Settings, usually).

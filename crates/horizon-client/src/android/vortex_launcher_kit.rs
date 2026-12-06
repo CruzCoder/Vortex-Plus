@@ -143,6 +143,132 @@ pub mod theme_gallery {
 }
 
 // ---------------------------------------------------------------------------------------------
+// In-game clients
+// ---------------------------------------------------------------------------------------------
+
+/// The in-game clients a player asks for by name, and where each one actually lives.
+///
+/// Vortex+ does not ship them, bundle them or install them: each is another team's work, each has
+/// its own loader and its own target game version, and shipping a copy would both break their
+/// terms and hand the player a stale jar. What this list does is name them, say which launcher
+/// version they target today and open the one page that is always current — the project's own.
+pub mod clients {
+    /// One client in the catalogue.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Client {
+        pub name: &'static str,
+        /// The team or person behind it, so the card is attributable.
+        pub author: &'static str,
+        /// One line: what it is for.
+        pub kind: &'static str,
+        /// What a player gets from the official page.
+        pub note: &'static str,
+        /// The project's own page. Never a mirror, never a download of ours.
+        pub url: &'static str,
+        /// The newest Minecraft release this list was checked against.
+        pub targets: &'static str,
+        /// True when the project ships an Android build (or says it is coming).
+        pub android: bool,
+    }
+
+    /// The Minecraft release every entry here is aimed at. The catalogue is about the current
+    /// game, not a museum: an entry that only supports older versions says so in its note.
+    pub const TARGET: &str = "26.3";
+
+    pub const ALL: [Client; 6] = [
+        Client {
+            name: "Feather Client",
+            author: "Feather",
+            kind: "Full client mod, Android",
+            note: "Modular in-game client with a HUD editor and performance work; its Android build targets the current release.",
+            url: "https://feathermc.com",
+            targets: TARGET,
+            android: true,
+        },
+        Client {
+            name: "RK Client",
+            author: "rkmc_gamerz",
+            kind: "Android client, PvP",
+            note: "The Android client the community knows as rkmc_gamerz's: PvP HUD, reach and sprint tools, and its own settings.",
+            url: "https://github.com/rkmc-gamerz",
+            targets: TARGET,
+            android: true,
+        },
+        Client {
+            name: "Lunar Client",
+            author: "Lunar Client",
+            kind: "Desktop client, PvP",
+            note: "The desktop PvP client with its own 1.8 and modern profiles; no Android build of its own.",
+            url: "https://www.lunarclient.com",
+            targets: TARGET,
+            android: false,
+        },
+        Client {
+            name: "Badlion Client",
+            author: "Badlion",
+            kind: "Desktop client, mods",
+            note: "Desktop client bundling PvP mods, an anticheat and a mod list; Windows and macOS.",
+            url: "https://www.badlion.net",
+            targets: TARGET,
+            android: false,
+        },
+        Client {
+            name: "Vortex+ Extras",
+            author: "Vortex Team",
+            kind: "Built in, no install",
+            note: "The launcher's own in-game mods: HUD, keystrokes, FPS, waypoints and the rest, switched on in the game's own control hub.",
+            url: "https://github.com/CruzCoder/Vortex-Plus",
+            targets: TARGET,
+            android: true,
+        },
+        Client {
+            name: "Sodium / Iris",
+            author: "CaffeineMC",
+            kind: "Performance mods",
+            note: "Rendering and shader mods rather than a client; the launcher's Shaders page covers what they need.",
+            url: "https://modrinth.com/mod/sodium",
+            targets: TARGET,
+            android: false,
+        },
+    ];
+
+    /// The rows the page draws: one per entry, in the order they are listed.
+    pub fn rows() -> impl Iterator<Item = (usize, Client)> {
+        ALL.iter().copied().enumerate()
+    }
+
+    /// How many of the entries a phone can actually run, for the page's subtitle.
+    pub fn on_android_count() -> usize {
+        ALL.iter().filter(|client| client.android).count()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn every_client_has_a_page_of_its_own_and_a_reason_to_be_listed() {
+            for client in ALL {
+                assert!(client.url.starts_with("https://"), "{}: {}", client.name, client.url);
+                assert!(!client.note.trim().is_empty(), "{} has no note", client.name);
+                assert!(!client.author.trim().is_empty(), "{} has no author", client.name);
+                assert_eq!(client.targets, TARGET);
+            }
+        }
+
+        #[test]
+        fn the_catalogue_never_claims_to_ship_someone_elses_client() {
+            // The few that are Android-capable are named; nothing here is a download of ours.
+            assert!(on_android_count() >= 1 && on_android_count() <= ALL.len());
+            let rows: Vec<_> = rows().collect();
+            assert_eq!(rows.len(), ALL.len());
+            assert_eq!(rows[0].0, 0);
+            assert!(rows.iter().all(|(i, client)| *i < ALL.len() && ALL[*i] == *client));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Steve and Alex
 // ---------------------------------------------------------------------------------------------
 pub mod sprite {

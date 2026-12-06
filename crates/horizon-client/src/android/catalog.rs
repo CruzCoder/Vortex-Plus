@@ -503,6 +503,8 @@ pub enum Page {
     Vortex,
     /// The theme shelf, reached from Settings and from the page the theme row already opens.
     ThemeShelf,
+    /// The in-game clients: what each one is, and the page that is always its current build.
+    Clients,
 }
 impl Page {
     pub const ALL: [Self; 10] = [
@@ -535,6 +537,7 @@ impl Page {
             Page::SkinOnline => "Skin Online",
             Page::Vortex => "Vortex Settings",
             Page::ThemeShelf => "Themes",
+            Page::Clients => "Clients",
         }
     }
     pub fn is_catalog(self) -> bool {

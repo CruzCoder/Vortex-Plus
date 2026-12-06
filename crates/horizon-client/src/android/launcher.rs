@@ -1127,7 +1127,8 @@ impl Launcher {
             | Page::Compiler
             | Page::Installed
             | Page::Vortex
-            | Page::ThemeShelf => LauncherSection::Settings,
+            | Page::ThemeShelf
+            | Page::Clients => LauncherSection::Settings,
         };
         presence::set_detailed(
             Status::Launcher(section),
@@ -1302,6 +1303,13 @@ impl Launcher {
         } else if self.catalog.page == Page::Music {
             self.catalog.editing = None;
             self.catalog.page = self.catalog.music_return_page;
+            self.catalog.scroll = 0.0;
+            self.anim.trigger_page_transition();
+            self.sync_discord_presence();
+        } else if self.catalog.page == Page::Clients {
+            // The clients page is opened from Settings; Back returns to the page it was opened
+            // from, exactly as the theme shelf does.
+            self.catalog.page = Page::Settings;
             self.catalog.scroll = 0.0;
             self.anim.trigger_page_transition();
             self.sync_discord_presence();

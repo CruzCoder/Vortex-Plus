@@ -501,8 +501,6 @@ pub enum Page {
     SkinOnline,
     /// Vortex Settings: the three built-in features and the battery saver, in the launcher.
     Vortex,
-    /// The Minecraft Helper: a bubble chat with an Ask box.
-    Helper,
     /// The theme shelf, reached from Settings and from the page the theme row already opens.
     ThemeShelf,
 }
@@ -536,7 +534,6 @@ impl Page {
             Page::Music => "Musics",
             Page::SkinOnline => "Skin Online",
             Page::Vortex => "Vortex Settings",
-            Page::Helper => "Minecraft Helper",
             Page::ThemeShelf => "Themes",
         }
     }
@@ -1102,9 +1099,8 @@ pub struct Catalog {
     pub music_scroll: f32,
     pub music_status: String,
     pub music_return_page: Page,
-    /// Where the Helper and the theme shelf go back to. They are reached from more than one page,
-    /// so each remembers its own.
-    pub chat_return_page: Page,
+    /// Where the theme shelf goes back to. It is reached from more than one page, so each
+    /// remembers its own.
     pub theme_shelf_return_page: Page,
     pub skin_online_query: String,
     pub skin_online_return_page: Page,
@@ -1226,7 +1222,6 @@ impl Catalog {
             music_scroll: 0.0,
             music_status: String::new(),
             music_return_page: Page::Play,
-            chat_return_page: Page::Play,
             theme_shelf_return_page: Page::Settings,
             skin_online_query: String::new(),
             skin_online_return_page: Page::Play,

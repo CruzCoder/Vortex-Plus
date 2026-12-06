@@ -29,6 +29,9 @@ const VERSION: &str = "1.2.0";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Where the button on the card leads.
 const DOWNLOAD_URL: &str = "https://github.com/CruzCoder/Vortex-Plus/releases/latest";
+/// The community server, Aerix Studio's: the second button on the card and the launcher's own
+/// Join our Discord both lead here, so the invite lives in one place.
+pub const DISCORD_INVITE: &str = "https://discord.gg/z42KVFr3f";
 /// The logo the phone's card shows: a picture address Discord fetches itself. Vortex's own V,
 /// published with the release, rather than the upstream launcher's block.
 const LOGO_URL: &str = "https://github.com/CruzCoder/Vortex-Plus/releases/latest/download/rich-presence-icon.png";
@@ -420,7 +423,10 @@ fn activity_with_details(
         "details": short(&details),
         "state": short(&state),
         "assets": assets,
-        "buttons": [{"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL}],
+        "buttons": [
+            {"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL},
+            {"label": "Join our Discord", "url": DISCORD_INVITE},
+        ],
     });
     if start > 0 {
         a["timestamps"] = json!({"start": start});
@@ -460,7 +466,10 @@ fn platform_activity_with_details(
             "large_image": LOGO_URL,
             "large_text": format!("{PRODUCT} {VERSION}"),
         },
-        "buttons": [{"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL}],
+        "buttons": [
+            {"label": format!("Get {PRODUCT}"), "url": DOWNLOAD_URL},
+            {"label": "Join our Discord", "url": DISCORD_INVITE},
+        ],
     });
     if start > 0 {
         a["timestamps"] = json!({"start": start});
@@ -938,6 +947,8 @@ mod tests {
         assert_eq!(menus["assets"]["large_image"], "vortex");
         assert_eq!(menus["assets"]["large_text"], format!("Vortex+ {VERSION}"));
         assert_eq!(menus["buttons"][0]["url"], DOWNLOAD_URL);
+        assert_eq!(menus["buttons"][1]["url"], DISCORD_INVITE);
+        assert_eq!(menus["buttons"][1]["label"], "Join our Discord");
         assert!(menus.get("party").is_none());
 
         // A world: the mode and who with, then where, then the dimension's own picture.
@@ -985,10 +996,12 @@ mod tests {
         let logo = card["assets"]["large_image"].as_str().unwrap();
         assert!(logo.starts_with("https://"), "{logo}");
         assert_eq!(card["assets"]["large_text"], format!("Vortex+ {VERSION}"));
-        // One button, and no clickable lines: the card is the game, not a shop window.
-        assert_eq!(card["buttons"].as_array().unwrap().len(), 1);
+        // Two buttons — the download and the community — and no clickable lines.
+        assert_eq!(card["buttons"].as_array().unwrap().len(), 2);
         assert_eq!(card["buttons"][0]["label"], "Get Vortex+");
         assert_eq!(card["buttons"][0]["url"], DOWNLOAD_URL);
+        assert_eq!(card["buttons"][1]["label"], "Join our Discord");
+        assert_eq!(card["buttons"][1]["url"], DISCORD_INVITE);
         assert!(card.get("details_url").is_none());
         assert!(card.get("state_url").is_none());
         assert!(card["assets"].get("large_url").is_none());

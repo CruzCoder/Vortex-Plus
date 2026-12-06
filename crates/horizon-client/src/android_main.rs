@@ -32,8 +32,6 @@ mod vortex_page;
 mod vortex_launcher_kit;
 #[path = "android/vortex_pages.rs"]
 mod vortex_pages;
-#[path = "android/vortex_chat.rs"]
-mod vortex_chat;
 #[path = "android/catalog.rs"]
 mod catalog;
 #[path = "android/device_preferences.rs"]

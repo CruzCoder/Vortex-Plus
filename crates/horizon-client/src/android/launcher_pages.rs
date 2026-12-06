@@ -108,13 +108,6 @@ pub(crate) struct AnimState {
     pub progress_smooth: f32,
     pub modal_anim: f32,
     pub shimmer_phase: f32,
-    /// How long ago the Helper's conversation last changed. The page's bubbles, its thinking dots
-    /// and its caret are all drawn from this one number, so the chat animates without a second
-    /// timer and still honours the phone's reduced-motion setting.
-    pub chat_since: f32,
-    /// Whether the chat page still has something to animate: a bubble arriving, the dots, or the
-    /// caret. The tick redraws a screen that is still for anything else.
-    pub chat_page: bool,
     pub section_expand: [f32; 3],
     pub theme_pulse: f32,
     pub intro_start: Option<std::time::Instant>,
@@ -147,8 +140,6 @@ impl Default for AnimState {
             progress_smooth: 0.0,
             modal_anim: 0.0,
             shimmer_phase: 0.0,
-            chat_since: 9.0,
-            chat_page: false,
             section_expand: [0.0; 3],
             theme_pulse: 1.0,
             intro_start: Some(std::time::Instant::now()),
@@ -171,8 +162,6 @@ impl AnimState {
         has_modal: bool,
         sections: [bool; 3],
     ) {
-        // Reset each frame; the page that is drawing says whether it still has motion.
-        self.chat_page = false;
         let now = std::time::Instant::now();
         let intro_t0 = *self.intro_start.get_or_insert(now);
         self.intro_elapsed = now.duration_since(intro_t0).as_secs_f32();
@@ -251,14 +240,6 @@ impl AnimState {
             self.section_expand[i] += (target - self.section_expand[i]) * (dt * 14.0).min(1.0);
         }
         self.shimmer_phase = (self.shimmer_phase + dt * 0.95) % 1.0;
-        // The chat's clock only ever grows; it is capped so a long call does not grow without
-        // bound, and the dots' own phase is periodic anyway.
-        self.chat_since = (self.chat_since + dt).min(600.0);
-    }
-
-    /// Restarts the chat's entrance, so the bubble that just arrived rises into place.
-    pub fn chat_changed(&mut self) {
-        self.chat_since = 0.0;
     }
 
     /// Raises the status toast for `text` and keeps it up for four seconds.
@@ -453,23 +434,9 @@ pub(super) enum Action {
     OpenVortexSettings,
     /// Press one of its cards, by index into `vortex_page::ROWS`.
     VortexCard(u8),
-    /// The Minecraft Helper page: open it, and what was pressed on it.
-    OpenHelper,
-    /// Leave the Helper for the page it was opened from.
-    CloseHelper,
-    HelperAsk,
-    HelperSend,
-    HelperSuggestion(u8),
-    /// A row of the cheat sheet beside the conversation, by index into `chat::TIPS`.
-    HelperTip(u8),
-    HelperClear,
-    /// The conversation's two page keys: `-1` one screen up, `1` one screen down.
-    HelperScrollPage(i8),
     /// The theme shelf: open it, and one card on it.
     OpenThemeShelf,
     ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
-    /// The three Helper fields, in the shape every other text field in the launcher uses.
-    HelperField(&'static str),
     CancelCatalogDownload,
     Search,
     ShaderSource(crate::shader_catalog::Origin),
@@ -1077,7 +1044,6 @@ fn page_icon(page: Page) -> Icon {
         Page::Music => Icon::Music,
         Page::SkinOnline => Icon::Skins,
         Page::Vortex => Icon::Settings,
-        Page::Helper => Icon::HorizonLogo,
         Page::ThemeShelf => Icon::Monitor,
     }
 }
@@ -2144,12 +2110,6 @@ impl Launcher {
             );
             self.targets
                 .extend(cards.into_iter().map(|(rect, index)| (rect, Action::VortexCard(index))));
-        } else if self.catalog.page == Page::Helper {
-            // The Helper's own page, drawn by `vortex_pages::chat`, with its Ask box in the
-            // launcher's own text-field idiom.
-            let content_x = (w * 0.34).max(260.0);
-            let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
-            self.draw_helper_page(&mut ui, content_x, content_w, h);
         } else if self.catalog.page == Page::ThemeShelf {
             let content_x = (w * 0.34).max(260.0);
             let content_w = (w - content_x - DOCK_W - 18.0).max(160.0);
@@ -2300,8 +2260,6 @@ impl Launcher {
             Page::Replays,
             Page::Skins,
             Page::Settings,
-            // The Helper is a place of its own, not a Settings sub-page: it is one tap away.
-            Page::Helper,
         ];
         // Every section runs down the right edge as one column of pills, in a line: the scene
         // keeps the middle of the screen and the pages open in the column beside the scene.
@@ -8792,21 +8750,11 @@ impl Launcher {
                 let vortex_summary = crate::vortex_page::summary(&crate::vortex_launcher_settings(
                     &self.catalog.config.game_home(&self.home),
                 ));
-                let helper_summary = if self.chat.config.ready() {
-                    "Connected: ask about crafting, redstone, servers and mods".to_owned()
-                } else {
-                    "Ask about Minecraft; add an endpoint for full answers".to_owned()
-                };
-                let rows: [(&str, &str, SettingControl<'_>); 16] = [
+                let rows: [(&str, &str, SettingControl<'_>); 15] = [
                     (
                         "Vortex Settings",
                         "Battery saver, health indicator, emotes and the armor HUD",
                         SettingControl::Button(&vortex_summary, Action::OpenVortexSettings, true),
-                    ),
-                    (
-                        "Minecraft Helper",
-                        "A chat page that answers Minecraft questions, on the device or from your own endpoint",
-                        SettingControl::Button(&helper_summary, Action::OpenHelper, true),
                     ),
                     (
                         "Launcher UI scale (Phone DPI)",
@@ -11649,7 +11597,7 @@ impl Launcher {
                 .into();
             }
             Some(Action::Discord) => {
-                self.catalog.status = if crate::platform::open_url("https://discord.gg/pSVVJ7PbrJ")
+                self.catalog.status = if crate::platform::open_url("https://discord.gg/z42KVFr3f")
                 {
                     "Discord opened in browser."
                 } else {
@@ -11796,14 +11744,6 @@ impl Launcher {
                 }
                 if page == Page::Settings && self.catalog.page == Page::Settings {
                     self.catalog.settings_category = SettingsCategory::Overview;
-                }
-                if page == Page::Helper {
-                    // Opening the Helper from the dock is the same visit as from Settings: the
-                    // conversation starts at its newest bubble and the page's own keys are live.
-                    self.chat_scroll = 0.0;
-                    if self.catalog.page != Page::Helper {
-                        self.catalog.chat_return_page = self.catalog.page;
-                    }
                 }
                 self.catalog.page = page;
                 self.catalog.scroll = 0.0;
@@ -13091,68 +13031,6 @@ impl Launcher {
             Some(Action::OpenOwnerGitHub) => {
                 if !crate::platform::open_url(crate::updater::OWNER_GITHUB_URL) {
                     self.catalog.status = "Could not open GitHub link on this device.".into();
-                }
-            }
-            Some(Action::OpenHelper) => {
-                if self.catalog.page != Page::Helper {
-                    self.catalog.chat_return_page = self.catalog.page;
-                }
-                self.catalog.page = Page::Helper;
-                self.catalog.scroll = 0.0;
-                self.chat_scroll = 0.0;
-                self.chat_seen = self.chat.messages.len();
-                self.anim.chat_changed();
-                self.catalog.editing = None;
-                crate::platform::hide();
-            }
-            Some(Action::CloseHelper) => {
-                self.catalog.editing = None;
-                crate::platform::hide();
-                self.catalog.page = self.catalog.chat_return_page;
-                self.catalog.scroll = 0.0;
-                self.chat_scroll = 0.0;
-                self.anim.trigger_page_transition();
-            }
-            Some(Action::HelperAsk) => {
-                self.catalog.editing = Some("helper_ask");
-                crate::platform::show(&self.chat.typed);
-            }
-            Some(Action::HelperSend) => self.ask_helper(None),
-            Some(Action::HelperSuggestion(i)) => {
-                if let Some(question) = crate::vortex_pages::chat::SUGGESTIONS.get(i as usize) {
-                    let question = (*question).to_owned();
-                    self.ask_helper(Some(question));
-                }
-            }
-            Some(Action::HelperTip(i)) => {
-                if let Some(question) = crate::vortex_pages::chat::TIPS.get(i as usize) {
-                    let question = (*question).to_owned();
-                    self.ask_helper(Some(question));
-                }
-            }
-            Some(Action::HelperClear) => {
-                self.chat.clear(&self.home);
-                self.chat_scroll = 0.0;
-                self.chat_seen = self.chat.messages.len();
-                self.anim.chat_changed();
-                self.catalog.status = "Cleared the Helper's conversation.".into();
-            }
-            Some(Action::HelperScrollPage(d)) => {
-                // One screenful of conversation per press; `draw_helper_page` clamps the result to
-                // the conversation's real height, so a press can never scroll past the last bubble.
-                self.chat_scroll = (self.chat_scroll - d as f32 * 240.0).max(0.0);
-            }
-            Some(Action::HelperField(name)) => {
-                self.catalog.editing = Some(name);
-                let initial = match name {
-                    "helper_url" => self.chat.config.base_url.clone(),
-                    "helper_model" => self.chat.config.model.clone(),
-                    _ => self.chat.config.api_key.clone(),
-                };
-                if name == "helper_key" {
-                    crate::platform::show_secret(&initial);
-                } else {
-                    crate::platform::show(&initial);
                 }
             }
             Some(Action::OpenThemeShelf) => {
@@ -14651,142 +14529,13 @@ fn decode_custom_gif(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Vortex pages: the Helper, the theme shelf and the new music stage
+// Vortex pages: the theme shelf and the new music stage
 //
-// One impl block for the three, so the new pages are all in one place to read and none of them
-// had to be threaded through the 13 000 lines above.
+// One impl block for the two, so the new pages are all in one place to read and neither had to be
+// threaded through the 13 000 lines above.
 // ---------------------------------------------------------------------------------------------
 
 impl Launcher {
-    /// The Helper's page: a bubble conversation with an Ask box, plus its own three settings
-    /// fields (base URL, model, key) in one quiet row above the conversation so the page is a chat
-    /// and not a settings form.
-    ///
-    /// The page draws from its own `(0, 0)` and is told where its column starts, so the targets it
-    /// reports and the bubbles it draws are the same rectangles by construction.
-    fn draw_helper_page(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
-        // The page's own coordinates start at its column; `chat::draw` is told where that column
-        // is and places everything itself, so the targets below are the drawn ones exactly.
-        let size = (content_w.max(160.0), h - 20.0);
-        let origin = [content_x, 52.0];
-        let focused = self.catalog.editing == Some("helper_ask");
-        // The chat's clock only has to run while the page is on screen: a bubble's entrance, the
-        // thinking dots and the caret are the only things that read it.
-        let chat_moves = self.chat.thinking
-            || focused
-            || self.anim.chat_since < 1.2
-            || (crate::vortex_pages::chat::has_companion(size) && self.anim.chat_since < 1.6);
-        self.anim.chat_page = chat_moves;
-        let beat = crate::vortex_pages::chat::Beat {
-            since: self.anim.chat_since,
-            focused,
-        };
-        crate::vortex_pages::chat::draw(
-            ui,
-            origin,
-            &self.chat.messages,
-            &self.chat.typed,
-            self.chat.thinking,
-            self.chat_scroll,
-            beat,
-            size,
-        );
-        let placed = |rect: [f32; 4]| [rect[0] + origin[0], rect[1] + origin[1], rect[2], rect[3]];
-        // The page narrows itself when it has a companion beside it; the buttons below are
-        // measured against the same body, or a tap would land beside the thing that was drawn.
-        let body = (crate::vortex_pages::chat::body_width(size), size.1);
-        for (rect, press) in
-            crate::vortex_pages::chat::controls(body, crate::vortex_pages::chat::SUGGESTIONS.len())
-        {
-            let action = helper_press_action(press);
-            self.targets.push((placed(rect), action));
-        }
-        // The cheat sheet beside the conversation, on a page wide enough to hold it: one target
-        // per row, each sending its own question. Without the room the rows are not drawn, so no
-        // invisible target is left behind.
-        if crate::vortex_pages::chat::has_companion(size) {
-            let (_, rows, _) = crate::vortex_pages::chat::companion(size);
-            for (index, (rect, _)) in rows.iter().enumerate() {
-                self.targets
-                    .push((placed(*rect), Action::HelperTip(index as u8)));
-            }
-        }
-        // The conversation scrolls with the launcher's own drag path: its maximum is the whole
-        // conversation less one screenful, measured with the same wrap budget the page draws with.
-        let new_message = self.chat.messages.len() != self.chat_seen;
-        // The page wraps on words with the launcher's own measurer, so the scroll's maximum is
-        // measured the same way; `layout` and `scroll_view_with` stay atlas-free for their tests.
-        let max_scroll = {
-            let bubbles = crate::vortex_pages::chat::layout(
-                &self.chat.messages,
-                crate::vortex_pages::chat::column(body)[2],
-                &mut |text, width| {
-                    crate::vortex_pages::chat::wrap_with(text, width, &mut |line| {
-                        ui.measure(Face::Regular, 12.5, line)
-                    })
-                },
-            );
-            crate::vortex_pages::chat::max_scroll(&bubbles, body, self.chat.thinking)
-        };
-        let column = crate::vortex_pages::chat::column(body);
-        if new_message {
-            // The conversation grew: the newest bubble is what the player is waiting for, so the
-            // page goes to it by itself. A drag still wins afterwards, which is why this is only
-            // done when the message list actually changed.
-            self.chat_seen = self.chat.messages.len();
-            self.chat_scroll = max_scroll;
-        }
-        self.chat_scroll = self.chat_scroll.clamp(0.0, max_scroll);
-        self.list_view = Some([
-            column[1] + origin[1],
-            column[1] + origin[1] + column[3],
-            max_scroll,
-        ]);
-
-        // The settings row: one pill per field, showing whether the Helper is connected, with the
-        // key never in the clear. Tapping one edits it through the same OSK as every other field.
-        let connected = self.chat.config.ready();
-        let skin = crate::vortex_pages::Skin::from_theme(horizon_client::ui_theme::active_theme());
-        let [_, row_y, _, _] = crate::vortex_pages::chat::settings_row(body);
-        let row_y = row_y + origin[1];
-        let pill_w = ((body.0 - 28.0) / 3.0).max(70.0);
-        // The settings row is the launcher's (it owns the OSK and the fields); it sits in the
-        // page's column, so its origin is added here exactly as `chat::draw`'s is.
-        let unset = |value: &str| {
-            if value.trim().is_empty() {
-                "not set".to_owned()
-            } else {
-                value.to_owned()
-            }
-        };
-        // The row is drawn first and its rectangles kept, then pushed: a closure that borrowed
-        // `self.targets` would have to borrow all of `self`, and the pills read `self.chat`.
-        let mut pills = Vec::with_capacity(3);
-        let mut field = |i: usize, label: &str, value: &str, action: Action| {
-            let rect = [origin[0] + 14.0 + i as f32 * (pill_w + 4.0), row_y, pill_w - 4.0, 34.0];
-            ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, color::with_alpha(skin.text, 0.05));
-            ui.border(rect[0], rect[1], rect[2], rect[3], 10.0, skin.line);
-            ui.text(Face::Medium, 9.5, rect[0] + 8.0, row_y + 4.0, skin.muted, label);
-            let value = ui.fit_text(Face::Regular, 10.5, value, rect[2] - 16.0);
-            ui.text(Face::Regular, 10.5, rect[0] + 8.0, row_y + 20.0, skin.text, &value);
-            pills.push((rect, action));
-        };
-        let endpoint = unset(&self.chat.config.base_url);
-        let model = unset(&self.chat.config.model);
-        let key = if self.chat.config.api_key.trim().is_empty() {
-            "not set".to_owned()
-        } else {
-            "set, hidden".to_owned()
-        };
-        field(0, "Endpoint", &endpoint, Action::HelperField("helper_url"));
-        field(1, "Model", &model, Action::HelperField("helper_model"));
-        field(2, "Key", &key, Action::HelperField("helper_key"));
-        self.targets.extend(pills);
-        if connected {
-            ui.icon(Icon::Check, origin[0] + body.0 - 20.0, row_y - 16.0, 12.0, skin.accent);
-        }
-    }
-
     /// The theme shelf: every preset as a live swatch, one tap to apply.
     fn draw_theme_shelf(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
         // Back to whichever page opened the shelf (Settings, usually).
@@ -15200,47 +14949,6 @@ impl Launcher {
         }
         // The shelf scrolls with the same drag and keyboard path as every other list.
         self.list_view = Some(crate::vortex_pages::music::scroll_view(rows_len, size));
-    }
-}
-
-impl Launcher {
-    /// Asks the Helper a question: the page's typed one, or `question` for a suggestion pill. The
-    /// request runs on a worker (`vortex_chat::spawn_ask`) and `poll_helper_reply` turns the answer
-    /// into a bubble, so the draw thread never waits on the network.
-    pub(super) fn ask_helper(&mut self, question: Option<String>) {
-        if let Some(question) = question {
-            self.chat.typed = question;
-        }
-        self.catalog.editing = None;
-        crate::platform::hide();
-        // The question appears at once, so the page restarts its entrance on the clock rather
-        // than waiting for the reply to do it.
-        self.anim.chat_changed();
-        let Some((config, history)) = self.chat.send_question(&self.home) else {
-            return;
-        };
-        let asked = self
-            .chat
-            .messages
-            .last()
-            .map(|message| message.text.clone())
-            .unwrap_or_default();
-        self.chat.reply = Some(crate::vortex_chat::spawn_ask(config, history, asked));
-        self.chat_scroll = 0.0;
-    }
-}
-
-/// Turns the chat page's own press into the launcher's action. The page module owns what a press
-/// means; the launcher owns what the press does.
-fn helper_press_action(press: crate::vortex_pages::chat::Press) -> Action {
-    use crate::vortex_pages::chat::Press;
-    match press {
-        Press::Ask => Action::HelperAsk,
-        Press::Send => Action::HelperSend,
-        Press::Suggestion(i) => Action::HelperSuggestion(i as u8),
-        Press::Clear => Action::HelperClear,
-        Press::ScrollPage(d) => Action::HelperScrollPage(d),
-        Press::Close => Action::CloseHelper,
     }
 }
 

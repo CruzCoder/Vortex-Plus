@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://discord.gg/pSVVJ7PbrJ"><img src="https://img.shields.io/badge/Join%20the%20Discord-pSVVJ7PbrJ-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Vortex+ Discord" /></a>
+  <a href="https://discord.gg/z42KVFr3f"><img src="https://img.shields.io/badge/Join%20the%20Discord-Vortex%20Studio-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Vortex+ Discord" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4527A0?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License: MIT" /></a>
   <a href="https://github.com/CruzCoder/Vortex-Plus"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
   <a href="https://github.com/CruzCoder/Vortex-Plus"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
@@ -25,7 +25,7 @@
 <p align="center">
   <a href="https://github.com/CruzCoder/Vortex-Plus/releases/latest"><b>⬇ Download the latest APK</b></a>
   &nbsp;·&nbsp;
-  <a href="https://discord.gg/pSVVJ7PbrJ"><b>💬 Discord</b></a>
+  <a href="https://discord.gg/z42KVFr3f"><b>💬 Discord</b></a>
   &nbsp;·&nbsp;
   <a href="docs/android.md">Build guide</a>
   &nbsp;·&nbsp;
@@ -141,5 +141,5 @@ Contributions, bug reports and optimisations are welcome.
 
 <p align="center">
   <b>Vortex+</b> is built and maintained by its owner.<br />
-  Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/CruzCoder/Vortex-Plus">GitHub</a>
+  Questions, bug reports and builds: <a href="https://discord.gg/z42KVFr3f">Discord</a> · <a href="https://github.com/CruzCoder/Vortex-Plus">GitHub</a>
 </p>

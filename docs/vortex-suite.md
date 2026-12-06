@@ -348,13 +348,10 @@ SEND, SUGGESTION, …}`); the drawing and the hit-test rectangles are then the s
 construction. `chat::suggestion_row` sizes the four pills to the column — a 560 dp page fits all four
 at about 128 dp each rather than running the last one off the edge.
 
-These are offline renders of the page at its two widths, drawn from the same geometry and the
-launcher's own bundled fonts (Google Sans, the sheet's theme colours):
+![The Helper on a phone: the greeting, the thinking dots, and the answer arriving](../media/android/helper/helper-phone-strip.png)
 
-| Wide page (companion panel) | Phone page (one column) |
-| --- | --- |
-| ![Helper, wide, idle](../media/android/helper/helper-wide-idle.png) | ![Helper, phone, idle](../media/android/helper/helper-phone-idle.png) |
-| ![Helper, wide, thinking](../media/android/helper/helper-wide-thinking.png) | ![Helper, phone, thinking](../media/android/helper/helper-phone-thinking.png) |
-| ![Helper, wide, answered](../media/android/helper/helper-wide-answer.png) | ![Helper, phone, answered](../media/android/helper/helper-phone-answer.png) |
+![The Helper on a wide page: the conversation with the cheat sheet beside it](../media/android/helper/helper-wide-answer.png)
 
-They are renders, not device captures: the phone in CI cannot screenshot the launcher's draw thread.
+These are offline renders of the page, drawn from the same geometry and with the launcher's own
+bundled font (Google Sans) and theme colours — not device captures, because the phone in CI cannot
+screenshot the launcher's draw thread. The individual frames are in `docs/media/android/helper/`.

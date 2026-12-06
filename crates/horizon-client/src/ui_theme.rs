@@ -3801,12 +3801,17 @@ impl<'a> Ui<'a> {
         self.vortex_logo(cx, cy, side, a);
     }
 
-    /// Renders the Vortex intro: the block in its halo, VORTEX and V+ VORTEX STUDIO under it, and
-    /// the launcher's real initialization progress, dissolving as the launcher takes over.
+    /// Renders the Vortex intro, full screen: white paper from edge to edge, the mark settling into
+    /// its place, the wordmark and the studio line under it, and the launcher's real initialization
+    /// progress — then the whole sheet fading out to reveal the launcher behind it.
+    ///
+    /// It is drawn in the launcher's own dp space (the caller clears the frame first), so it fills
+    /// a phone held either way and needs no separate pass.
     pub fn draw_horizon_intro(&mut self, elapsed: f32, loading_progress: f32, status_text: &str) {
         let real_prog = loading_progress.clamp(0.0, 1.0);
-        let dissolve = if real_prog >= 0.999 && elapsed > 1.15 {
-            1.0 - motion::ease_out_cubic(((elapsed - 1.15) / 0.40).clamp(0.0, 1.0))
+        // The sheet leaves once the launcher is actually ready, and never before it has been read.
+        let dissolve = if real_prog >= 0.999 && elapsed > 1.6 {
+            1.0 - motion::ease_out_cubic(((elapsed - 1.6) / 0.55).clamp(0.0, 1.0))
         } else {
             1.0
         };
@@ -3815,84 +3820,72 @@ impl<'a> Ui<'a> {
         }
         let theme = active_theme();
         let (w, h) = (self.w, self.h);
-        self.fill(
-            0.0,
-            0.0,
-            w,
-            h,
-            color::with_alpha(theme.bg_solid, 0.97 * dissolve),
-        );
+        // The white sheet, edge to edge over whatever the launcher drew beneath it.
+        self.fill(0.0, 0.0, w, h, color::with_alpha(INTRO_PAPER, dissolve));
 
         let cx = w * 0.5;
-        let cy = (h * 0.34).clamp(96.0, h - 160.0);
-        let mark = (h * 0.20).clamp(72.0, 128.0);
-        let halo = (mark * 0.75 * motion::ease_out_cubic((elapsed / 0.55).clamp(0.0, 1.0)))
-            .max(1.0) as i32;
-        for k in 1..=10 {
-            let r = halo as f32 * (k as f32 / 10.0);
-            let a = 0.016 * k as f32 * dissolve;
+        // The mark sits a little above the middle so the words under it are centred as a group.
+        let cy = (h * 0.40).clamp(120.0, h - 200.0);
+        let mark = (h * 0.24).clamp(96.0, 220.0).min(w * 0.42);
+
+        // The halo: a soft accent bloom that opens behind the mark as it lands.
+        let halo_t = motion::ease_out_cubic((elapsed / 0.70).clamp(0.0, 1.0));
+        let ring = mark * (0.72 + 0.10 * halo_t);
+        for k in 1..=8 {
+            let r = ring * (k as f32 / 8.0);
+            let a = 0.020 * k as f32 * dissolve;
             self.rounded(cx - r, cy - r, r * 2.0, r * 2.0, r * 0.5, color::with_alpha(theme.accent, a));
         }
-        let pop = motion::ease_out_quint((elapsed / 0.70).clamp(0.0, 1.0));
-        let side = mark * (0.90 + 0.10 * pop);
-        self.vortex_logo(cx, cy, side, dissolve * pop.max(0.05));
 
-        let title_t =
-            motion::ease_out_cubic(((elapsed - 0.45).max(0.0) / 0.45).clamp(0.0, 1.0)) * dissolve;
+        // The mark itself: it falls the last few dp into place, easing out, and is never absent.
+        let pop = motion::ease_out_quint((elapsed / 0.65).clamp(0.0, 1.0));
+        let side = mark * (0.86 + 0.14 * pop);
+        let drop = (1.0 - pop) * 18.0;
+        self.vortex_logo(cx, cy + drop, side, dissolve * (0.15 + 0.85 * pop));
+
+        // VORTEX, the studio line, the bar and the status: each arrives a beat after the last.
+        let title_t = motion::ease_out_cubic(((elapsed - 0.50).max(0.0) / 0.45).clamp(0.0, 1.0)) * dissolve;
         if title_t > 0.02 {
-            let slide = (1.0 - title_t) * 8.0;
-            let name_h = (mark * 0.42).clamp(26.0, 44.0);
-            let name_y = cy + side * 0.5 + 18.0 + slide;
-            vortex_text(self, cx, name_y, name_h, title_t);
-            let sub_y = name_y + name_h + 14.0;
+            let slide = (1.0 - title_t) * 10.0;
+            let name_h = (mark * 0.30).clamp(26.0, 58.0);
+            let name_y = cy + side * 0.5 + 24.0 + slide;
+            vortex_text_on(self, cx, name_y, name_h, title_t, INTRO_INK);
+            let sub_y = name_y + name_h + 16.0;
+            let sub = self.fit_text(Face::Regular, 12.0, "VORTEX STUDIO  •  ANDROID", (w - 48.0).max(120.0));
             self.text_centered(
-                Face::Mono,
-                11.0,
+                Face::Regular,
+                12.0,
                 cx,
                 sub_y,
-                color::with_alpha(theme.text_muted, title_t * 0.92),
-                "V+  VORTEX STUDIO",
+                color::with_alpha(INTRO_MUTED, title_t),
+                &sub,
             );
 
-            // What the launcher is doing, and how far along it is.
-            let bar_w = (w * 0.34).clamp(180.0, 260.0);
-            let bar_h = 5.0;
+            // What the launcher is doing, and how far along it is: a hairline track on paper.
+            let bar_w = (w * 0.40).clamp(180.0, 320.0);
+            let bar_h = 4.0;
             let bar_x = cx - bar_w * 0.5;
-            let bar_y = sub_y + 26.0;
-            self.rounded(
-                bar_x,
-                bar_y,
-                bar_w,
-                bar_h,
-                2.5,
-                color::with_alpha(theme.surface_bright, title_t),
-            );
-            let fill_w = (bar_w * real_prog.max(0.05)).clamp(bar_h, bar_w);
-            self.rounded(
-                bar_x,
-                bar_y,
-                fill_w,
-                bar_h,
-                2.5,
-                color::with_alpha(theme.accent, title_t),
-            );
+            let bar_y = sub_y + 30.0;
+            self.rounded(bar_x, bar_y, bar_w, bar_h, bar_h * 0.5, color::with_alpha(INTRO_INK, 0.10 * title_t));
+            let fill_w = (bar_w * real_prog.max(0.04)).clamp(bar_h, bar_w);
+            self.rounded(bar_x, bar_y, fill_w, bar_h, bar_h * 0.5, color::with_alpha(theme.accent, title_t));
 
             let msg = if status_text.trim().is_empty() {
                 if real_prog >= 0.999 {
-                    "Ready • Tap anywhere to continue".to_owned()
+                    "Ready".to_owned()
                 } else {
-                    format!("Initializing workspace... {:.0}%", real_prog * 100.0)
+                    format!("Starting up  {:.0}%", real_prog * 100.0)
                 }
             } else {
-                format!("{status_text} ({:.0}%)", real_prog * 100.0)
+                status_text.to_owned()
             };
-            let fitted_msg = self.fit_text(Face::Regular, 11.0, &msg, (w - 48.0).max(120.0));
+            let fitted_msg = self.fit_text(Face::Regular, 11.5, &msg, (w - 48.0).max(120.0));
             self.text_centered(
                 Face::Regular,
-                11.0,
+                11.5,
                 cx,
                 bar_y + 12.0,
-                color::with_alpha(theme.text_muted, title_t * 0.88),
+                color::with_alpha(INTRO_MUTED, title_t * 0.92),
                 &fitted_msg,
             );
         }
@@ -3904,6 +3897,11 @@ impl<'a> Ui<'a> {
 /// The boot screen's palette on the pure black: a white wordmark and dimmed
 /// console lines (the theme's ink is for light pages).
 const BOOT_TEXT: u32 = color::hex(0xFFFFFF, 255);
+/// The intro's sheet: white paper, near-black ink, and a quiet grey for the line under it. The
+/// intro is the one screen that is the same colour on every theme, because it is the app arriving.
+const INTRO_PAPER: u32 = color::hex(0xFFFFFF, 255);
+const INTRO_INK: u32 = color::hex(0x14121C, 255);
+const INTRO_MUTED: u32 = color::hex(0x6B6880, 255);
 const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
 
 /// The boot screen while the menu is not ready yet: the wordmark centred on
@@ -4097,6 +4095,12 @@ fn varsity_right(v: f32) -> (f32, f32) {
 /// "VORTEX" in a 5 × 5 pixel face, as `design/night-screens/wordmark.js` and the intro draw it:
 /// five units a letter, one between, the whole name 35 wide, centred on `cx`.
 fn vortex_text(ui: &mut Ui, cx: f32, y: f32, height: f32, alpha: f32) {
+    vortex_text_on(ui, cx, y, height, alpha, BOOT_TEXT);
+}
+
+/// The same wordmark in a colour of the caller's choosing: the boot screen's is white, the
+/// intro's is ink on paper.
+fn vortex_text_on(ui: &mut Ui, cx: f32, y: f32, height: f32, alpha: f32, ink: u32) {
     const GLYPHS: [(&str, [&str; 5]); 6] = [
         ("V", ["10001", "10001", "01010", "01010", "00100"]),
         ("O", ["01110", "10001", "10001", "10001", "01110"]),
@@ -4120,7 +4124,7 @@ fn vortex_text(ui: &mut Ui, cx: f32, y: f32, height: f32, alpha: f32) {
                         y + row as f32 * texel,
                         texel.ceil(),
                         texel.ceil(),
-                        color::with_alpha(BOOT_TEXT, alpha),
+                        color::with_alpha(ink, alpha),
                     );
                 }
             }
@@ -4268,11 +4272,16 @@ pub enum ThemePreset {
     SolarGold,
     SakuraRose,
     DaylightFrost,
+    /// Light presets: the same system, on paper. Four, so the picker has a real light row.
+    ArcticDawn,
+    PaperMint,
+    MatchaCream,
+    SkyLilac,
     Custom,
 }
 
 impl ThemePreset {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 12] = [
         Self::ObsidianViolet,
         Self::CyberCyan,
         Self::VortexNight,
@@ -4280,6 +4289,10 @@ impl ThemePreset {
         Self::SolarGold,
         Self::SakuraRose,
         Self::DaylightFrost,
+        Self::ArcticDawn,
+        Self::PaperMint,
+        Self::MatchaCream,
+        Self::SkyLilac,
         Self::Custom,
     ];
 
@@ -4292,6 +4305,10 @@ impl ThemePreset {
             Self::SolarGold => "Solar Gold",
             Self::SakuraRose => "Sakura Rose",
             Self::DaylightFrost => "Daylight Frost",
+            Self::ArcticDawn => "Arctic Dawn",
+            Self::PaperMint => "Paper Mint",
+            Self::MatchaCream => "Matcha Cream",
+            Self::SkyLilac => "Sky Lilac",
             Self::Custom => "Custom Theme",
         }
     }
@@ -4305,6 +4322,10 @@ impl ThemePreset {
             Self::SolarGold => "Dark bronze with radiant amber",
             Self::SakuraRose => "Twilight plum with blossom pink",
             Self::DaylightFrost => "High-contrast Material 3 light",
+            Self::ArcticDawn => "Cool white with glacier blue",
+            Self::PaperMint => "Warm paper with mint accents",
+            Self::MatchaCream => "Cream page with matcha green",
+            Self::SkyLilac => "Pale sky with soft lilac",
             Self::Custom => "Personalized colors & gradients",
         }
     }
@@ -4332,6 +4353,18 @@ impl ThemePreset {
             ),
             Self::DaylightFrost => (
                 0xF3F1FA, 0xFFFFFF, 0x6750A4, 0xEDE8FA, 0xF5F2FC, 0xE4DDF8, true,
+            ),
+            Self::ArcticDawn => (
+                0xF6F9FC, 0xFFFFFF, 0x1D6FD8, 0xEAF2FC, 0xF2F7FE, 0xDFEAF9, true,
+            ),
+            Self::PaperMint => (
+                0xFAF9F4, 0xFFFFFF, 0x107A62, 0xF0F7F2, 0xFBFDFA, 0xE6F0E9, true,
+            ),
+            Self::MatchaCream => (
+                0xFBF8EF, 0xFFFFFF, 0x5C7C2E, 0xF3F6E8, 0xFCFAEF, 0xE9EEDA, true,
+            ),
+            Self::SkyLilac => (
+                0xF7F6FD, 0xFFFFFF, 0x6D5BD0, 0xEFEDFB, 0xF6F4FE, 0xE6E2F8, true,
             ),
         }
     }
@@ -4455,6 +4488,10 @@ fn default_ui_opacity() -> f32 {
 #[serde(default)]
 pub struct LauncherThemeConfig {
     pub preset: ThemePreset,
+    /// Set when a colour is edited by hand while a preset is selected: the hexes then belong to
+    /// the player rather than to the preset. Applying a preset clears it.
+    #[serde(default)]
+    pub keep_custom_palette: bool,
     pub appearance: ThemeAppearance,
     pub background_mode: BackgroundMode,
     pub custom_bg_hex: String,
@@ -4474,6 +4511,7 @@ impl Default for LauncherThemeConfig {
     fn default() -> Self {
         Self {
             preset: ThemePreset::VortexNight,
+            keep_custom_palette: false,
             appearance: ThemeAppearance::Dark,
             background_mode: BackgroundMode::Solid,
             custom_bg_hex: "#080B1C".into(),
@@ -4624,8 +4662,11 @@ impl LauncherThemeConfig {
         }
     }
 
+    /// Switches to a preset. A preset always carries its own paper, so `resolve` reads the
+    /// preset's palette rather than whatever hexes a previous custom theme left behind.
     pub fn apply_preset(&mut self, preset: ThemePreset) {
         self.preset = preset;
+        self.keep_custom_palette = false;
         if preset != ThemePreset::Custom {
             let (bg, surf, acc, gs, gm, ge, is_light) = preset.palette_rgb();
             self.appearance = if is_light {
@@ -4645,18 +4686,15 @@ impl LauncherThemeConfig {
     pub fn resolve(&self) -> ResolvedTheme {
         let (def_bg, def_surf, def_acc, def_gs, def_gm, def_ge, preset_light) =
             self.preset.palette_rgb();
-        let is_light = if self.preset == ThemePreset::DaylightFrost {
-            true
-        } else {
-            self.appearance == ThemeAppearance::Light || preset_light
-        };
+        let is_light = preset_light || self.appearance == ThemeAppearance::Light;
 
-        let mut bg_rgb = if self.preset == ThemePreset::Custom {
+        // A preset's own colours win; only Custom (or a theme whose user has edited a colour
+        // while keeping the preset) reads the hexes.
+        let uses_custom = self.preset == ThemePreset::Custom || self.keep_custom_palette;
+        let mut bg_rgb = if uses_custom {
             parse_hex_color(&self.custom_bg_hex).unwrap_or(def_bg)
-        } else if is_light && self.preset != ThemePreset::DaylightFrost {
-            blend_rgb(0xF4F2FA, def_acc, 0.06)
         } else {
-            parse_hex_color(&self.custom_bg_hex).unwrap_or(def_bg)
+            def_bg
         };
 
         // Ensure background matches light/dark appearance mode if user toggled appearance
@@ -5202,6 +5240,86 @@ mod tests {
         assert!(batch.patches.is_empty(), "nothing was uploaded");
         assert!(!batch.vertices.is_empty(), "the fallback V is drawn");
         reset_atlas();
+    }
+
+    /// The intro is a full-screen white sheet, and it leaves only once the launcher is ready.
+    /// Before that it is opaque from edge to edge, whichever way the phone is held.
+    #[test]
+    fn the_intro_covers_the_screen_in_white_and_waits_for_the_launcher() {
+        reset_atlas();
+        let atlas = HudAtlas::boot();
+        let mut batch = HudBatch::new([720, 1280]);
+        {
+            let mut ui = Ui::new(&atlas, &mut batch, (0.0, 0.0));
+            ui.draw_horizon_intro(0.1, 0.2, "Loading resources");
+            ui.finish();
+        }
+        // The first quad is the sheet itself: white, and the whole frame.
+        let (w, h) = (batch.width, batch.height);
+        let sheet = &batch.vertices[..6];
+        assert!(sheet.iter().all(|v| v.color == 0xFFFF_FFFF), "the paper is white");
+        assert!(
+            sheet.iter().all(|v| (v.pos[0] == 0.0 || v.pos[0] == w)
+                && (v.pos[1] == 0.0 || v.pos[1] == h)),
+            "the sheet is edge to edge"
+        );
+        // Nothing of the words is drawn before they are due, and the bar is the progress.
+        assert!(batch.vertices.len() > 6);
+
+        // Not ready: still nothing like a dissolve, even long after the words are up.
+        let mut batch = HudBatch::new([1280, 720]);
+        {
+            let mut ui = Ui::new(&atlas, &mut batch, (0.0, 0.0));
+            ui.draw_horizon_intro(9.0, 0.42, "");
+            ui.finish();
+        }
+        let sheet = &batch.vertices[..6];
+        assert!(sheet.iter().all(|v| v.color == 0xFFFF_FFFF), "still opaque while loading");
+
+        // Ready and past the reading beat: the sheet starts to leave.
+        let mut batch = HudBatch::new([1280, 720]);
+        {
+            let mut ui = Ui::new(&atlas, &mut batch, (0.0, 0.0));
+            ui.draw_horizon_intro(2.1, 1.0, "");
+            ui.finish();
+        }
+        let alpha = (batch.vertices[0].color >> 24) & 0xFF;
+        assert!(alpha < 250, "the intro dissolves into the launcher: alpha {alpha}");
+
+        // Long after, it draws nothing at all.
+        let mut batch = HudBatch::new([1280, 720]);
+        {
+            let mut ui = Ui::new(&atlas, &mut batch, (0.0, 0.0));
+            ui.draw_horizon_intro(30.0, 1.0, "");
+            ui.finish();
+        }
+        assert!(batch.vertices.is_empty(), "the intro is gone");
+        reset_atlas();
+    }
+
+    /// Every theme preset resolves its own paper, and the four new light ones are light.
+    #[test]
+    fn every_preset_is_its_own_theme() {
+        assert_eq!(ThemePreset::ALL.len(), 12);
+        let mut seen = std::collections::HashSet::new();
+        for preset in ThemePreset::ALL {
+            let mut config = LauncherThemeConfig::default();
+            config.apply_preset(preset);
+            let theme = config.resolve();
+            assert!(seen.insert(theme.bg_solid), "{preset:?} shares a background");
+            let (.., light) = preset.palette_rgb();
+            assert_eq!(theme.is_light, light, "{preset:?}");
+            // The words have to be readable on the paper the preset chose.
+            let ink = (theme.text_primary >> 16 & 255) as f32;
+            let paper = (theme.bg_solid >> 16 & 255) as f32;
+            assert!((ink - paper).abs() > 90.0, "{preset:?}: ink {ink} on paper {paper}");
+        }
+        // And applying one sets the appearance to match, so the light/dark switch follows.
+        let mut config = LauncherThemeConfig::default();
+        config.apply_preset(ThemePreset::PaperMint);
+        assert_eq!(config.appearance, ThemeAppearance::Light);
+        config.apply_preset(ThemePreset::VortexNight);
+        assert_eq!(config.appearance, ThemeAppearance::Dark);
     }
 
     /// The wordmark keeps the letters' own ratio: a 512-dp-wide wordmark is 33 dp tall, so a

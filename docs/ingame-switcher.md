@@ -62,3 +62,19 @@ The APK that carries this tab is on the release page:
 
 Build `f1fea88` (this page's commit) is the one uploaded at 14:07Z; the same version re-uploads
 in place, so the links always serve the newest build of 1.2.0.
+
+## Where the Clients page is
+
+The launcher lists the other in-game clients on a full page of its own, and it is deliberately
+not one of the dock's entries — the dock keeps room for the pages you open every session:
+
+1. **Settings** — the last entry of the dock on the right.
+2. **Launcher Settings** — the second card of the Settings grid.
+3. **In-game Clients** — the second row of that list; its **Browse** button opens the page.
+
+![The three taps between Settings and the Clients list](images/where-clients-live.png)
+
+The page lists six clients for Minecraft 26.3 — Feather Client, RK Client, Lunar Client, Badlion
+Client, Vortex+ Extras and Sodium / Iris — and says which of them also run on Android. Vortex+
+bundles none of them: **Get** on a card opens that project's own page. The back arrow at the top
+left of the page returns to Play rather than to Settings.

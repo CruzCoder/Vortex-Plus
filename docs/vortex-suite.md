@@ -347,3 +347,14 @@ The page's fixed regions come from one `chat::controls` list, read back by name 
 SEND, SUGGESTION, …}`); the drawing and the hit-test rectangles are then the same rectangles by
 construction. `chat::suggestion_row` sizes the four pills to the column — a 560 dp page fits all four
 at about 128 dp each rather than running the last one off the edge.
+
+These are offline renders of the page at its two widths, drawn from the same geometry and the
+launcher's own bundled fonts (Google Sans, the sheet's theme colours):
+
+| Wide page (companion panel) | Phone page (one column) |
+| --- | --- |
+| ![Helper, wide, idle](../media/android/helper/helper-wide-idle.png) | ![Helper, phone, idle](../media/android/helper/helper-phone-idle.png) |
+| ![Helper, wide, thinking](../media/android/helper/helper-wide-thinking.png) | ![Helper, phone, thinking](../media/android/helper/helper-phone-thinking.png) |
+| ![Helper, wide, answered](../media/android/helper/helper-wide-answer.png) | ![Helper, phone, answered](../media/android/helper/helper-phone-answer.png) |
+
+They are renders, not device captures: the phone in CI cannot screenshot the launcher's draw thread.

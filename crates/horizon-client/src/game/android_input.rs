@@ -2641,7 +2641,7 @@ impl Game<'_> {
         use crate::skins::library::{Kind, Library};
         let dir = horizon_client::ingame_switcher::launcher_dir();
         let root = horizon_client::ingame_switcher::wardrobe_dir(&dir);
-        let note = (|| -> Result<String, String> {
+        let note = (|| -> std::result::Result<String, String> {
             let mut library = Library::load(&root)?;
             let entry = library
                 .entries

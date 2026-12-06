@@ -1114,7 +1114,8 @@ impl Launcher {
             return;
         };
         let mut accounts = crate::account::Accounts::load();
-        let mut offline_note = String::new();
+        // The offline name the game chose, when it chose one: its look is the launcher's own.
+        let mut switched_to: Option<String> = None;
         let result = if let Some(key) = request.account {
             match accounts
                 .accounts
@@ -1140,8 +1141,10 @@ impl Launcher {
                 self.catalog.config.name = name.clone();
                 self.mark_config_dirty();
             }
-            offline_note = format!("Switched to offline {name} from the in-game switcher.");
-            accounts.save().map(|()| offline_note.clone())
+            switched_to = Some(name.clone());
+            accounts
+                .save()
+                .map(|()| format!("Switched to offline {name} from the in-game switcher."))
         } else {
             Ok(String::new())
         };
@@ -1156,10 +1159,12 @@ impl Launcher {
                 self.session_worker = None;
                 self.login.refresh_status();
                 self.refresh_wardrobe_account();
-                if !offline_note.is_empty() {
+                if let Some(name) = switched_to {
                     // An offline name's skin comes from the launcher's own gallery, not from
-                    // Mojang: hand it to the next game now, so the switch carries the look.
-                    self.wardrobe.write_appearance("", &game_home);
+                    // Mojang: hand the look to the next game now, so the switch carries it.
+                    if let Err(error) = self.wardrobe.prepare_game(&name, &game_home) {
+                        self.catalog.status = format!("{}, but {error}", self.catalog.status);
+                    }
                 }
             }
             Err(error) => self.catalog.status = error,

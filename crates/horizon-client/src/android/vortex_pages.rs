@@ -1286,16 +1286,17 @@ pub mod chat {
             let bh = bubble.height;
             // The newest bubble rises and fades in; the rest are drawn where they are.
             let t = if index == newest { entrance(beat.since) } else { 1.0 };
-            let y = y + (1.0 - t) * 10.0;
+            // Where this bubble is drawn: its row, lifted while it is still arriving.
+            let top = y + (1.0 - t) * 10.0;
             let fill = match whose {
                 Speaker::You => skin.accent,
                 Speaker::Helper => color::with_alpha(skin.text, 0.07),
                 Speaker::System => color::with_alpha(skin.muted, 0.14),
             };
             // A bubble with one square corner on its speaker's side, the rest round.
-            ui.rounded(x, y, bw, bh, 16.0, fade(fill, t));
+            ui.rounded(x, top, bw, bh, 16.0, fade(fill, t));
             if whose == Speaker::Helper {
-                ui.border(x, y, bw, bh, 16.0, fade(skin.line, t));
+                ui.border(x, top, bw, bh, 16.0, fade(skin.line, t));
             }
             let ink = match whose {
                 Speaker::You => skin.on_accent,
@@ -1307,7 +1308,7 @@ pub mod chat {
                     Face::Regular,
                     12.5,
                     x + 12.0,
-                    y + 10.0 + line as f32 * 17.0,
+                    top + 10.0 + line as f32 * 17.0,
                     ink,
                     text,
                 );

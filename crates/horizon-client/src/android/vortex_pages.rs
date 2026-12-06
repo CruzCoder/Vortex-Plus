@@ -91,6 +91,10 @@ impl<'u, 'a> Shift<'u, 'a> {
         self.ui.text(face, size, x + self.dx, y + self.dy, color, text)
     }
 
+    pub fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32) {
+        self.ui.fill(x + self.dx, y + self.dy, w, h, color);
+    }
+
     pub fn icon(&mut self, icon: Icon, x: f32, y: f32, size: f32, color: u32) {
         self.ui.icon(icon, x + self.dx, y + self.dy, size, color);
     }
@@ -1175,9 +1179,11 @@ pub mod chat {
         // The conversation owns the body; a wide page gives the rest to the companion panel, so
         // every coordinate below is measured against the body, not the whole column.
         let whole = size;
-        let body = body_width(size);
+        let size_h = size.1;
+        let body = body_width(whole);
+        // Everything below is drawn in the body, so `size` is rebound to it.
+        let size = (body, size_h);
         let w = body;
-        let size = (body, size.1);
         let pad = 14.0;
         // The page sits on the launcher's own sheet; the bubbles and the Ask box are what this
         // module owns, so it draws no background of its own. `Shift` places it in the column.
@@ -1186,9 +1192,9 @@ pub mod chat {
         // suggestion pills are all read from this list, so drawing and hit-testing cannot drift.
         let regions = controls(size, SUGGESTIONS.len());
         // The cheat sheet is the page's own furniture: drawn from the same clock, behind the same
-        // reduced-motion rule, and hit-tested by the launcher from `companion`.
-        // The cheat sheet is laid out against the whole page, not the narrowed body.
-        if has_companion((body, size_h)) && has_companion(whole) {
+        // reduced-motion rule, and hit-tested by the launcher from `companion`. It is laid out
+        // against the whole page, not the narrowed body.
+        if has_companion(whole) {
             let sent = messages.iter().filter(|m| m.speaker == Speaker::You).count();
             draw_companion(&mut ui, whole, skin, beat, sent);
         }
@@ -1240,7 +1246,7 @@ pub mod chat {
         // The two page keys: a chevron each, drawn from strokes so they match the page's own
         // weight. Up reads the older part of the conversation, down the newer.
         for at in [at::PAGE_UP, at::PAGE_DOWN] {
-            let [rx, ry, rw, rh] = regions[at];
+            let [rx, ry, rw, rh] = regions[at].0;
             let (cx, cy) = (rx + rw * 0.5, ry + rh * 0.5);
             let ink = color::with_alpha(skin.muted, 0.85);
             let tip = if at == at::PAGE_UP { -2.6 } else { 2.6 };
@@ -1252,7 +1258,7 @@ pub mod chat {
         ui.centered_fit(
             Face::Medium,
             11.5,
-            regions[at::CLEAR],
+            regions[at::CLEAR].0,
             skin.muted,
             "Clear",
         );

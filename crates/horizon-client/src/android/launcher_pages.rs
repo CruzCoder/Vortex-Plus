@@ -8299,6 +8299,25 @@ impl Launcher {
     /// Revamped Settings tab matching `45062.jpg` with 2-column MY3 category cards
     /// and dedicated sub-pages for Video, Launcher, Controls, Experimental, and Diagnostics.
     #[allow(clippy::too_many_arguments)]
+    /// The launcher's own logo, `size` dp square at `(x, y)`: the sheet's rainbow mark with the
+    /// wordmark beside it. Drawn from the same assets the app icon is cut from, so the launcher
+    /// and the icon on the phone's home screen are the same logo.
+    fn draw_brand_badge(&mut self, ui: &mut Ui, x: f32, y: f32, size: f32) {
+        ui.vortex_logo(x + size * 0.5, y + size * 0.5, size, 1.0);
+        let text_x = x + size + 12.0;
+        let word_w = (size * 4.4).min((ui.w - text_x - 24.0).max(90.0));
+        let word_h = word_w / (512.0 / 33.0);
+        ui.vortex_wordmark(text_x, y + size * 0.24, word_w, 1.0);
+        ui.text(
+            Face::Regular,
+            9.0,
+            text_x,
+            y + size * 0.24 + word_h + 6.0,
+            my3_muted(),
+            &format!("ANDROID {}  •  VORTEX STUDIO", crate::backend::VERSION),
+        );
+    }
+
     fn draw_settings_page(
         &mut self,
         ui: &mut Ui,
@@ -8320,6 +8339,9 @@ impl Launcher {
                 "Settings",
             );
             ui.accent_rule(content_x, 84.0 + slide_y, 34.0);
+            // The app icon's own mark, on the title's line: the same logo the phone's home screen
+            // shows, so the settings page wears the app's brand.
+            ui.vortex_logo(content_x + content_w - 18.0, 77.0 + slide_y, 30.0, 1.0);
 
             let cards: [(Icon, &str, &str, Action); 9] = [
                 (
@@ -10427,20 +10449,12 @@ impl Launcher {
                 let installed_ver = crate::updater::installed_version_name();
                 let status = crate::updater::get_status();
 
-                // The brand sheet's lockup over the updates: the rainbow V with its plus, and the
-                // wordmark under it, so the launcher's About page shows the app's own logo.
-                let brand_h = 106.0;
+                // The brand sheet's lockup first: the rainbow V with its plus over the wordmark,
+                // the app icon's logo at the top of the page about the app.
+                let brand_h = 96.0;
                 ui.rounded(content_x, list_top, content_w, brand_h, 16.0, my3_card_bg());
                 ui.border(content_x, list_top, content_w, brand_h, 16.0, my3_card_border());
-                let mark = (brand_h * 0.60).clamp(44.0, 66.0);
-                ui.vortex_logo(content_x + content_w * 0.5, list_top + 10.0 + mark * 0.5, mark, 1.0);
-                let word_w = (content_w - 48.0).clamp(120.0, 300.0);
-                ui.vortex_wordmark(
-                    content_x + (content_w - word_w) * 0.5,
-                    list_top + 16.0 + mark,
-                    word_w,
-                    0.96,
-                );
+                self.draw_brand_badge(ui, content_x + 18.0, list_top + 20.0, 54.0);
 
                 // Option 1: Check for updates / Download & Install directly in the launcher
                 let update_card_h = if matches!(status, crate::updater::UpdateStatus::Downloading { .. }) {

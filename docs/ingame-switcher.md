@@ -60,8 +60,10 @@ The APK that carries this tab is on the release page:
 | [`Vortex+For32Bit.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BFor32Bit.apk) | 32-bit ARM phones |
 | [`Vortex+Universal.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BUniversal.apk) | every ABI in one file |
 
-Build `f1fea88` (this page's commit) is the one uploaded at 14:07Z; the same version re-uploads
-in place, so the links always serve the newest build of 1.2.0.
+The newest build of `1.2.0` is the one the tag serves now (build of the branch head, `b31498d`,
+which also carries the Vortex Valley background); the same version re-uploads in place, so these
+links always serve the freshest APK. `SHA256SUMS.txt` on the release page matches the files
+currently attached.
 
 ## Where the Clients page is
 

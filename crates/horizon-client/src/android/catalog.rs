@@ -133,6 +133,10 @@ pub struct Config {
     pub volt_fullscreen_default_v1: bool,
     #[serde(default)]
     pub dashboard_tutorial_done: bool,
+    /// Set once the launcher has moved an install that never touched its background onto the
+    /// current default scene, so a later pick by the player is never overridden again.
+    #[serde(default)]
+    pub wallpaper_default_v2: bool,
 }
 
 /// The folder a browser project lands in, for the install view and the receipt.
@@ -194,6 +198,7 @@ impl Default for Config {
             custom_wallpaper_is_video: false,
             volt_fullscreen_default_v1: true,
             dashboard_tutorial_done: false,
+            wallpaper_default_v2: false,
         }
     }
 }
@@ -271,6 +276,20 @@ impl Config {
         }
         config.scene_gyro_sensitivity = config.scene_gyro_sensitivity.min(300);
         config.wallpaper_index = config.wallpaper_index.filter(|&i| i < crate::wallpapers::WALLPAPERS.len());
+        // Every install that has never chosen a background of its own moves onto the scene this
+        // build ships; the default index carries no other meaning, so a player who picked one of
+        // the other wallpapers keeps it. Runs once, and is recorded before the file is rewritten.
+        let untouched_background = value.get("wallpaper_default_v2").and_then(|v| v.as_bool())
+            != Some(true)
+            && config.custom_wallpaper_path.is_none()
+            && config
+                .wallpaper_index
+                .is_none_or(|i| i == crate::wallpapers::DEFAULT_INDEX);
+        if untouched_background {
+            config.wallpaper_index = Some(crate::wallpapers::DEFAULT_INDEX);
+            config.wallpaper_default_v2 = true;
+            let _ = config.save(home);
+        }
         // Ignore saved app registrations while this dev build uses the fixed ID.
         config.microsoft_client_id =
             crate::account::client_id().unwrap_or_else(|| MICROSOFT_CLIENT_ID.into());

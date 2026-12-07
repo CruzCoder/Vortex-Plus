@@ -48,7 +48,7 @@ pub struct Wallpaper {
     pub height: u32,
 }
 
-pub const WALLPAPERS: [Wallpaper; 39] = [
+pub const WALLPAPERS: [Wallpaper; 40] = [
     Wallpaper { name: "Aurora night cabin", filename: "aurora.mp4", size: 8_272_647, sha256: "1785dbd85c19788dacdec03f0bc2f82656b4e66e90a071e7fbc97fcc39479d5a", resolution: "4K", width: 3840, height: 2160 },
     Wallpaper { name: "Cherry sunrise valley", filename: "cherry-sunrise.mp4", size: 5_930_493, sha256: "e87d9e48adebd0f5624255a9aecb6c78285fa85971b61a617135b48992f88f7e", resolution: "4K", width: 3840, height: 2160 },
     Wallpaper { name: "Minecraft Earth", filename: "earth.mp4", size: 14_365_508, sha256: "4253f906602eccad70b74f7db4c3bfb63e5a2e8c8d6a3082a307aadd308f11ad", resolution: "4K", width: 3840, height: 2160 },
@@ -88,10 +88,14 @@ pub const WALLPAPERS: [Wallpaper; 39] = [
     Wallpaper { name: "Dungeons: The Sift", filename: "dungeons-the-sift.mp4", size: 2_888_712, sha256: "40081d2c434193ad71ae09561b041d96219cd758f5822a977337559700dd2630", resolution: "720p", width: 1280, height: 720 },
     Wallpaper { name: "Purple Lamborghini", filename: "purple-lamborghini.mp4", size: 1_131_014, sha256: "751e1e818c6f464c4ea26da878dd8a35fe3f29b938ca9925aadad5107b3a6486", resolution: "720p", width: 1280, height: 720 },
     Wallpaper { name: "Enchanted Forest Rays", filename: "enchanted-forest-rays.mp4", size: 1_313_758, sha256: "90e7a40b28699a5f8745750a1aeacd047090d8ba6493395504911c255f37aed4", resolution: "720p", width: 1280, height: 720 },
+    Wallpaper { name: "Vortex Valley", filename: "vortex-valley.mp4", size: 2_527_651, sha256: "81435f0a5e427d894e62875c42a422fc4de2e083d847ebcd377b0ae4053bb49e", resolution: "720p", width: 1280, height: 720 },
 ];
 
-/// The greenhouse ships with the app; `None` in older settings also means default.
-pub const DEFAULT_INDEX: usize = 3;
+/// Vortex Valley — the view from under a tree over a quiet lake — ships with the app, so the
+/// launcher's first frame needs no network and no download. `None` in older settings also means
+/// the default; the index stays the same when another scene takes its place, which is what keeps
+/// a player who never picked a background on the current one.
+pub const DEFAULT_INDEX: usize = 39;
 pub fn effective_index(index: Option<usize>) -> usize {
     index.filter(|&i| i < WALLPAPERS.len()).unwrap_or(DEFAULT_INDEX)
 }
@@ -342,7 +346,7 @@ pub fn load_or_fetch_preview(
 
 /// Restore the original, bundled video once, atomically, without a network request.
 pub fn ensure_bundled_default(home: &Path) -> Result<(), String> {
-    static DEFAULT_VIDEO: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../wallpapers/greenhouse.mp4"));
+    static DEFAULT_VIDEO: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../wallpapers/vortex-valley.mp4"));
     let item = &WALLPAPERS[DEFAULT_INDEX];
     let target = path(home, DEFAULT_INDEX).ok_or("Invalid default wallpaper")?;
     if std::fs::metadata(&target).is_ok_and(|m| m.len() == item.size) { return Ok(()); }

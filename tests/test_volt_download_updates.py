@@ -7,16 +7,26 @@ ROOT = Path(__file__).resolve().parents[1]
 def read(path): return (ROOT / path).read_text()
 
 class DownloadUpdatesTests(unittest.TestCase):
-    def test_original_greenhouse_is_bundled_and_default_without_network(self):
-        data = (ROOT / 'wallpapers/greenhouse.mp4').read_bytes()
-        self.assertEqual(hashlib.sha256(data).hexdigest(), '95e479d8e9428630a8245e6371bcf810ba15e65ae4340047a893572a7f6a0d15')
+    def test_shipped_scene_is_bundled_and_default_without_network(self):
+        # Vortex Valley replaces the greenhouse as the scene the app ships with. It stays at the
+        # catalog's last index so an install that never picked a background keeps the current one.
+        data = (ROOT / 'wallpapers/vortex-valley.mp4').read_bytes()
+        self.assertEqual(len(data), 2_527_651)
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         '81435f0a5e427d894e62875c42a422fc4de2e083d847ebcd377b0ae4053bb49e')
         src = read('crates/horizon-client/src/android/wallpapers.rs')
-        self.assertIn('pub const DEFAULT_INDEX: usize = 3;', src)
+        self.assertIn('pub const WALLPAPERS: [Wallpaper; 40] = [', src)
+        self.assertIn('pub const DEFAULT_INDEX: usize = 39;', src)
+        self.assertIn('wallpapers/vortex-valley.mp4', src)
         self.assertIn('include_bytes!', src)
         self.assertIn('ensure_bundled_default', src)
         self.assertIn('digest_file(&tmp, item.size)', src)
         pages = read('crates/horizon-client/src/android/launcher_pages.rs')
-        self.assertIn('greenhouse_poster.png', pages)
+        self.assertIn('vortex-valley-poster.png', pages)
+        # An install that never chose a background moves to the shipped one exactly once.
+        catalog = read('crates/horizon-client/src/android/catalog.rs')
+        self.assertIn('wallpaper_default_v2', catalog)
+        self.assertIn('if untouched_background {', catalog)
         self.assertIn('effective_index(self.catalog.config.wallpaper_index)', pages)
         self.assertIn('self.start_wallpaper();', pages.split('Some(Action::ClearWallpaper)', 1)[1].split('Some(Action::OpenWallpapers)', 1)[0])
 

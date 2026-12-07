@@ -1872,7 +1872,7 @@ impl Launcher {
                 static SCENE: std::sync::OnceLock<Option<image::RgbaImage>> =
                     std::sync::OnceLock::new();
                 let scene = SCENE.get_or_init(|| {
-                    image::load_from_memory(include_bytes!("../../assets/greenhouse_poster.png"))
+                    image::load_from_memory(include_bytes!("../../assets/vortex-valley-poster.png"))
                         .ok()
                         .map(|image| image.to_rgba8())
                 });
@@ -3489,7 +3489,7 @@ impl Launcher {
             ui.border(mx, my, mw, mh, 18.0, my3_border());
             ui.text(Face::SemiBold, 16.5, mx + 16.0, my + 10.0, my3_text(), "Background images");
             let sub_hdr = format!(
-                "{} live wallpapers · 100% resolution",
+                "{} live wallpapers · 100% resolution · one ships in the app",
                 crate::wallpapers::WALLPAPERS.len()
             );
             let upload_w = if mw >= 520.0 { 148.0 } else { 104.0 };
@@ -3691,9 +3691,14 @@ impl Launcher {
                         );
                     }
 
-                    // Title + subtle status line
+                    // Title + subtle status line. The scene the app ships with says so; it sits at
+                    // the end of the catalog, so the label is how a player finds it again.
                     let title_y = img_y + img_h + 5.0;
-                    let title = ui.fit_text(Face::SemiBold, 11.0, item.name, card_w - 14.0);
+                    let title = if i == crate::wallpapers::DEFAULT_INDEX {
+                        ui.fit_text(Face::SemiBold, 11.0, &format!("{}  ·  Default", item.name), card_w - 14.0)
+                    } else {
+                        ui.fit_text(Face::SemiBold, 11.0, item.name, card_w - 14.0)
+                    };
                     ui.text(Face::SemiBold, 11.0, card_x + 7.0, title_y, my3_text(), &title);
                     let sub_str = if selected {
                         "Active theme & wallpaper".to_owned()
@@ -12220,7 +12225,7 @@ impl Launcher {
                     self.wallpaper_color = None;
                     self.wallpaper_accent = None;
                 }
-                self.wallpaper_status = "Peaceful greenhouse selected".into();
+                self.wallpaper_status = "Vortex Valley selected".into();
                 self.start_wallpaper();
             }
             Some(Action::UploadCustomWallpaper) => {

@@ -1126,6 +1126,8 @@ pub struct Catalog {
     pub theme_shelf_return_page: Page,
     /// Where the Clients page sends Back: whatever page opened it (Settings, or the rail).
     pub clients_return_page: Page,
+    /// The Clients page's platform filter: `None` everything, `Some(true)` the Android ones.
+    pub clients_filter: Option<bool>,
     pub skin_online_query: String,
     pub skin_online_return_page: Page,
     pub music_fetched_initial: bool,
@@ -1248,6 +1250,8 @@ impl Catalog {
             music_return_page: Page::Play,
             theme_shelf_return_page: Page::Settings,
             clients_return_page: Page::Settings,
+            // The page opens on the phone's own clients: this launcher is on a phone.
+            clients_filter: Some(true),
             skin_online_query: String::new(),
             skin_online_return_page: Page::Play,
             music_fetched_initial: false,

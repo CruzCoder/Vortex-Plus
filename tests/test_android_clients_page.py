@@ -33,6 +33,40 @@ class ClientsPageTests(unittest.TestCase):
         # A toggle keeps its actions on the switch: a row tap must not flip a setting.
         self.assertIn("SettingControl::Toggle(..)", pages)
 
+    def test_every_mobile_client_is_listed_and_the_phone_comes_first(self):
+        kit = (ROOT / "crates/horizon-client/src/android/vortex_launcher_kit.rs").read_text()
+        catalogue = kit.split("pub const ALL: [Client;", 1)[1]
+        count = int(catalogue.split("]", 1)[0].strip())
+        entries = catalogue.split("];", 1)[0].count("Client {")
+        self.assertEqual(entries, count, "the array's length must match its entries")
+        for name in ("Amethyst Android", "Zalith Launcher 2", "Fold Craft Launcher",
+                     "Phoenix Mobile", "RK Client", "Vortex+ Extras", "Flarial Client",
+                     "Atlas Client"):
+            self.assertIn(f'name: "{name}"', catalogue)
+            self.assertTrue(
+                any(name in block and "android: true" in block
+                    for block in catalogue.split("Client {")[1:]),
+                f"{name} must be marked as an Android entry",
+            )
+        # The mobile block comes first, and every entry has an official page.
+        self.assertLess(catalogue.index("Amethyst Android"), catalogue.index("Lunar Client"))
+        # PojavLauncher is discontinued: its successor is the entry, not a dead link.
+        self.assertNotIn('name: "PojavLauncher"', catalogue)
+        # Feather was renamed Dawn; the card must not send players to the old name.
+        self.assertNotIn('name: "Feather Client"', catalogue)
+        self.assertIn('url: "https://dawn.gg"', catalogue)
+
+    def test_the_page_opens_on_android_and_has_filters(self):
+        pages = PAGES.read_text()
+        self.assertIn("clients_filter: Some(true)", CATALOG.read_text())
+        for label in ("All {}", "Android {}", "Desktop {}"):
+            self.assertIn(f'format!("{label}", clients::count(', pages)
+        self.assertIn("Action::ClientsFilter(only)", pages)
+        self.assertIn("clients::rows_where(self.catalog.clients_filter)", pages)
+        # A filtered row still opens the client at its place in the whole catalogue.
+        self.assertIn("for (row, (index, client)) in shown.into_iter().enumerate()", pages)
+        self.assertIn("Action::OpenClient(index as u8)", pages)
+
     def test_back_returns_where_the_clients_page_was_opened(self):
         self.assertIn("pub clients_return_page: Page,", CATALOG.read_text())
         pages = PAGES.read_text()

@@ -438,6 +438,8 @@ pub(super) enum Action {
     OpenClient(u8),
     /// Open the clients page.
     OpenClients,
+    /// The Clients page's filter chip: `None` all, `Some(true)` Android, `Some(false)` desktop.
+    ClientsFilter(Option<bool>),
     /// The theme shelf: open it, and one card on it.
     OpenThemeShelf,
     ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
@@ -12991,6 +12993,13 @@ impl Launcher {
                 self.catalog.status = "Checking for updates...".into();
                 crate::updater::check_manual_in_background();
             }
+            Some(Action::ClientsFilter(only)) => {
+                self.catalog.clients_filter = only;
+                self.catalog.scroll = 0.0;
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             Some(Action::OpenClients) => {
                 self.catalog.clients_return_page = self.catalog.page;
                 self.catalog.page = Page::Clients;
@@ -14525,34 +14534,59 @@ impl Launcher {
         ));
         ui.text(Face::SemiBold, 20.0, content_x + 92.0, 12.0, my3_text(), "Clients");
         let subtitle = format!(
-            "Built for Minecraft {}  •  {} of {} also run on Android",
+            "Built for Minecraft {}  •  {} of {} run on a phone",
             clients::TARGET,
             clients::on_android_count(),
             clients::ALL.len()
         );
-        ui.text(Face::Regular, 10.5, content_x, 72.0, my3_muted(), &subtitle);
+        ui.text(Face::Regular, 10.5, content_x, 62.0, my3_muted(), &subtitle);
+
+        // The filter: every client, only the ones Android can run, or only the desktop ones.
+        // The phone is the default, because this page is on a phone.
+        let filters = [
+            (None, format!("All {}", clients::count(None))),
+            (Some(true), format!("Android {}", clients::count(Some(true)))),
+            (Some(false), format!("Desktop {}", clients::count(Some(false)))),
+        ];
+        let chip_h = 28.0;
+        let mut chip_x = content_x;
+        for (only, label) in filters {
+            let chip_w = (ui.measure(Face::SemiBold, 11.0, &label) + 26.0).clamp(64.0, 150.0);
+            let rect = [chip_x, 80.0, chip_w, chip_h];
+            let active = self.catalog.clients_filter == only;
+            ui.rounded(rect[0], rect[1], rect[2], rect[3], 14.0,
+                if active { my3_accent() } else { my3_card_bg() });
+            ui.border(rect[0], rect[1], rect[2], rect[3], 14.0,
+                if active { my3_accent() } else { my3_card_border() });
+            ui.centered_fit(Face::SemiBold, 11.0, rect,
+                if active { my3_on_accent() } else { my3_muted() }, &label);
+            self.targets.push((rect, Action::ClientsFilter(only)));
+            chip_x += chip_w + 8.0;
+        }
         ui.text(
             Face::Regular,
             10.0,
             content_x,
-            86.0,
+            112.0,
             color::with_alpha(my3_muted(), 0.85),
             "Vortex+ does not bundle them: each card opens that project's own page.",
         );
 
         // One card per client, top to bottom, in the page's column. The list scrolls with the
-        // launcher's own drag path, like every other list here.
-        let top = 108.0;
+        // launcher's own drag path, like every other list here. A filtered list is drawn in its
+        // own compact order; the tap still names the entry's place in the whole catalogue.
+        let top = 130.0;
         let card_h = 84.0;
         let gap = 10.0;
         let view_top = top;
         let view_bottom = (h - 12.0).max(view_top + card_h);
+        let shown: Vec<(usize, clients::Client)> = clients::rows_where(self.catalog.clients_filter).collect();
         let visible = ((view_bottom - view_top + gap) / (card_h + gap)).floor().max(1.0) as usize;
-        let max_scroll = (clients::ALL.len().saturating_sub(visible)) as f32 * (card_h + gap);
+        let max_scroll = (shown.len().saturating_sub(visible)) as f32 * (card_h + gap);
         let scroll = self.catalog.scroll.clamp(0.0, max_scroll);
         ui.set_clip(Some([content_x, view_top, content_w, view_bottom - view_top]));
-        for (index, client) in clients::rows() {
-            let y = top + index as f32 * (card_h + gap) - scroll;
+        for (row, (index, client)) in shown.into_iter().enumerate() {
+            let y = top + row as f32 * (card_h + gap) - scroll;
             if y + card_h < view_top - 1.0 || y > view_bottom + 1.0 {
                 continue;
             }

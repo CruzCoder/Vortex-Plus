@@ -1,0 +1,32 @@
+{
+  "status": "ready",
+  "tag_name": "v1.2.0",
+  "version": "1.2.0",
+  "name": "Vortex+ 1.2.0",
+  "published_at": "2026-12-07T02:32:26Z",
+  "head_sha": "b31498d78e4bf2c9b5f8cd90ef751da6e4e53459",
+  "notes": "## Vortex+ 1.2.0",
+  "assets": {
+    "arm64": {
+      "filename": "Vortex+For64Bit.apk",
+      "size_bytes": 46412127,
+      "size_mb": "44.3 MB",
+      "sha256": "dc13b811841510feedfce9c54066b365b7416657774e5e7df701eb155fe82830",
+      "url": "https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BFor64Bit.apk"
+    },
+    "armv7": {
+      "filename": "Vortex+For32Bit.apk",
+      "size_bytes": 41076786,
+      "size_mb": "39.2 MB",
+      "sha256": "bdbd8d45e425ff04f4e622b13247b4b52da01ac8cbb57683090d0aa2dd365192",
+      "url": "https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BFor32Bit.apk"
+    },
+    "universal": {
+      "filename": "Vortex+Universal.apk",
+      "size_bytes": 77812873,
+      "size_mb": "74.2 MB",
+      "sha256": "77af7b9dad49e400002af837d662d4bba06df1ec4deff1c0eec1a47f6b885ed1",
+      "url": "https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BUniversal.apk"
+    }
+  }
+}

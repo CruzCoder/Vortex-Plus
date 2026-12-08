@@ -173,9 +173,36 @@ pub(crate) const PUBLIC_BUILD: bool = match option_env!("HORIZON_ANDROID_PUBLIC"
     None => false,
 };
 
+/// Files a sheet painted in the Control Hub's builder into the launcher's wardrobe: the gallery
+/// the Skins page and `+ Import Skin PNG` share, selected for the player the switcher shows, so
+/// the next launch wears it. Installed at startup because only this binary compiles `skins`.
+fn save_built_skin(
+    dir: &std::path::Path,
+    title: &str,
+    png: &[u8],
+) -> std::result::Result<String, String> {
+    use horizon_client::ingame_switcher::{player_key, wardrobe_dir};
+    use skins::library::{Kind, Library};
+    let key = player_key(dir);
+    if key.is_empty() {
+        return Err("Sign in on the launcher first, so the skin has a player.".into());
+    }
+    let root = wardrobe_dir(dir);
+    let mut library = Library::load(&root)?;
+    let id = library.import(&root, title, Kind::Skin, png)?;
+    library.select(&root, &key, &id, Kind::Skin)?;
+    Ok(format!("'{title}' saved to your gallery and worn next launch."))
+}
+
+/// The builder's save, for the hub in this binary and for anyone sharing the same gallery.
+pub fn install_skin_builder() {
+    horizon_client::ingame_switcher::set_built_skin_saver(save_built_skin);
+}
+
 #[unsafe(no_mangle)]
 fn android_on_create(state: &winit::platform::android::activity::OnCreateState<'_>) {
     init_logging();
+    install_skin_builder();
     horizon_protocol::install_system_srv_lookup(android_dns::query_srv);
     if let Err(error) =
         unsafe { native_ime::initialize(state.vm_as_ptr().cast(), state.activity_as_ptr().cast()) }

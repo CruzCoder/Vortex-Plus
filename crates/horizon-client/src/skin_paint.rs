@@ -90,7 +90,7 @@ impl Tool {
 }
 
 /// One skin being painted. `pixels` is the sheet: 64×64, row-major, RGBA.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Canvas {
     pub pixels: Vec<Rgba>,
     pub tool: Tool,
@@ -129,25 +129,21 @@ pub fn transparent_sheet() -> Vec<Rgba> {
 
 impl Canvas {
     pub fn from_png(bytes: &[u8]) -> Result<Self, String> {
-        let image = crate::skins::read_skin(bytes)?;
-        Self::from_image(image)
+        Self::from_rgba(bytes)
     }
 
-    /// An existing 64×32 skin is laid out the way the game lays it out (`process_legacy_skin`),
-    /// so editing one shows the pixels the game actually draws.
-    pub fn from_image(image: image::RgbaImage) -> Result<Self, String> {
-        let (w, h) = (image.width(), image.height());
-        let raw = image.into_raw();
+    /// A PNG's pixels, in this crate's own decoder (`png`, the one every other texture path
+    /// uses). A 64×32 skin is laid out the way the game lays it out (`process_legacy_skin`), so
+    /// editing one shows the pixels that are actually drawn.
+    pub fn from_rgba(bytes: &[u8]) -> Result<Self, String> {
+        let (w, h, raw) = crate::hud::decode_bytes(bytes).map_err(|_| "That isn't a PNG picture.")?;
+        let laid;
         let pixels = if (w, h) == (SKIN_W, SKIN_H) {
-            raw.chunks_exact(4)
-                .map(|p| [p[0], p[1], p[2], p[3]])
-                .collect()
+            raw.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect()
         } else if (w, h) == (SKIN_W, 32) {
-            let laid = horizon_client::skins::process_legacy_skin(w, h, &raw)
+            laid = crate::skins::process_legacy_skin(w, h, &raw)
                 .ok_or("That skin could not be read.")?;
-            laid.chunks_exact(4)
-                .map(|p| [p[0], p[1], p[2], p[3]])
-                .collect()
+            laid.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect()
         } else {
             return Err(format!("A skin is 64×64 or 64×32; this one is {w}×{h}."));
         };
@@ -160,13 +156,19 @@ impl Canvas {
 
     pub fn png(&self) -> Result<Vec<u8>, String> {
         let raw: Vec<u8> = self.pixels.iter().flat_map(|p| *p).collect();
-        let image = image::RgbaImage::from_raw(SKIN_W, SKIN_H, raw)
-            .ok_or("The canvas is not a 64×64 image.")?;
-        let mut out = std::io::Cursor::new(Vec::new());
-        image
-            .write_to(&mut out, image::ImageFormat::Png)
+        if raw.len() != (SKIN_W * SKIN_H * 4) as usize {
+            return Err("The canvas is not a 64×64 image.".into());
+        }
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, SKIN_W, SKIN_H);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::High);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&raw))
             .map_err(|_| "Could not encode the skin.")?;
-        Ok(out.into_inner())
+        Ok(out)
     }
 
     /// The 8×8 face the switcher and the launcher header draw, as RGBA.
@@ -576,18 +578,28 @@ mod tests {
         canvas.name = "Vortex".into();
         canvas.stamp_name();
         let png = canvas.png().unwrap();
-        let image = crate::skins::read_skin(&png).unwrap();
-        assert_eq!((image.width(), image.height()), (64, 64));
+        let (w, h, _) = crate::hud::decode_bytes(&png).unwrap();
+        assert_eq!((w, h), (64, 64));
         let back = Canvas::from_png(&png).unwrap();
         assert_eq!(back.pixels, canvas.pixels);
     }
 
     #[test]
     fn a_legacy_skin_is_laid_out_the_way_the_game_draws_it() {
-        // 64×32: the face's top row is the second row of the sheet, mirrored into 64×64.
-        let mut image = image::RgbaImage::from_pixel(64, 32, image::Rgba([10, 20, 30, 255]));
-        image.put_pixel(8, 8, image::Rgba([200, 0, 0, 255]));
-        let canvas = Canvas::from_image(image).unwrap();
+        // 64×32: the face's red pixel lands where the game mirrors it into 64×64.
+        let mut raw = vec![10u8, 20, 30, 255].repeat(64 * 32);
+        let at = (8 * 64 + 8) * 4;
+        raw[at..at + 4].copy_from_slice(&[200, 0, 0, 255]);
+        let mut rgb = Vec::new();
+        let mut encoder = png::Encoder::new(&mut rgb, 64, 32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&raw)
+            .unwrap();
+        let canvas = Canvas::from_png(&rgb).unwrap();
         assert_eq!(canvas.pixels.len(), 64 * 64);
         assert_eq!(canvas.pixels[(8 * 64 + 8) as usize], [200, 0, 0, 255]);
     }

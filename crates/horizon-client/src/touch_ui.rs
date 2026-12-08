@@ -6910,19 +6910,12 @@ impl TouchUi {
                         );
                     }
                     let note_y = rects.save[1] + rects.save[3] + 4.0;
-                    ui.text_clipped(
-                        Face::Regular,
-                        8.2,
-                        cx,
-                        note_y,
-                        cw,
-                        muted_c,
-                        if self.switcher.builder_note.is_empty() {
-                            "Tap the canvas to paint. Imported skins open here as 64×64."
-                        } else {
-                            &self.switcher.builder_note.clone()
-                        },
-                    );
+                    let note = if self.switcher.builder_note.is_empty() {
+                        "Tap the canvas to paint. Imported skins open here as 64×64."
+                    } else {
+                        self.switcher.builder_note.as_str()
+                    };
+                    ui.text_clipped(Face::Regular, 8.2, cx, note_y, cw, muted_c, note);
                 }
                 ui.text_clipped(
                     Face::Regular,

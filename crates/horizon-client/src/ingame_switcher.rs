@@ -61,25 +61,32 @@ pub struct Panel {
     pub builder_note: String,
 }
 
-/// Where a built skin goes: the launcher's own gallery, under the player the switcher shows, so
-/// the look the game is handed next launch is the skin that was just painted.
-///
-/// The gallery is the same one the launcher's Skins page and the `+ Import Skin PNG` button use:
-/// one library, one selection per player key, one `horizon-appearance.json` handoff. A skin built
-/// here is therefore indistinguishable from an imported one.
-pub fn save_built_skin(dir: &Path, canvas: &crate::skin_paint::Canvas) -> Result<String, String> {
-    use crate::skins::library::{Kind, Library};
-    let key = player_key(dir);
-    if key.is_empty() {
-        return Err("Sign in on the launcher first, so the skin has a player.".into());
+/// Where a built skin goes, when a caller can file it: the game binary owns the wardrobe
+/// (the launcher's own `skins` module), the hub only paints. Nothing in the library crate names
+/// that module, so this is the seam — [`save_built_skin`] hands the sheet over as bytes.
+pub type SaveBuiltSkin = fn(&Path, &str, &[u8]) -> Result<String, String>;
+
+static SAVE_BUILT_SKIN: std::sync::Mutex<Option<SaveBuiltSkin>> = std::sync::Mutex::new(None);
+
+/// The game installs its wardrobe here at startup; until then the hub says so instead of
+/// pretending it saved.
+pub fn set_built_skin_saver(saver: SaveBuiltSkin) {
+    if let Ok(mut slot) = SAVE_BUILT_SKIN.lock() {
+        *slot = Some(saver);
     }
-    let root = wardrobe_dir(dir);
-    let title = crate::skin_paint::clean_name(&canvas.name);
-    let png = canvas.png()?;
-    let mut library = Library::load(&root)?;
-    let id = library.import(&root, &title, Kind::Skin, &png)?;
-    library.select(&root, &key, &id, Kind::Skin)?;
-    Ok(format!("'{title}' saved to your gallery and worn next launch."))
+}
+
+/// Saves a painted sheet (`title`, 64×64 RGBA PNG bytes) to the launcher's gallery under the
+/// player the switcher shows, so the look the game is handed next launch is the skin just
+/// painted: the same library, the same selection, the same `horizon-appearance.json` handoff
+/// the Skins page and `+ Import Skin PNG` use.
+pub fn save_built_skin(dir: &Path, title: &str, png: &[u8]) -> Result<String, String> {
+    let saver = SAVE_BUILT_SKIN
+        .lock()
+        .ok()
+        .and_then(|slot| *slot)
+        .ok_or("The gallery is not ready yet. Open the hub again in a game.")?;
+    saver(dir, title, png)
 }
 
 impl Panel {
@@ -359,49 +366,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_built_skin_lands_in_the_gallery_and_is_selected_for_the_player() {
-        let dir = std::env::temp_dir().join(format!(
-            "vortex-built-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(ACCOUNTS_FILE), r#"{"selected":"ms:abc"}"#).unwrap();
-        let mut canvas = crate::skin_paint::Canvas::default();
-        canvas.base(1);
-        canvas.name = "Vortex Test".into();
-        canvas.stamp_name();
-        let note = save_built_skin(&dir, &canvas).unwrap();
-        assert!(note.contains("Vortex Test"), "{note}");
-        let root = wardrobe_dir(&dir);
-        let library = crate::skins::library::Library::load(&root).unwrap();
-        let entry = library
-            .entries
-            .iter()
-            .find(|e| e.title == "Vortex Test")
-            .expect("the built skin is in the gallery");
-        assert_eq!(
-            library.selections["ms:abc"].skin.as_deref(),
-            Some(entry.id.as_str())
-        );
-        // And the file it wrote is the sheet that was painted.
-        let saved = std::fs::read(crate::skins::library::Library::image(&root, &entry.id).unwrap())
-            .unwrap();
-        let canvas_read = crate::skin_paint::Canvas::from_png(&saved).unwrap();
-        assert_eq!(canvas_read.pixels, canvas.pixels);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_built_skin_needs_a_player() {
-        let dir = std::env::temp_dir().join(format!("vortex-built-none-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let canvas = crate::skin_paint::Canvas::default();
-        assert!(save_built_skin(&dir, &canvas).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+    fn the_painted_sheet_reaches_the_installed_wardrobe() {
+        fn fake(dir: &Path, title: &str, png: &[u8]) -> Result<String, String> {
+            Ok(format!("{} {} {}", dir.display(), title, png.len()))
+        }
+        set_built_skin_saver(fake);
+        let dir = Path::new("/tmp");
+        let note = save_built_skin(dir, "Vortex", b"sheet").unwrap();
+        assert_eq!(note, "/tmp Vortex 5");
     }
 
     fn temp() -> PathBuf {

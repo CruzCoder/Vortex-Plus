@@ -673,7 +673,6 @@ pub(super) enum Action {
     CloseUpdateScreen,
     TriggerUpdateInstall,
     CheckForUpdates,
-    OpenOwnerGitHub,
     OpenMusic,
     CloseMusic,
     MusicTab(bool),
@@ -8388,7 +8387,7 @@ impl Launcher {
                 (
                     Icon::HorizonLogo,
                     "About",
-                    "Check for updates, and the launcher's owner",
+                    "Check for updates and the installed version",
                     Action::SettingsCat(SettingsCategory::About),
                 ),
             ];
@@ -10420,17 +10419,6 @@ impl Launcher {
                 ui.set_clip(None);
             }
             SettingsCategory::About => {
-                static OWNER_AVATAR: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> =
-                    std::sync::OnceLock::new();
-                let avatar = OWNER_AVATAR.get_or_init(|| {
-                    let img = image::load_from_memory(include_bytes!(
-                        "../../assets/owner_avatar.jpg"
-                    ))
-                    .ok()?
-                    .to_rgba8();
-                    Some((img.width(), img.height(), img.into_raw()))
-                });
-
                 self.catalog.scroll = 0.0;
                 self.list_view = None;
 
@@ -10604,79 +10592,6 @@ impl Launcher {
                     btn_act,
                     btn_enabled,
                 );
-
-                // Option 2: Launcher Owner card with picture, bio line, and GitHub link beside it
-                let owner_y = uc_y + update_card_h + 14.0;
-                let owner_h = if compact { 122.0 } else { 112.0 };
-                ui.rounded(content_x, owner_y, content_w, owner_h, 16.0, my3_card_bg());
-                ui.border(content_x, owner_y, content_w, owner_h, 16.0, my3_card_border());
-
-                let pic_size = if compact { 68.0 } else { 76.0 };
-                let pic_x = content_x + 16.0;
-                let pic_y = owner_y + (owner_h - pic_size) * 0.5;
-                ui.rounded(pic_x, pic_y, pic_size, pic_size, 14.0, my3_surface_high());
-                if let Some((ow, oh, rgba)) = avatar.as_ref() {
-                    let _ = ui.image_smooth(
-                        "owner-avatar",
-                        *ow,
-                        *oh,
-                        rgba,
-                        pic_x,
-                        pic_y,
-                        pic_size,
-                        pic_size,
-                    );
-                }
-                ui.border(pic_x, pic_y, pic_size, pic_size, 14.0, my3_accent());
-
-                let gh_w = if compact { 114.0 } else { 142.0 };
-                let gh_h = 38.0;
-                let gh_x = content_x + content_w - gh_w - 16.0;
-                let gh_y = owner_y + (owner_h - gh_h) * 0.5;
-
-                let otext_x = pic_x + pic_size + 16.0;
-                let otext_max = (gh_x - otext_x - 14.0).max(80.0);
-                let oblock_y = owner_y + (owner_h - 62.0) * 0.5;
-
-                ui.text(
-                    Face::SemiBold,
-                    16.0,
-                    otext_x,
-                    oblock_y,
-                    my3_text(),
-                    &ui.fit_text(Face::SemiBold, 16.0, "Launcher Owner", otext_max),
-                );
-                ui.text(
-                    Face::Medium,
-                    13.0,
-                    otext_x,
-                    oblock_y + 22.0,
-                    my3_accent(),
-                    &ui.fit_text(
-                        Face::Medium,
-                        13.0,
-                        "Launcher owner who does it all",
-                        otext_max,
-                    ),
-                );
-                ui.text(
-                    Face::Regular,
-                    11.5,
-                    otext_x,
-                    oblock_y + 44.0,
-                    my3_muted(),
-                    &ui.fit_text(
-                        Face::Regular,
-                        11.5,
-                        crate::updater::OWNER_GITHUB_URL,
-                        otext_max,
-                    ),
-                );
-
-                let gh_rect = [gh_x, gh_y, gh_w, gh_h];
-                ui.rounded(gh_x, gh_y, gh_w, gh_h, 12.0, my3_accent());
-                ui.centered_fit(Face::SemiBold, 13.0, gh_rect, my3_on_accent(), "GitHub");
-                self.targets.push((gh_rect, Action::OpenOwnerGitHub));
             }
             // Not reachable from the category grid yet.
             SettingsCategory::Overview | SettingsCategory::Account => {}
@@ -13046,11 +12961,6 @@ impl Launcher {
             Some(Action::CheckForUpdates) => {
                 self.catalog.status = "Checking for updates...".into();
                 crate::updater::check_manual_in_background();
-            }
-            Some(Action::OpenOwnerGitHub) => {
-                if !crate::platform::open_url(crate::updater::OWNER_GITHUB_URL) {
-                    self.catalog.status = "Could not open GitHub link on this device.".into();
-                }
             }
             Some(Action::OpenClients) => {
                 self.catalog.page = Page::Clients;

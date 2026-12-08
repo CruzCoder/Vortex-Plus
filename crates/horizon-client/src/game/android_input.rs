@@ -1762,7 +1762,7 @@ impl Game<'_> {
                         self.pad.touch_ui.switcher.builder_note.clear();
                     } else {
                         self.pad.touch_ui.switcher.builder =
-                            Some(crate::skin_paint::Canvas::default());
+                            Some(horizon_client::skin_paint::Canvas::default());
                         self.pad.touch_ui.switcher.builder_note =
                             "Pick a base, then paint. Save writes it to your gallery.".to_owned();
                     }
@@ -1777,7 +1777,7 @@ impl Game<'_> {
                     }
                 }
                 InGameMenuAction::SkinBuildColor(i) => {
-                    use crate::skin_paint::{PALETTE, Tool};
+                    use horizon_client::skin_paint::{PALETTE, Tool};
                     if let (Some(canvas), Some((_, color))) = (
                         self.pad.touch_ui.switcher.builder.as_mut(),
                         PALETTE.get(i),
@@ -1794,7 +1794,7 @@ impl Game<'_> {
                     }
                 }
                 InGameMenuAction::SkinBuildBrush => {
-                    use crate::skin_paint::BRUSHES;
+                    use horizon_client::skin_paint::BRUSHES;
                     if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
                         let next = BRUSHES
                             .iter()
@@ -1839,11 +1839,21 @@ impl Game<'_> {
                     self.switcher_import_skin();
                 }
                 InGameMenuAction::SkinBuildSave => {
+                    // The sheet is painted here; the wardrobe that files it belongs to the
+                    // launcher's own module in this binary (`ingame_switcher::save_built_skin`
+                    // reaches it through the saver installed at startup).
                     let dir = horizon_client::ingame_switcher::launcher_dir();
-                    let note = match self.pad.touch_ui.switcher.builder.as_ref() {
+                    let sheet = self.pad.touch_ui.switcher.builder.as_ref().and_then(|canvas| {
+                        canvas.png().ok().map(|png| {
+                            (horizon_client::skin_paint::clean_name(&canvas.name), png)
+                        })
+                    });
+                    let note = match sheet {
                         None => "Open the builder first.".to_owned(),
-                        Some(canvas) => {
-                            match horizon_client::ingame_switcher::save_built_skin(&dir, canvas) {
+                        Some((title, png)) => {
+                            match horizon_client::ingame_switcher::save_built_skin(
+                                &dir, &title, &png,
+                            ) {
                                 Ok(note) => {
                                     if let Some(canvas) =
                                         self.pad.touch_ui.switcher.builder.as_mut()
@@ -2133,7 +2143,7 @@ impl Game<'_> {
                         }
                         Output::Enter | Output::Close => {
                             self.pad.skin_builder_typing = false;
-                            canvas.name = crate::skin_paint::clean_name(&canvas.name);
+                            canvas.name = horizon_client::skin_paint::clean_name(&canvas.name);
                             self.pad.touch_ui.switcher.builder_note =
                                 "Name kept. Stamp it on the chest when the paint is done.".to_owned();
                             crate::platform::hide();
@@ -2773,7 +2783,7 @@ impl Game<'_> {
                 .ok_or("No skin landed in the gallery. Try again.")?;
             let path = Library::image(root, &entry.id)?;
             let bytes = std::fs::read(path).map_err(|_| "Could not read the imported skin.")?;
-            let mut canvas = crate::skin_paint::Canvas::from_png(&bytes)?;
+            let mut canvas = horizon_client::skin_paint::Canvas::from_png(&bytes)?;
             canvas.name = entry.title.clone();
             self.pad.touch_ui.switcher.builder = Some(canvas);
             Ok(format!("'{}' opened on the canvas. Paint it, then save.", entry.title))

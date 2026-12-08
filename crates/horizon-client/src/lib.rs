@@ -10,7 +10,8 @@ pub mod block_contact;
 pub mod breathing;
 pub mod skin_head;
 /// Skin painter used by the Control Hub's builder: pure pixels and the vanilla part layout, so
-/// the game binary and the shared modules draw and save the same sheet.
+/// the hub and the game draw and save one sheet. No launcher code in here: the gate's on the
+/// library crate, which the game binary and the desktop client both compile.
 pub mod skin_paint;
 pub use horizon_client_render::{
     assets, atlas_sources, audio, auth, ban_notice, bidi, biome, block_entities, block_entity_anim,

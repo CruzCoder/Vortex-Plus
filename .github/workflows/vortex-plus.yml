@@ -260,6 +260,29 @@ jobs:
             --sdk "$ANDROID_HOME" --java-home "${JAVA_HOME_17_X64:-$JAVA_HOME}" --gradle "$(command -v gradle)" \
             --ndk-version 28.2.13676358 --build-tools-version 35.0.0 \
             --release-version-code "$((2026112100 + GITHUB_RUN_NUMBER))" 2>&1 | tee "$RUNNER_TEMP/volt-build.log"
+      - name: Surface compiler errors in the job annotations
+        if: failure()
+        run: |
+          # The build log is only reachable as a zip from outside the runner; the compiler's
+          # own lines are re-emitted as annotations so a failing build says why in one place.
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          log = Path(os.environ.get('RUNNER_TEMP', '/tmp')) / 'volt-build.log'
+          if not log.is_file():
+              print('::error::No build log to read')
+              raise SystemExit(0)
+          lines = log.read_text(errors='replace').splitlines()
+          shown = 0
+          for i, line in enumerate(lines):
+              if re.match(r'^(error(\[E\d+\])?:|warning: unused)', line):
+                  context = ' | '.join(l.strip() for l in lines[i:i + 4] if l.strip())
+                  print(f'::error::{context[:900]}')
+                  shown += 1
+                  if shown >= 40:
+                      break
+          print(f'annotated {shown} compiler lines')
+          PY
       - name: Verify APK signing certificate
         if: github.ref == 'refs/heads/arena/fb376e26-vortex-plus'
         env:

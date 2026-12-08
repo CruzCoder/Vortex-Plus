@@ -1805,11 +1805,12 @@ impl Game<'_> {
                     }
                 }
                 InGameMenuAction::SkinBuildPart(i) => {
-                    // The tap's own sheet pixel comes from the hit test, which left it here.
-                    if let (Some(canvas), Some((x, y))) = (
-                        self.pad.touch_ui.switcher.builder.as_mut(),
-                        self.pad.touch_ui.take_skin_build_point(),
-                    ) {
+                    // The tap's own sheet pixel comes from the hit test, which left it here
+                    // (taken before the canvas is borrowed: one `touch_ui` borrow at a time).
+                    let point = self.pad.touch_ui.take_skin_build_point();
+                    if let (Some(canvas), Some((x, y))) =
+                        (self.pad.touch_ui.switcher.builder.as_mut(), point)
+                    {
                         canvas.paint_at(x, y, i as usize);
                     }
                 }

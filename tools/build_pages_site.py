@@ -132,6 +132,47 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
         return True
 
 
+def link_release(repo: str, tag: str, token: str) -> dict:
+    """A manifest for a site whose buttons send players to an existing release.
+
+    Nothing is downloaded and nothing is measured here: every size and digest is read from the
+    release's own asset metadata, so a page built this way cannot advertise a file that is not
+    attached. The download address is the release's public URL, which keeps working when the
+    release is re-uploaded in place.
+    """
+    release = api_get(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token)
+    names = {
+        "arm64": "Vortex+For64Bit.apk",
+        "armv7": "Vortex+For32Bit.apk",
+        "universal": "Vortex+Universal.apk",
+    }
+    assets = {}
+    for abi, filename in names.items():
+        match = next((a for a in release.get("assets", []) if a.get("name") == filename), None)
+        if match is None:
+            raise SystemExit(f"{repo}@{tag} has no {filename}")
+        size = int(match["size"])
+        assets[abi] = {
+            "filename": filename,
+            "size_bytes": size,
+            "size_mb": f"{size / 1048576:.1f} MB",
+            "sha256": str(match.get("digest") or "").removeprefix("sha256:"),
+            "url": match.get("browser_download_url")
+            or f"https://github.com/{repo}/releases/download/{tag}/{filename.replace('+', '%2B')}",
+        }
+    version = tag.removeprefix("v")
+    return {
+        "status": "ready",
+        "tag_name": tag,
+        "version": version,
+        "name": release.get("name") or f"Vortex+ {version}",
+        "published_at": release.get("updated_at") or release.get("published_at") or "",
+        "head_sha": release.get("target_commitish") or "",
+        "notes": (release.get("body") or "").split("\n\n")[0],
+        "assets": assets,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -141,6 +182,13 @@ def main() -> int:
         "--no-apk",
         action="store_true",
         help="assemble the site (page, gallery, fonts, media) without downloading the APKs",
+    )
+    parser.add_argument(
+        "--link-release",
+        metavar="REPO@TAG",
+        help="assemble without downloading, and point the download buttons at an existing "
+        "release's own assets (e.g. CruzCoder/Vortex-Plus@v1.2.0); sizes and SHA-256 come "
+        "from the release metadata, so the page never states a number it did not read",
     )
     args = parser.parse_args()
 
@@ -169,14 +217,25 @@ def main() -> int:
     shutil.copyfile(Path("docs/media/vortex-plus/intro.gif"), site / "assets" / "media" / "intro.gif")
     (site / ".nojekyll").write_text("", encoding="utf-8")
 
-    if args.no_apk:
+    if args.no_apk or args.link_release:
         # A local look: everything but the APKs. The page falls back to its own numbers and sends
-        # the download buttons to the release page.
+        # the download buttons to the release page, unless a release's assets are linked below.
         (site / "assets" / "media" / "intro.gif").write_bytes(
             Path("docs/media/vortex-plus/intro.gif").read_bytes()
         )
         manifest = json.loads((site / "latest-release.json").read_text(encoding="utf-8"))
         (site / "latest-release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        if args.link_release:
+            repo, _, tag = args.link_release.partition("@")
+            if not repo or not tag:
+                print("--link-release wants REPO@TAG", flush=True)
+                return 2
+            manifest = link_release(repo, tag, token)
+            (site / "latest-release.json").write_text(
+                json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+            )
+            for abi, asset in manifest["assets"].items():
+                print(f'{abi}: {asset["filename"]} {asset["size_mb"]} {asset["sha256"]}', flush=True)
         print(f"Prepared {site} without APKs", flush=True)
         return 0
 

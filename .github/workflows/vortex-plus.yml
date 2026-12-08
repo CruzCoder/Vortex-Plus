@@ -26,6 +26,7 @@ on:
       - 'crates/horizon-theme/**'
       - 'docs/design-system.md'
       - 'docs/vortex-plus-build.md'
+      - 'docs/ingame-switcher.md'
       - '.github/workflows/vortex-plus.yml'
   workflow_dispatch:
     inputs:

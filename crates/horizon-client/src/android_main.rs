@@ -58,6 +58,10 @@ mod exit_reports;
 mod gallery;
 #[path = "android/native_ime.rs"]
 mod native_ime;
+// The skin painter's canvas: pure pixels and the vanilla part layout, shared by the builder
+// that draws it (the Control Hub's Build tab) and the wardrobe it saves into.
+#[path = "android/skin_paint.rs"]
+pub(crate) mod skin_paint;
 #[path = "android/performance.rs"]
 mod performance;
 #[path = "android/platform.rs"]

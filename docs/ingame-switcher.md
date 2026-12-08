@@ -80,3 +80,31 @@ The page lists six clients for Minecraft 26.3 — Feather Client, RK Client, Lun
 Client, Vortex+ Extras and Sodium / Iris — and says which of them also run on Android. Vortex+
 bundles none of them: **Get** on a card opens that project's own page. The back arrow at the top
 left of the page returns to Play rather than to Settings.
+
+## Building a skin inside the game
+
+The Control Hub's **Accounts & Skins** tab paints skins, next to the account list. Nothing is
+downloaded and no website is involved: the canvas is the 64×64 PNG the wardrobe already stores,
+so a skin built here and a skin imported from Files reach the game the same way, through
+`<private_home>/wardrobe` and the `horizon-appearance.json` handoff the launcher writes before
+every launch.
+
+| Step | What it does |
+| --- | --- |
+| **Build a skin here** | Opens the painter under the switcher. |
+| A base (*Blank*, *Skin*, *Cloth*, *Shirt*) | Fills whole parts at once, so a first skin is one tap rather than 4096. |
+| The part grid | Twelve vanilla part faces — head (four sides), body (front, back), arms and legs. One sheet pixel is `SKIN_CELL` dp; a tap paints under the finger. |
+| Twelve paints, *Brush / Eraser / Fill*, `1 / 2 / 4 px` | Paint, clear (transparent, never black), or flood one part's face. |
+| *Name* | Android's own keyboard; kept to 24 characters. |
+| *Stamp name* | Draws the name across the chest in a 3×5 glyph, in ink or white whichever reads. |
+| *From PNG* | The same Files picker, but the PNG opens on the canvas to paint over instead of becoming the look at once. |
+| *Save & wear* | Writes the skin into the gallery under the player the switcher shows, and selects it: the next launch wears it. |
+
+The painter's head preview is the same 8×8 face the switcher's rows draw. A 64×32 skin imported
+here is laid out first the way the game lays it out (`process_legacy_skin`), so painting happens
+on the pixels that are actually drawn.
+
+Files: `crates/horizon-client/src/android/skin_paint.rs` (canvas, parts, glyphs),
+`crates/horizon-client/src/touch_ui.rs` (`skin_builder_rects`, the tab's painter),
+`crates/horizon-client/src/game/android_input.rs` (the actions, the name field, the import),
+`ingame_switcher::save_built_skin` (gallery + selection).

@@ -1754,6 +1754,110 @@ impl Game<'_> {
                 InGameMenuAction::ImportSwitcherSkin => {
                     self.switcher_import_skin();
                 }
+                InGameMenuAction::ToggleSkinBuilder => {
+                    // A fresh canvas, not the launcher's current look: the first tap on a base
+                    // does more than any default would.
+                    if self.pad.touch_ui.switcher.builder.is_some() {
+                        self.pad.touch_ui.switcher.builder = None;
+                        self.pad.touch_ui.switcher.builder_note.clear();
+                    } else {
+                        self.pad.touch_ui.switcher.builder =
+                            Some(crate::android::skin_paint::Canvas::default());
+                        self.pad.touch_ui.switcher.builder_note =
+                            "Pick a base, then paint. Save writes it to your gallery.".to_owned();
+                    }
+                }
+                InGameMenuAction::SkinBuildClose => {
+                    self.pad.touch_ui.switcher.builder = None;
+                    self.pad.touch_ui.switcher.builder_note.clear();
+                }
+                InGameMenuAction::SkinBuildBase(i) => {
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        canvas.base(i as usize);
+                    }
+                }
+                InGameMenuAction::SkinBuildColor(i) => {
+                    use crate::android::skin_paint::{PALETTE, Tool};
+                    if let (Some(canvas), Some((_, color))) = (
+                        self.pad.touch_ui.switcher.builder.as_mut(),
+                        PALETTE.get(i),
+                    ) {
+                        canvas.color = *color;
+                        if canvas.tool == Tool::Eraser {
+                            canvas.tool = Tool::Brush;
+                        }
+                    }
+                }
+                InGameMenuAction::SkinBuildTool => {
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        canvas.tool = canvas.tool.cycle();
+                    }
+                }
+                InGameMenuAction::SkinBuildBrush => {
+                    use crate::android::skin_paint::BRUSHES;
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        let next = BRUSHES
+                            .iter()
+                            .position(|b| *b == canvas.brush)
+                            .map(|i| BRUSHES[(i + 1) % BRUSHES.len()])
+                            .unwrap_or(1);
+                        canvas.brush = next;
+                    }
+                }
+                InGameMenuAction::SkinBuildPart(i) => {
+                    // The tap's own sheet pixel comes from the hit test, which left it here.
+                    if let (Some(canvas), Some((x, y))) = (
+                        self.pad.touch_ui.switcher.builder.as_mut(),
+                        self.pad.touch_ui.take_skin_build_point(),
+                    ) {
+                        canvas.paint_at(x, y, i as usize);
+                    }
+                }
+                InGameMenuAction::SkinBuildStamp => {
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        canvas.stamp_name();
+                        self.pad.touch_ui.switcher.builder_note =
+                            "Name stamped across the chest.".to_owned();
+                    }
+                }
+                InGameMenuAction::SkinBuildName => {
+                    let typed = self
+                        .pad
+                        .touch_ui
+                        .switcher
+                        .builder
+                        .as_ref()
+                        .map(|c| c.name.clone())
+                        .unwrap_or_default();
+                    self.pad.skin_builder_typing = true;
+                    crate::platform::show(&typed);
+                }
+                InGameMenuAction::SkinBuildImport => {
+                    // The same picker as "+ Import a skin": the PNG it lands is opened on the
+                    // canvas so it can be painted over, then saved as a new gallery entry.
+                    self.pad.skin_builder_importing = true;
+                    self.switcher_import_skin();
+                }
+                InGameMenuAction::SkinBuildSave => {
+                    let dir = horizon_client::ingame_switcher::launcher_dir();
+                    let note = match self.pad.touch_ui.switcher.builder.as_ref() {
+                        None => "Open the builder first.".to_owned(),
+                        Some(canvas) => {
+                            match horizon_client::ingame_switcher::save_built_skin(&dir, canvas) {
+                                Ok(note) => {
+                                    if let Some(canvas) =
+                                        self.pad.touch_ui.switcher.builder.as_mut()
+                                    {
+                                        canvas.dirty = false;
+                                    }
+                                    note
+                                }
+                                Err(error) => error,
+                            }
+                        }
+                    };
+                    self.pad.touch_ui.switcher.builder_note = note;
+                }
             }
             return Ok(true);
         }
@@ -2019,6 +2123,28 @@ impl Game<'_> {
             ));
         }
         for out in crate::platform::poll() {
+            // The builder's name field: the canvas' title and the chest label's source.
+            if self.pad.skin_builder_typing {
+                if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                    match &out {
+                        Output::Text(t) => canvas.name.push_str(t),
+                        Output::Backspace => {
+                            canvas.name.pop();
+                        }
+                        Output::Enter | Output::Close => {
+                            self.pad.skin_builder_typing = false;
+                            canvas.name = crate::android::skin_paint::clean_name(&canvas.name);
+                            self.pad.touch_ui.switcher.builder_note =
+                                "Name kept. Stamp it on the chest when the paint is done.".to_owned();
+                            crate::platform::hide();
+                        }
+                        Output::Key(_) => {}
+                    }
+                    canvas.name = canvas.name.chars().take(24).collect();
+                    continue;
+                }
+                self.pad.skin_builder_typing = false;
+            }
             if self.pad.touch.editor.is_some() {
                 let captured = match &out {
                     Output::Text(t) => self.pad.touch.capture_custom_text(t),
@@ -2632,6 +2758,32 @@ impl Game<'_> {
         }
     }
 
+    /// The newest skin in the gallery, opened on the builder's canvas: an imported PNG becomes
+    /// something to paint on rather than the whole look straight away.
+    fn skin_builder_open_newest(&mut self, root: &std::path::Path) {
+        use crate::skins::library::{Kind, Library};
+        let note = (|| -> std::result::Result<String, String> {
+            let library = Library::load(root)?;
+            let entry = library
+                .entries
+                .iter()
+                .filter(|e| e.kind == Kind::Skin)
+                .max_by(|a, b| a.id.cmp(&b.id))
+                .cloned()
+                .ok_or("No skin landed in the gallery. Try again.")?;
+            let path = Library::image(root, &entry.id)?;
+            let bytes = std::fs::read(path).map_err(|_| "Could not read the imported skin.")?;
+            let mut canvas = crate::android::skin_paint::Canvas::from_png(&bytes)?;
+            canvas.name = entry.title.clone();
+            self.pad.touch_ui.switcher.builder = Some(canvas);
+            Ok(format!("'{}' opened on the canvas. Paint it, then save.", entry.title))
+        })();
+        self.pad.touch_ui.switcher.builder_note = match note {
+            Ok(note) => note,
+            Err(error) => error,
+        };
+    }
+
     /// The import landed: the gallery's newest skin is selected for the player who plays, so
     /// the launcher hands it to the next game. Other imports (packs, a file) are left alone.
     pub(super) fn switcher_skin_imported(&mut self) {
@@ -2642,6 +2794,11 @@ impl Game<'_> {
         use crate::skins::library::{Kind, Library};
         let dir = horizon_client::ingame_switcher::launcher_dir();
         let root = horizon_client::ingame_switcher::wardrobe_dir(&dir);
+        // The builder's "From PNG" opens whatever landed on its canvas, so it can be painted
+        // over; saving from there writes it back as a gallery entry of its own.
+        if std::mem::take(&mut self.pad.skin_builder_importing) {
+            return self.skin_builder_open_newest(&root);
+        }
         let note = (|| -> std::result::Result<String, String> {
             let mut library = Library::load(&root)?;
             let entry = library

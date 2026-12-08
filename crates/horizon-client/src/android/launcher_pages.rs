@@ -864,6 +864,10 @@ fn draw_setting_card(
         ui.rounded(x + 1.0, y + 12.0, 3.0, (h - 24.0).max(12.0), 1.5, my3_accent());
     }
 
+    if let Some(action) = right_control.action() {
+        targets.push((row, action));
+    }
+
     let text_max = (w - 236.0).max(90.0);
     let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max);
     ui.text(
@@ -895,7 +899,9 @@ fn draw_setting_card(
         SettingControl::Button(label, action, accent) => {
             let bw = 176.0f32.min(w * 0.44);
             let rect = [x + w - bw - 14.0, y + (h - 38.0) * 0.5, bw, 38.0];
-            list_targets.push((rect, action));
+            // The whole row answers a tap and takes the D-pad focus: a 74 dp target instead of
+            // the 38 dp button, so pressing "In-game Clients" anywhere opens the page it names.
+            list_targets.push((row, action));
             button(ui, targets, rect, label, action, accent);
         }
         SettingControl::TextField {
@@ -918,6 +924,9 @@ fn draw_setting_card(
                 active,
             );
             list_targets.push((rect, action));
+            // Tapping the row's title opens the keyboard on the field, like tapping the field.
+            list_targets.push((row, action));
+            targets.push((row, action));
             if let Some(c) = ui.clip_rect(rect) {
                 targets.push((c, action));
             }
@@ -948,6 +957,7 @@ fn draw_setting_card(
                 my3_accent(),
                 &fitted_v,
             );
+            list_targets.push((row, plus_action));
             list_targets.push((minus_rect, minus_action));
             list_targets.push((plus_rect, plus_action));
             button(ui, targets, minus_rect, "-", minus_action, false);
@@ -1001,6 +1011,7 @@ fn draw_setting_card(
             if let Some(c) = ui.clip_rect(right_half) {
                 targets.push((c, plus_action));
             }
+            list_targets.push((row, plus_action));
             list_targets.push((left_half, minus_action));
             list_targets.push((right_half, plus_action));
             list_targets.push((minus_rect, minus_action));
@@ -1029,6 +1040,22 @@ enum SettingControl<'a> {
         minus_action: Action,
         plus_action: Action,
     },
+}
+
+impl SettingControl<'_> {
+    /// The action a tap anywhere on the row runs. Toggles keep theirs on the switch, and a
+    /// stepper/slider on its arrows, so a row drag or a stray tap never flips a setting.
+    fn action(&self) -> Option<Action> {
+        match self {
+            SettingControl::Button(_, action, _) | SettingControl::TextField { action, .. } => {
+                Some(*action)
+            }
+            SettingControl::SectionHeader(..)
+            | SettingControl::Toggle(..)
+            | SettingControl::Stepper(..)
+            | SettingControl::Slider { .. } => None,
+        }
+    }
 }
 
 fn page_icon(page: Page) -> Icon {
@@ -2265,6 +2292,7 @@ impl Launcher {
             Page::ControlsStudio,
             Page::Shaders,
             Page::Installed,
+            Page::Clients,
             Page::Replays,
             Page::Skins,
             Page::Settings,
@@ -2288,6 +2316,7 @@ impl Launcher {
                 Page::Packs => "Packs",
                 Page::ControlsStudio => "Studio",
                 Page::Installed => "Installs",
+                Page::Clients => "Clients",
                 Page::Settings => "Settings",
                 other => other.name(),
             }
@@ -12963,6 +12992,7 @@ impl Launcher {
                 crate::updater::check_manual_in_background();
             }
             Some(Action::OpenClients) => {
+                self.catalog.clients_return_page = self.catalog.page;
                 self.catalog.page = Page::Clients;
                 self.catalog.scroll = 0.0;
                 self.anim.trigger_page_transition();
@@ -14489,8 +14519,10 @@ impl Launcher {
         use crate::vortex_launcher_kit::clients;
         ui.icon(Icon::ArrowLeft, content_x, 15.0, 18.0, my3_text());
         ui.text(Face::Medium, 13.5, content_x + 24.0, 15.0, my3_text(), "Back");
-        self.targets
-            .push(([content_x, 8.0, 76.0, 30.0], Action::Page(Page::Play)));
+        self.targets.push((
+            [content_x, 8.0, 76.0, 30.0],
+            Action::Page(self.catalog.clients_return_page),
+        ));
         ui.text(Face::SemiBold, 20.0, content_x + 92.0, 12.0, my3_text(), "Clients");
         let subtitle = format!(
             "Built for Minecraft {}  •  {} of {} also run on Android",

@@ -1124,6 +1124,8 @@ pub struct Catalog {
     /// Where the theme shelf goes back to. It is reached from more than one page, so each
     /// remembers its own.
     pub theme_shelf_return_page: Page,
+    /// Where the Clients page sends Back: whatever page opened it (Settings, or the rail).
+    pub clients_return_page: Page,
     pub skin_online_query: String,
     pub skin_online_return_page: Page,
     pub music_fetched_initial: bool,
@@ -1245,6 +1247,7 @@ impl Catalog {
             music_status: String::new(),
             music_return_page: Page::Play,
             theme_shelf_return_page: Page::Settings,
+            clients_return_page: Page::Settings,
             skin_online_query: String::new(),
             skin_online_return_page: Page::Play,
             music_fetched_initial: false,

@@ -56,7 +56,7 @@ pub struct Panel {
     /// Scroll offset in pixels.
     pub scroll: f32,
     /// The skin being built on the Build tab (`None` until it is opened).
-    pub builder: Option<crate::android::skin_paint::Canvas>,
+    pub builder: Option<crate::skin_paint::Canvas>,
     /// What the builder's own line says: the last save, or what stopped it.
     pub builder_note: String,
 }
@@ -67,14 +67,14 @@ pub struct Panel {
 /// The gallery is the same one the launcher's Skins page and the `+ Import Skin PNG` button use:
 /// one library, one selection per player key, one `horizon-appearance.json` handoff. A skin built
 /// here is therefore indistinguishable from an imported one.
-pub fn save_built_skin(dir: &Path, canvas: &crate::android::skin_paint::Canvas) -> Result<String, String> {
+pub fn save_built_skin(dir: &Path, canvas: &crate::skin_paint::Canvas) -> Result<String, String> {
     use crate::skins::library::{Kind, Library};
     let key = player_key(dir);
     if key.is_empty() {
         return Err("Sign in on the launcher first, so the skin has a player.".into());
     }
     let root = wardrobe_dir(dir);
-    let title = crate::android::skin_paint::clean_name(&canvas.name);
+    let title = crate::skin_paint::clean_name(&canvas.name);
     let png = canvas.png()?;
     let mut library = Library::load(&root)?;
     let id = library.import(&root, &title, Kind::Skin, &png)?;
@@ -370,7 +370,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(ACCOUNTS_FILE), r#"{"selected":"ms:abc"}"#).unwrap();
-        let mut canvas = crate::android::skin_paint::Canvas::default();
+        let mut canvas = crate::skin_paint::Canvas::default();
         canvas.base(1);
         canvas.name = "Vortex Test".into();
         canvas.stamp_name();
@@ -390,7 +390,7 @@ mod tests {
         // And the file it wrote is the sheet that was painted.
         let saved = std::fs::read(crate::skins::library::Library::image(&root, &entry.id).unwrap())
             .unwrap();
-        let canvas_read = crate::android::skin_paint::Canvas::from_png(&saved).unwrap();
+        let canvas_read = crate::skin_paint::Canvas::from_png(&saved).unwrap();
         assert_eq!(canvas_read.pixels, canvas.pixels);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -399,7 +399,7 @@ mod tests {
     fn a_built_skin_needs_a_player() {
         let dir = std::env::temp_dir().join(format!("vortex-built-none-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let canvas = crate::android::skin_paint::Canvas::default();
+        let canvas = crate::skin_paint::Canvas::default();
         assert!(save_built_skin(&dir, &canvas).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -52,13 +52,15 @@ class SkinBuilderTests(unittest.TestCase):
         self.assertIn("fn skin_builder_open_newest", game)
         # The name is typed on Android's keyboard and cleaned like every other name.
         self.assertIn("self.pad.skin_builder_typing = true;", game)
-        self.assertIn("crate::android::skin_paint::clean_name(&canvas.name)", game)
+        self.assertIn("crate::skin_paint::clean_name(&canvas.name)", game)
         self.assertIn("skin_builder_typing: bool", read("crates/horizon-client/src/game/pad.rs"))
 
-    def test_the_builder_module_is_reachable_from_the_android_crate(self):
-        main = read("crates/horizon-client/src/android_main.rs")
-        self.assertIn('#[path = "android/skin_paint.rs"]', main)
-        self.assertIn("pub(crate) mod skin_paint;", main)
+    def test_the_builder_module_is_shared_by_the_game_and_the_hub(self):
+        # One module in the library crate: the Control Hub's canvas and the game binary's save
+        # path must not grow two copies (the Android binary's own `android` module is separate).
+        self.assertIn("pub mod skin_paint;", read("crates/horizon-client/src/lib.rs"))
+        self.assertNotIn("android/skin_paint.rs", read("crates/horizon-client/src/android_main.rs"))
+        self.assertNotIn("crate::android::skin_paint", read("crates/horizon-client/src/touch_ui.rs"))
 
 
 if __name__ == "__main__":

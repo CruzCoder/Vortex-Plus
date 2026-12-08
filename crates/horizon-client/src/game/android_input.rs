@@ -1762,7 +1762,7 @@ impl Game<'_> {
                         self.pad.touch_ui.switcher.builder_note.clear();
                     } else {
                         self.pad.touch_ui.switcher.builder =
-                            Some(crate::android::skin_paint::Canvas::default());
+                            Some(crate::skin_paint::Canvas::default());
                         self.pad.touch_ui.switcher.builder_note =
                             "Pick a base, then paint. Save writes it to your gallery.".to_owned();
                     }
@@ -1777,7 +1777,7 @@ impl Game<'_> {
                     }
                 }
                 InGameMenuAction::SkinBuildColor(i) => {
-                    use crate::android::skin_paint::{PALETTE, Tool};
+                    use crate::skin_paint::{PALETTE, Tool};
                     if let (Some(canvas), Some((_, color))) = (
                         self.pad.touch_ui.switcher.builder.as_mut(),
                         PALETTE.get(i),
@@ -1794,7 +1794,7 @@ impl Game<'_> {
                     }
                 }
                 InGameMenuAction::SkinBuildBrush => {
-                    use crate::android::skin_paint::BRUSHES;
+                    use crate::skin_paint::BRUSHES;
                     if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
                         let next = BRUSHES
                             .iter()
@@ -2133,7 +2133,7 @@ impl Game<'_> {
                         }
                         Output::Enter | Output::Close => {
                             self.pad.skin_builder_typing = false;
-                            canvas.name = crate::android::skin_paint::clean_name(&canvas.name);
+                            canvas.name = crate::skin_paint::clean_name(&canvas.name);
                             self.pad.touch_ui.switcher.builder_note =
                                 "Name kept. Stamp it on the chest when the paint is done.".to_owned();
                             crate::platform::hide();
@@ -2773,7 +2773,7 @@ impl Game<'_> {
                 .ok_or("No skin landed in the gallery. Try again.")?;
             let path = Library::image(root, &entry.id)?;
             let bytes = std::fs::read(path).map_err(|_| "Could not read the imported skin.")?;
-            let mut canvas = crate::android::skin_paint::Canvas::from_png(&bytes)?;
+            let mut canvas = crate::skin_paint::Canvas::from_png(&bytes)?;
             canvas.name = entry.title.clone();
             self.pad.touch_ui.switcher.builder = Some(canvas);
             Ok(format!("'{}' opened on the canvas. Paint it, then save.", entry.title))

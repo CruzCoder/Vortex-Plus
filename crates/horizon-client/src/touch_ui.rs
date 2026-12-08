@@ -2117,7 +2117,7 @@ pub fn skin_builder_rects(x: f32, w: f32, y: f32) -> Option<SkinBuildRects> {
     let x0 = x;
     let row_y = |sheet_y: u32| y + 22.0 + sheet_y as f32 * c;
     let mut cells = [[0.0; 4]; 12];
-    for (i, part) in crate::android::skin_paint::PARTS.iter().enumerate() {
+    for (i, part) in crate::skin_paint::PARTS.iter().enumerate() {
         let [gx, gy, gw, gh] = part.cell;
         cells[i] = [
             x0 + gx as f32 * c,
@@ -2171,7 +2171,7 @@ pub fn skin_builder_rects(x: f32, w: f32, y: f32) -> Option<SkinBuildRects> {
 pub fn skin_builder_hit(rects: &SkinBuildRects, p: [f32; 2]) -> Option<(u8, u32, u32)> {
     for (i, r) in rects.cells.iter().enumerate() {
         if p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3] {
-            let part = crate::android::skin_paint::PARTS[i];
+            let part = crate::skin_paint::PARTS[i];
             let sx = part.sheet[0] as f32 + (p[0] - r[0]) / r[2] * part.sheet[2] as f32;
             let sy = part.sheet[1] as f32 + (p[1] - r[1]) / r[3] * part.sheet[3] as f32;
             return Some((i as u8, sx as u32, sy as u32));
@@ -6814,7 +6814,7 @@ impl TouchUi {
 
                     // The parts: a tapped pixel is painted in the brush colour, or cleared by
                     // the eraser; the fill tool floods the area the tap started in.
-                    for (i, part) in crate::android::skin_paint::PARTS.iter().enumerate() {
+                    for (i, part) in crate::skin_paint::PARTS.iter().enumerate() {
                         let r = rects.cells[i];
                         ui.rounded(r[0], r[1], r[2], r[3], 2.0, card_bg);
                         let [sx, sy, sw, sh] = part.sheet;
@@ -6851,9 +6851,9 @@ impl TouchUi {
                     }
 
                     // The paints the palette offers, the chosen one ringed.
-                    for (i, (_, c)) in crate::android::skin_paint::PALETTE.iter().enumerate() {
+                    for (i, (_, c)) in crate::skin_paint::PALETTE.iter().enumerate() {
                         let r = rects.palette[i];
-                        let chosen = canvas.color == *c && canvas.tool != crate::android::skin_paint::Tool::Eraser;
+                        let chosen = canvas.color == *c && canvas.tool != crate::skin_paint::Tool::Eraser;
                         ui.rounded(r[0], r[1], r[2], r[3], 6.0, rgba(c[0], c[1], c[2], 255));
                         ui.border(
                             r[0],

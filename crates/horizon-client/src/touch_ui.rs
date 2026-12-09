@@ -7028,7 +7028,7 @@ impl TouchUi {
                         muted_c,
                         kind,
                     );
-                    let state = horizon_client::client_catalog::clients::client_transfer_state();
+                    let state = crate::client_catalog::clients::client_transfer_state();
                     let busy = state.0 > 0 && state.1 > 0;
                     let btn_w = 58.0_f32.min(r[2] * 0.3);
                     let btn = [r[0] + r[2] - btn_w - 8.0, r[1] + 10.0, btn_w, 26.0];

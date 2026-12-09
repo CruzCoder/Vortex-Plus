@@ -137,7 +137,8 @@ class ClientsPageTests(unittest.TestCase):
 
         # In game the same tap starts the transfer, and the row shows its progress.
         ui = (ROOT / "crates/horizon-client/src/touch_ui.rs").read_text()
-        self.assertIn('horizon_client::client_catalog::clients::client_transfer_state()', ui)
+        # lib crate: `crate::`, never `horizon_client::` (that only resolves in the bin crate).
+        self.assertIn('crate::client_catalog::clients::client_transfer_state()', ui)
         game = (ROOT / "crates/horizon-client/src/game/android_input.rs").read_text()
         self.assertIn("crate::updater::download_client_apk(", game)
 

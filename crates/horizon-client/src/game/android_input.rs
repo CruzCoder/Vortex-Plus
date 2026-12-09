@@ -1772,33 +1772,41 @@ impl Game<'_> {
                     self.pad.touch_ui.switcher.builder_note.clear();
                 }
                 InGameMenuAction::OpenClientBuild(index) => {
-                    // The client's own page, not a download of ours: the browser (or Play Store)
-                    // installs it, and the launcher starts the game with it afterwards.
+                    // A tap downloads the build straight into the launcher, from the project's
+                    // own release page: no browser detour, no mirror of ours. When the project
+                    // publishes no APK (the Play Store or its own site has it), that page opens.
                     let client = horizon_client::client_catalog::clients::rows_where(Some(true))
                         .nth(index as usize)
                         .map(|(_, client)| client);
-                    match client {
-                        Some(client)
-                            if crate::updater::open_client_build(client.name, client.url) =>
-                        {
-                            self.pad.touch_ui.switcher.note = format!(
-                                "{}: download it from {}, then start the game from Vortex+'s launcher.",
-                                client.name, client.url
-                            );
-                            self.system_message(horizon_client::text::Text::literal(format!(
-                                "Vortex+: opening {} — install it, then play from the launcher.",
-                                client.name
-                            )));
-                        }
-                        Some(client) => {
-                            self.pad.touch_ui.switcher.note =
-                                format!("Could not open {}. Try its page in a browser.", client.url);
-                        }
+                    let Some(client) = client else {
+                        self.pad.touch_ui.switcher.note =
+                            "That client is no longer in the list.".to_owned();
+                        return Ok(true);
+                    };
+                    let note = match crate::updater::client_apk_source(client.name) {
+                        Some(repo) => match crate::updater::client_release_apk(repo) {
+                            Ok((_tag, url, size)) => {
+                                let name = url.rsplit('/').next().unwrap_or("client.apk").to_owned();
+                                match crate::updater::download_client_apk(&url, &name) {
+                                    Ok(_) => format!(
+                                        "Downloading {} ({:.1} MB). Install it from the launcher's Clients page when it finishes.",
+                                        client.name,
+                                        size as f32 / 1_048_576.0
+                                    ),
+                                    Err(error) => error,
+                                }
+                            }
+                            Err(error) => format!("{error} Opening its page instead: {}", client.url),
+                        },
                         None => {
-                            self.pad.touch_ui.switcher.note =
-                                "That client is no longer in the list.".to_owned();
+                            crate::updater::open_client_build(client.name, client.url);
+                            format!("{} installs from its own page: {}.", client.name, client.url)
                         }
-                    }
+                    };
+                    self.pad.touch_ui.switcher.note = note.clone();
+                    self.system_message(horizon_client::text::Text::literal(format!(
+                        "Vortex+: {note}"
+                    )));
                 }
                 InGameMenuAction::SkinBuildBase(i) => {
                     if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {

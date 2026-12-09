@@ -56,6 +56,10 @@ static CHECKING: AtomicBool = AtomicBool::new(false);
 static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
 static AUTO_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK_UP_TO_DATE: AtomicBool = AtomicBool::new(false);
+/// The APK most recently downloaded for a client, waiting for the installer.
+static CLIENT_APK: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// `(done, total)` bytes of the client download in flight; `total == 0` when idle.
+static CLIENT_TRANSFER: Mutex<(u64, u64)> = Mutex::new((0, 0));
 
 struct PreferIpv4Resolver;
 impl ureq::Resolver for PreferIpv4Resolver {
@@ -349,6 +353,185 @@ fn score_apk_for_abis_and_pkg(asset_name: &str, abis: &[String], is_debug_pkg: b
         }
     }
     0
+}
+
+/// The published APK for `name`'s project, whichever release is current — the newest asset
+/// that fits this phone, with no "is it newer than what I have" filter: a player adding a
+/// client wants the build, not an upgrade from a version this app happens to know.
+pub fn client_release_apk(repo: &str) -> Result<(String, String, u64), String> {
+    let abis = device_abis();
+    let agent = ureq::AgentBuilder::new()
+        .resolver(PreferIpv4Resolver)
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(15))
+        .build();
+    let url = format!("https://api.github.com/repos/{repo}/releases");
+    let val: Value = agent
+        .get(&url)
+        .set("User-Agent", "VortexPlus-Android/ClientDownload")
+        .set("Accept", "application/vnd.github.v3+json")
+        .call()
+        .map_err(|e| format!("Could not reach {repo}'s releases: {e}"))?
+        .into_json()
+        .map_err(|e| format!("{repo}'s release list is not JSON: {e}"))?;
+    let releases = val.as_array().ok_or("The release list was empty.")?;
+    for release in releases {
+        if release["draft"].as_bool() == Some(true) {
+            continue;
+        }
+        let tag = release["tag_name"].as_str().unwrap_or("").trim();
+        let Some(assets) = release["assets"].as_array() else {
+            continue;
+        };
+        let mut best: Option<(u32, &str, u64)> = None;
+        for asset in assets {
+            let name = asset["name"].as_str().unwrap_or("");
+            let score = score_apk_for_abis(name, &abis);
+            let size = asset["size"].as_u64().unwrap_or(0);
+            if score > best.map_or(0, |(s, _, _)| s) {
+                best = Some((score, name, size));
+            }
+        }
+        if let Some((_, asset_name, size)) = best {
+            let url = format!("https://github.com/{repo}/releases/download/{tag}/{asset_name}");
+            return Ok((tag.to_owned(), url, size));
+        }
+    }
+    Err(format!("{repo} has no Android APK published yet."))
+}
+
+/// The GitHub repository whose releases carry `name`'s APK, when the client publishes one on
+/// GitHub. A client whose builds live only on its own site or the Play Store has no entry here.
+pub fn client_apk_source(name: &str) -> Option<&'static str> {
+    match name {
+        "Amethyst Android" => Some("AngelAuraMC/Amethyst-Android"),
+        "Zalith Launcher 2" => Some("ZalithLauncher/ZalithLauncher2"),
+        "Fold Craft Launcher" => Some("FCL-Team/FoldCraftLauncher"),
+        // RK Client's page is a GitHub profile, not a release repo; Flarial, Atlas and Phoenix
+        // ship through the Play Store or their own site, which the sheet's links open.
+        _ => None,
+    }
+}
+
+/// Downloads an APK into the app's private storage and returns its path. The bytes come from
+/// the project's own release page over https; the file is only ever offered to Android's
+/// package installer (the player confirms), never run or repacked.
+pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String> {
+    if !url.starts_with("https://github.com/") {
+        return Err("Only a GitHub release URL can be downloaded.".into());
+    }
+    let safe: String = file_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    // The same private home the game uses for its saves: app-private on Android, so no other
+    // app can read the download, and the installer reaches it only through the read grant.
+    let dir = horizon_client_render::logging::private_home().join("client-downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the download folder: {e}"))?;
+    let path = dir.join(if safe.is_empty() { "client.apk".to_owned() } else { safe });
+    std::thread::Builder::new()
+        .name("ClientDownload".into())
+        .spawn(move || {
+            let result = (|| -> Result<(), String> {
+                let body = ureq::AgentBuilder::new()
+                    .resolver(PreferIpv4Resolver)
+                    .timeout_connect(Duration::from_secs(15))
+                    .timeout_read(Duration::from_secs(120))
+                    .build()
+                    .get(&url)
+                    .set("User-Agent", "VortexPlus-Android/ClientDownload")
+                    .call()
+                    .map_err(|e| format!("The download failed: {e}"))?;
+                let total = body
+                    .header("Content-Length")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let part = path.with_extension("apk.part");
+                let mut file = std::fs::File::create(&part)
+                    .map_err(|e| format!("Could not write the APK: {e}"))?;
+                let mut reader = body.into_reader();
+                let mut buffer = vec![0u8; 64 * 1024];
+                let mut done = 0u64;
+                set_transfer(done, total);
+                loop {
+                    use std::io::{Read, Write};
+                    let read = reader.read(&mut buffer).map_err(|e| format!("Transfer broke: {e}"))?;
+                    if read == 0 {
+                        break;
+                    }
+                    file.write_all(&buffer[..read]).map_err(|e| format!("Could not write the APK: {e}"))?;
+                    done += read as u64;
+                    set_transfer(done, total.max(done));
+                }
+                file.flush().map_err(|e| format!("Could not finish the APK: {e}"))?;
+                drop(file);
+                // An APK is a zip: the first bytes are its signature, not HTML or a redirect.
+                let head = std::fs::read(&part).map_err(|e| format!("Could not read the APK: {e}"))?;
+                if head.len() < 22 || &head[..2] != b"PK" {
+                    let _ = std::fs::remove_file(&part);
+                    return Err("What arrived is not an APK. Try the project's page instead.".into());
+                }
+                std::fs::rename(&part, &path).map_err(|e| format!("Could not keep the APK: {e}"))?;
+                Ok(())
+            })();
+            match result {
+                Ok(()) => {
+                    *CLIENT_APK.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+                    log::info!("Client APK ready at {}", path.display());
+                }
+                Err(error) => {
+                    log::warn!("Client APK download failed: {error}");
+                    *CLIENT_APK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+            }
+            set_transfer(0, 0);
+        })
+        .map_err(|e| format!("Could not start the download: {e}"))?;
+    Ok(path)
+}
+
+/// The last client APK that finished downloading, for the installer.
+pub fn client_apk_ready() -> Option<PathBuf> {
+    CLIENT_APK.lock().ok().and_then(|slot| slot.clone())
+}
+
+fn set_transfer(done: u64, total: u64) {
+    if let Ok(mut slot) = CLIENT_TRANSFER.lock() {
+        *slot = (done, total);
+    }
+}
+
+/// `(bytes done, bytes total)` of the download in flight; `(0, 0)` when there is none.
+pub fn client_transfer_state() -> (u64, u64) {
+    CLIENT_TRANSFER.lock().map(|slot| *slot).unwrap_or((0, 0))
+}
+
+/// Hands a finished APK to Android's package installer. The player still confirms the install;
+/// this app never installs anything silently.
+pub fn install_client_apk(path: &Path) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let shown: Option<bool> = crate::platform::with_context(|env, activity| {
+            let path_str = env.new_string(path.to_string_lossy())?;
+            let cls = env.get_object_class(activity)?;
+            let val = env.call_static_method(
+                &cls,
+                "installApk",
+                "(Landroid/content/Context;Ljava/lang/String;)Z",
+                &[
+                    jni::objects::JValue::Object(activity),
+                    jni::objects::JValue::Object(&path_str.into()),
+                ],
+            )?;
+            Ok(val.z().unwrap_or(false))
+        });
+        shown.unwrap_or(false)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("Would install {}", path.display());
+        true
+    }
 }
 
 fn parse_github_release_json(

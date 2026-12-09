@@ -446,6 +446,10 @@ pub(super) enum Action {
     OpenClientLink(u8, u8),
     /// Closes the download sheet.
     CloseClientBuild,
+    /// Downloads that client's APK into the launcher (index in the catalogue).
+    DownloadClient(u8),
+    /// Hands the finished APK to Android's installer.
+    InstallClientApk,
     /// The theme shelf: open it, and one card on it.
     OpenThemeShelf,
     ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
@@ -1064,6 +1068,36 @@ impl SettingControl<'_> {
             | SettingControl::Slider { .. } => None,
         }
     }
+}
+
+/// Downloads one client's APK into the launcher's private storage. Returns the line the page
+/// shows under the list: the size on its way in, or why it could not start.
+fn download_client(client: &crate::vortex_launcher_kit::clients::Client) -> String {
+    let Some(repo) = crate::updater::client_apk_source(client.name) else {
+        // Nothing to download here: open the page that does have the build.
+        crate::updater::open_client_build(client.name, client.url);
+        return format!("{} installs from its own page: {}", client.name, client.url);
+    };
+    match crate::updater::client_release_apk(repo) {
+        Ok((_tag, url, size)) => {
+            let name = file_name_of(&url);
+            match crate::updater::download_client_apk(&url, &name) {
+                Ok(_) => format!(
+                    "Downloading {} ({:.1} MB) into the launcher…",
+                    client.name,
+                    size as f32 / 1_048_576.0
+                ),
+                Err(error) => error,
+            }
+        }
+        // Offline or rate limited: the project's own release page still opens.
+        Err(error) => format!("{error} Try the project's page instead: {}", client.url),
+    }
+}
+
+/// The file name a release URL ends in (`.../Vortex+For64Bit.apk`).
+fn file_name_of(url: &str) -> String {
+    url.rsplit('/').next().unwrap_or("client.apk").to_owned()
 }
 
 fn page_icon(page: Page) -> Icon {
@@ -13048,6 +13082,23 @@ impl Launcher {
                 self.catalog.client_build = None;
             }
             Some(Action::CloseClientBuild) => self.catalog.client_build = None,
+            Some(Action::DownloadClient(i)) => {
+                let Some(client) = crate::vortex_launcher_kit::clients::ALL.get(i as usize) else {
+                    return Ok(());
+                };
+                self.catalog.status = download_client(client).into();
+            }
+            Some(Action::InstallClientApk) => {
+                let ready = crate::updater::client_apk_ready();
+                self.catalog.status = match ready.as_ref() {
+                    Some(apk) if crate::updater::install_client_apk(apk) => {
+                        "Android's installer is open: confirm to install.".to_owned()
+                    }
+                    Some(_) => "Could not open the installer. The APK is in the launcher's files.".to_owned(),
+                    None => "Nothing downloaded yet.".to_owned(),
+                }
+                .into();
+            }
             Some(Action::OpenThemeShelf) => {
                 if self.catalog.page != Page::ThemeShelf {
                     self.catalog.theme_shelf_return_page = self.catalog.page;
@@ -14643,14 +14694,23 @@ impl Launcher {
                 format!("MC {} • Desktop", client.targets)
             };
             ui.text(Face::Regular, 9.0, text_x, y + 64.0, color::with_alpha(my3_muted(), 0.9), &tags);
-            // The card's own button: the builds sheet, where the download links are. A client
-            // with no Android build of its own says so instead of pretending.
-            let button = [content_x + content_w - 58.0, y + 30.0, 44.0, 24.0];
+            // The card's own button: download the client from inside the launcher, or — while it
+            // is running — the percentage it has reached. A desktop-only client has no APK of
+            // its own and says so instead of pretending.
+            let button = [content_x + content_w - 64.0, y + 30.0, 50.0, 24.0];
+            let running = crate::updater::client_transfer_state();
+            let downloading = running.0 > 0 && running.1 > 0;
+            let label = if !client.android {
+                "Info".to_owned()
+            } else if downloading {
+                format!("{:.0}%", (running.0 as f32 / running.1 as f32 * 100.0).clamp(0.0, 100.0))
+            } else {
+                "Download".to_owned()
+            };
             ui.rounded(button[0], button[1], button[2], button[3], 12.0,
                 if client.android { my3_accent() } else { my3_surface() });
-            ui.text_centered(Face::Medium, 9.0, button[0] + 22.0, button[1] + 7.0,
-                if client.android { my3_on_accent() } else { my3_muted() },
-                if client.android { "Get" } else { "Info" });
+            ui.text_centered(Face::Medium, 8.6, button[0] + 25.0, button[1] + 7.0,
+                if client.android { my3_on_accent() } else { my3_muted() }, &label);
             self.targets.push((button, Action::OpenClientBuild(index as u8)));
             self.targets.push((card, Action::OpenClientBuild(index as u8)));
             self.list_targets.push((card, Action::OpenClientBuild(index as u8)));
@@ -14672,10 +14732,17 @@ impl Launcher {
             return;
         };
         let build = crate::updater::client_builds(client.name);
+        let client_name = client.name;
         // A scrim over the page and the sheet centred on it, sized to the links it has.
         ui.fill(0.0, 0.0, ui.w, ui.h, color::with_alpha(0x000000, 0.55));
-        let rows = build.as_ref().map_or(0, |build| build.links.len());
-        let sheet_h = (108.0 + rows as f32 * 44.0).min(h - 40.0);
+        // The sheet is only as tall as what it has to show: a Download/Install row for an
+        // Android client, one row per link, and either way the Close button under them.
+        let sheet_h = match (&build, client.android) {
+            (Some(build), true) => 112.0 + 52.0 + build.links.len() as f32 * 40.0,
+            (Some(build), false) => 112.0 + build.links.len() as f32 * 40.0,
+            (None, _) => 192.0,
+        }
+        .min(h - 40.0);
         let sheet_w = content_w.min(420.0);
         let sx = content_x + (content_w - sheet_w) * 0.5;
         let sy = (h - sheet_h) * 0.5;
@@ -14698,27 +14765,82 @@ impl Launcher {
         ui.text(Face::Regular, 10.0, sx + 20.0, sy + 56.0,
             color::with_alpha(my3_muted(), 0.85),
             &ui.fit_text(Face::Regular, 10.0,
-                "Links open the project's own page: Vortex+ never hosts or repacks a client.",
+                "Every byte comes from the project's own release page: Vortex+ never repacks a client.",
                 sheet_w - 40.0));
 
+        // Download starts the APK transfer inside the launcher; once it is here the same row
+        // becomes Install, which hands it to Android's installer. A desktop-only client gets no
+        // such row: its own page is the only honest place to send a phone.
+        let ready = crate::updater::client_apk_ready();
         match &build {
-            Some(build) => {
+            Some(build) if client.android => {
+                let state = crate::updater::client_transfer_state();
+                let busy = state.0 > 0 && state.1 > 0;
+                let primary = [sx + 16.0, sy + 78.0, sheet_w - 32.0, 40.0];
+                let (label, note) = if let Some(apk) = ready.as_ref() {
+                    (format!("Install {client_name}"), format!("Downloaded: {}", apk.file_name().unwrap_or_default().to_string_lossy()))
+                } else if busy {
+                    (format!("Downloading… {:.0}%", (state.0 as f32 / state.1 as f32 * 100.0).clamp(0.0, 100.0)), format!("{:.1} of {:.1} MB", state.0 as f32 / 1_048_576.0, state.1 as f32 / 1_048_576.0))
+                } else if crate::updater::client_apk_source(client_name).is_some() {
+                    (
+                        format!("Download {client_name}"),
+                        "The APK for this phone, from the project's own release".to_owned(),
+                    )
+                } else {
+                    // No APK on GitHub: its own site or the Play Store has the build.
+                    (
+                        format!("Open {client_name}'s page"),
+                        "This one installs from its own site or the Play Store".to_owned(),
+                    )
+                };
+                ui.rounded(primary[0], primary[1], primary[2], primary[3], 12.0,
+                    if ready.is_some() { my3_accent() } else { my3_surface() });
+                ui.border(primary[0], primary[1], primary[2], primary[3], 12.0, my3_accent());
+                ui.text(Face::SemiBold, 11.5, primary[0] + 12.0, primary[1] + 8.0, my3_text(),
+                    &ui.fit_text(Face::SemiBold, 11.5, &label, primary[2] - 24.0));
+                ui.text(Face::Regular, 9.5, primary[0] + 12.0, primary[1] + 25.0,
+                    color::with_alpha(my3_muted(), 0.9),
+                    &ui.fit_text(Face::Regular, 9.5, &note, primary[2] - 24.0));
+                if ready.is_some() {
+                    self.targets.push((primary, Action::InstallClientApk));
+                    self.list_targets.push((primary, Action::InstallClientApk));
+                } else if busy {
+                    // While it runs the row is a progress bar, not a button that restarts it.
+                    let progress = (state.0 as f32 / state.1 as f32).clamp(0.0, 1.0);
+                    ui.rounded(primary[0] + 1.0, primary[1] + 38.0 - 4.0,
+                        (primary[2] - 2.0) * progress, 3.0, 1.5, my3_accent());
+                } else {
+                    self.targets.push((primary, Action::DownloadClient(index as u8)));
+                    self.list_targets.push((primary, Action::DownloadClient(index as u8)));
+                }
+                // The project's own page stays one tap away, under the primary row.
                 for (link, (label, url)) in build.links.iter().enumerate() {
-                    let row = [sx + 16.0, sy + 78.0 + link as f32 * 44.0, sheet_w - 32.0, 38.0];
-                    ui.rounded(row[0], row[1], row[2], row[3], 12.0, my3_surface());
-                    ui.border(row[0], row[1], row[2], row[3], 12.0, my3_card_border());
-                    ui.text(Face::Medium, 11.5, row[0] + 12.0, row[1] + 11.0, my3_text(),
-                        &ui.fit_text(Face::Medium, 11.5, label, row[2] - 70.0));
-                    ui.icon(Icon::ArrowRight, row[0] + row[2] - 26.0, row[1] + 12.0, 14.0, my3_accent());
+                    let row = [sx + 16.0, sy + 124.0 + link as f32 * 40.0, sheet_w - 32.0, 34.0];
+                    ui.rounded(row[0], row[1], row[2], row[3], 10.0, my3_surface());
+                    ui.text(Face::Medium, 10.5, row[0] + 12.0, row[1] + 9.0, my3_muted(),
+                        &ui.fit_text(Face::Medium, 10.5, label, row[2] - 40.0));
+                    ui.icon(Icon::ArrowRight, row[0] + row[2] - 24.0, row[1] + 10.0, 13.0, my3_accent());
+                    self.targets.push((row, Action::OpenClientLink(index as u8, link as u8)));
+                    self.list_targets.push((row, Action::OpenClientLink(index as u8, link as u8)));
+                }
+            }
+            _ => {
+                // Desktop-only: nothing to download on a phone, only the project's own links.
+                for (link, (label, url)) in build.iter().flat_map(|b| b.links.iter()).enumerate() {
+                    let row = [sx + 16.0, sy + 78.0 + link as f32 * 40.0, sheet_w - 32.0, 34.0];
+                    ui.rounded(row[0], row[1], row[2], row[3], 10.0, my3_surface());
+                    ui.text(Face::Medium, 10.5, row[0] + 12.0, row[1] + 9.0, my3_muted(),
+                        &ui.fit_text(Face::Medium, 10.5, label, row[2] - 40.0));
+                    ui.icon(Icon::ArrowRight, row[0] + row[2] - 24.0, row[1] + 10.0, 13.0, my3_accent());
                     self.targets.push((row, Action::OpenClientLink(index as u8, link as u8)));
                     self.list_targets.push((row, Action::OpenClientLink(index as u8, link as u8)));
                 }
             }
             None => {
                 let note = "No Android build: use the card's page for the desktop launcher.";
-                ui.text(Face::Regular, 10.5, sx + 20.0, sy + 84.0, my3_muted(),
+                ui.text(Face::Regular, 10.5, sx + 20.0, sy + 82.0, my3_muted(),
                     &ui.fit_text(Face::Regular, 10.5, note, sheet_w - 40.0));
-                let row = [sx + 16.0, sy + sheet_h - 52.0, sheet_w - 32.0, 38.0];
+                let row = [sx + 16.0, sy + 106.0, sheet_w - 32.0, 38.0];
                 ui.rounded(row[0], row[1], row[2], row[3], 12.0, my3_surface());
                 ui.text(Face::Medium, 11.5, row[0] + 12.0, row[1] + 11.0, my3_text(),
                     "Open the project's page");

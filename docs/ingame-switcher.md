@@ -94,13 +94,17 @@ NoRisk) still have cards, marked `Desktop` and `Info` instead of `Get`.
 Vortex+ never hosts, mirrors or repackages another team's client. What it does is open the one
 page that is always current, and this works from both places:
 
-- **Launcher** — a card's **Get** opens a sheet with that client's own builds: its release page,
-  its site, or its Play Store listing, labelled with this phone's ABI and the Android version the
-  project asks for. Every link is one `updater::client_builds` holds for the catalogue; a URL
-  from anywhere else is refused before it reaches Android.
+- **Launcher** — a card's **Download** fetches that client's APK *inside the launcher* into
+  `<private_home>/client-downloads`: the newest release asset for this phone's ABI, taken from
+  the project's own GitHub release. The button shows the live percentage while it runs, then
+  becomes **Install**, which hands the file to Android's package installer through a
+  read-only, unexported provider — the player still confirms the install in Android's own
+  dialog, and the app asks for no install permission. A project that publishes no APK on GitHub
+  (Phoenix, Flarial, Atlas, RK) keeps its own page one tap away and says so.
 - **In the game** — Control Hub → **Accounts & Skins** → **Get a client**, under the skin card:
-  one row per Android client with a **Download** button and the same links. After installing,
-  start the game from the Vortex+ launcher, which is where the client is picked up.
+  the same rows, and the same download. A tap starts the transfer; the row shows its progress,
+  and the launcher's Clients page finishes with **Install**. For the store-only projects the
+  tap opens their page instead.
 
 The launcher's own updater stays on a narrower path: `HorizonActivity.openUpdateUrl` accepts
 only `https://github.com/CruzCoder/Vortex-Plus/…` and its Pages mirror, and the manifest carries

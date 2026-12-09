@@ -102,8 +102,50 @@ class ClientsPageTests(unittest.TestCase):
         game = (ROOT / "crates/horizon-client/src/game/android_input.rs").read_text()
         self.assertIn("InGameMenuAction::OpenClientBuild(index) =>", game)
         self.assertIn("crate::updater::open_client_build(", game)
-        # The player is pointed at the launcher to play, not left guessing.
-        self.assertIn("then start the game from Vortex+'s launcher", game)
+        # The player is pointed at the launcher to finish the install, not left guessing.
+        self.assertIn("Install it from the launcher's Clients page", game)
+
+    def test_get_downloads_inside_the_launcher_and_hands_the_apk_to_android(self):
+        updater = (ROOT / "crates/horizon-client/src/android/updater.rs").read_text()
+        # A release lookup with no "is it newer" filter: a player adding a client wants the build.
+        release = updater.split("pub fn client_release_apk(", 1)[1].split("/// The GitHub repository", 1)[0]
+        self.assertIn('format!("https://api.github.com/repos/{repo}/releases")', release)
+        self.assertIn('releases/download/{tag}/{asset_name}', release)
+        self.assertNotIn("is_newer_version", release)
+        # The transfer writes into the app's own storage, accepts only this repo's pages, and
+        # refuses anything that is not a zip (an APK is one).
+        download = updater.split("pub fn download_client_apk(", 1)[1].split("/// The last client APK", 1)[0]
+        for check in ('join("client-downloads")', 'url.starts_with("https://github.com/")',
+                      '&head[..2] != b"PK"', "std::fs::rename"):
+            self.assertIn(check.rstrip('&'), download)
+        self.assertIn("pub fn install_client_apk", updater)
+        self.assertIn('"installApk"', updater)
+        # Only projects that publish APKs on GitHub can be downloaded; the rest fall back.
+        sources = updater.split("pub fn client_apk_source(", 1)[1].split("/// Downloads an APK", 1)[0]
+        for repo in ("AngelAuraMC/Amethyst-Android", "ZalithLauncher/ZalithLauncher2",
+                     "FCL-Team/FoldCraftLauncher"):
+            self.assertIn(repo, sources)
+
+        pages = PAGES.read_text()
+        self.assertIn('"Download".to_owned()', pages)
+        self.assertIn("Action::DownloadClient(index as u8)", pages)
+        self.assertIn("Action::InstallClientApk", pages)
+        self.assertIn('format!("Install {client_name}")', pages)
+
+        # In game the same tap starts the transfer, and the row shows its progress.
+        ui = (ROOT / "crates/horizon-client/src/touch_ui.rs").read_text()
+        self.assertIn("crate::updater::client_transfer_state()", ui)
+        game = (ROOT / "crates/horizon-client/src/game/android_input.rs").read_text()
+        self.assertIn("crate::updater::download_client_apk(", game)
+
+        manifest = (ROOT / "packaging/android/AndroidManifest.xml").read_text()
+        provider = (ROOT / "packaging/android/java/dev/horizon/android/ClientDownloadProvider.java").read_text()
+        activity = (ROOT / "packaging/android/java/dev/horizon/android/HorizonActivity.java").read_text()
+        # Still no install permission: the system dialog is the gate.
+        self.assertNotIn("REQUEST_INSTALL_PACKAGES", manifest)
+        self.assertIn("ClientDownloadProvider", manifest)
+        self.assertIn("static boolean installApk(", activity)
+        self.assertIn("FLAG_GRANT_READ_URI_PERMISSION", activity)
 
     def test_back_returns_where_the_clients_page_was_opened(self):
         self.assertIn("pub clients_return_page: Page,", CATALOG.read_text())

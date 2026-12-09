@@ -7028,11 +7028,25 @@ impl TouchUi {
                         muted_c,
                         kind,
                     );
+                    let state = crate::updater::client_transfer_state();
+                    let busy = state.0 > 0 && state.1 > 0;
                     let btn_w = 58.0_f32.min(r[2] * 0.3);
                     let btn = [r[0] + r[2] - btn_w - 8.0, r[1] + 10.0, btn_w, 26.0];
                     ui.rounded(btn[0], btn[1], btn[2], btn[3], 8.0, accent);
                     ui.border(btn[0], btn[1], btn[2], btn[3], 8.0, accent_hi);
-                    ui.centered_fit(Face::SemiBold, 8.8, btn, accent_fg, "Download");
+                    // The same tap downloads it into the launcher; while it runs, the row shows
+                    // how far it has got instead of pretending it can be started again.
+                    let label = if busy {
+                        format!("{:.0}%", (state.0 as f32 / state.1 as f32 * 100.0).clamp(0.0, 100.0))
+                    } else {
+                        "Download".to_owned()
+                    };
+                    ui.centered_fit(Face::SemiBold, 8.8, btn, accent_fg, &label);
+                    if busy {
+                        ui.rounded(r[0] + 1.0, r[1] + r[3] - 3.0,
+                            (r[2] - 2.0) * (state.0 as f32 / state.1 as f32).clamp(0.0, 1.0),
+                            2.0, 1.0, accent_hi);
+                    }
                 }
             }
             9 => {

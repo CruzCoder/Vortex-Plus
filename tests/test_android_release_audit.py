@@ -115,10 +115,16 @@ class ReleaseAuditTests(unittest.TestCase):
         pages_sync = (root / 'tools/build_pages_site.py').read_text(encoding='utf-8')
 
         self.assertNotIn('REQUEST_INSTALL_PACKAGES', manifest)
+        # Downloads are handed to the system installer through one narrow, read-only provider
+        # (no install permission: the player confirms in Android's own dialog).
+        self.assertIn('dev.horizon.android.ClientDownloadProvider', manifest)
+        self.assertIn('android:exported="false"', manifest)
         self.assertNotIn('ApkUpdateProvider', manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/ApkUpdateProvider.java').exists())
         self.assertNotIn('ACTION_MANAGE_UNKNOWN_APP_SOURCES', activity)
-        self.assertNotIn('application/vnd.android.package-archive', activity)
+        # The installer intent is the only place the APK MIME type may appear.
+        self.assertEqual(activity.count('application/vnd.android.package-archive'), 2)
+        self.assertIn('public static boolean installApk(', activity)
         self.assertIn("versionName '1.2.0'", gradle)
         self.assertIn('publish-release:', workflow)
         self.assertIn('gh release create v1.2.0', workflow)

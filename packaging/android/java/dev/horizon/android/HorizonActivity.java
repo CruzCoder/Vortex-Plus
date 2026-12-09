@@ -741,6 +741,48 @@ public final class HorizonActivity extends android.app.NativeActivity {
         }
     }
 
+    /**
+     * Hands a downloaded client APK to the package installer. The player confirms the install in
+     * Android's own dialog: this app never installs anything silently, and it asks for no
+     * REQUEST_INSTALL_PACKAGES permission, so whatever happens next is the system's decision.
+     *
+     * <p>The file comes from {@link ClientDownloadProvider}, read-only and not exported, so the
+     * installer is the only app that ever sees these bytes.
+     */
+    public static boolean installApk(android.content.Context context, String path) {
+        if (context == null || path == null) return false;
+        java.io.File file = new java.io.File(path.trim());
+        try {
+            if (!file.isFile() || file.length() < 1024) return false;
+            if (!file.getCanonicalPath().contains("/client-downloads/")) return false;
+            if (!file.getName().endsWith(".apk")) return false;
+            android.net.Uri uri = new android.net.Uri.Builder()
+                    .scheme("content")
+                    .authority(context.getPackageName() + ClientDownloadProvider.AUTHORITY_SUFFIX)
+                    .appendPath(file.getName())
+                    .build();
+            android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Throwable error) {
+            android.util.Log.w("HorizonActivity", "Failed to hand the APK to the installer", error);
+            try {
+                // Nothing can install it here: at least let the player open the file themselves.
+                android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                view.setDataAndType(android.net.Uri.fromFile(file),
+                        "application/vnd.android.package-archive");
+                view.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(view);
+                return true;
+            } catch (Throwable fallback) {
+                return false;
+            }
+        }
+    }
+
     public static boolean openUpdateUrl(android.content.Context context, String url) {
         if (context == null || url == null) return false;
         String trimmed = url.trim();

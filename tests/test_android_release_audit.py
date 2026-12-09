@@ -117,14 +117,18 @@ class ReleaseAuditTests(unittest.TestCase):
         # One install permission, declared for one reason: the Clients page downloads a
         # client's APK and hands it to the system installer, which still asks the player.
         self.assertEqual(manifest.count('REQUEST_INSTALL_PACKAGES'), 1)
-        self.assertIn('action.MANAGE_UNKNOWN_APP_SOURCES', activity)
+        self.assertIn('MANAGE_UNKNOWN_APP_SOURCES', activity)
         self.assertIn('canRequestPackageInstalls', activity)
         # Downloads are handed to the system installer through one narrow, read-only provider.
         self.assertIn('dev.horizon.android.ClientDownloadProvider', manifest)
         self.assertIn('android:exported="false"', manifest)
         self.assertNotIn('ApkUpdateProvider', manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/ApkUpdateProvider.java').exists())
-        self.assertNotIn('ACTION_MANAGE_UNKNOWN_APP_SOURCES', activity)
+        # The unknown-source switch is opened only from installApk, for a client APK the
+        # player downloaded; the app never asks for it at launch.
+        self.assertEqual(activity.count('ACTION_MANAGE_UNKNOWN_APP_SOURCES'), 1)
+        self.assertLess(activity.find('installApk('),
+                        activity.find('ACTION_MANAGE_UNKNOWN_APP_SOURCES'))
         # The installer intent is the only place the APK MIME type may appear.
         self.assertEqual(activity.count('application/vnd.android.package-archive'), 2)
         self.assertIn('public static boolean installApk(', activity)

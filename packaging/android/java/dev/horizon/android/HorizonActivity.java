@@ -742,9 +742,9 @@ public final class HorizonActivity extends android.app.NativeActivity {
     }
 
     /**
-     * Hands a downloaded client APK to the package installer. The player confirms the install in
-     * Android's own dialog: this app never installs anything silently, and it asks for no
-     * REQUEST_INSTALL_PACKAGES permission, so whatever happens next is the system's decision.
+     * Hands a downloaded client APK to the package installer, the only use of this app's
+     * REQUEST_INSTALL_PACKAGES permission. Nothing is installed silently: Android's own dialog
+     * asks the player, and Android's "Install unknown apps" switch decides whether it may.
      *
      * <p>The file comes from {@link ClientDownloadProvider}, read-only and not exported, so the
      * installer is the only app that ever sees these bytes.

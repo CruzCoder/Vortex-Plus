@@ -170,6 +170,35 @@ pub mod clients {
         ALL.iter().filter(|client| client.android).count()
     }
 
+    /// The GitHub repository whose releases carry this client's APK, when the project
+    /// publishes one there. Everything the downloader does goes through this: a client with
+    /// no entry has no APK on GitHub, and its own page or store listing is the way in.
+    pub fn apk_source(name: &str) -> Option<&'static str> {
+        match name {
+            "Amethyst Android" => Some("AngelAuraMC/Amethyst-Android"),
+            "Zalith Launcher 2" => Some("ZalithLauncher/ZalithLauncher2"),
+            "Fold Craft Launcher" => Some("FCL-Team/FoldCraftLauncher"),
+            _ => None,
+        }
+    }
+
+    /// How far the client download has got. It lives here, in the library crate, because
+    /// both halves of the launcher read it: the game's Control Hub draws the percentage while
+    /// the Android launcher writes it, and neither can see the other's module.
+    static TRANSFER: std::sync::Mutex<(u64, u64)> = std::sync::Mutex::new((0, 0));
+
+    /// Records progress; `(0, 0)` means nothing is downloading.
+    pub fn set_transfer(done: u64, total: u64) {
+        if let Ok(mut state) = TRANSFER.lock() {
+            *state = (done, total);
+        }
+    }
+
+    /// `(bytes done, bytes total)`; `(0, 0)` when no download is in flight.
+    pub fn client_transfer_state() -> (u64, u64) {
+        TRANSFER.lock().map(|state| *state).unwrap_or((0, 0))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -211,63 +240,27 @@ pub mod clients {
             assert!(rows.iter().all(|(i, client)| *i < ALL.len() && ALL[*i] == *client));
         }
 
-        /// The GitHub repository whose releases carry this client's APK, when the project
-        /// publishes one there. Everything the downloader does goes through this: a client with
-        /// no entry has no APK on GitHub, and its own page or store listing is the way in.
-        pub fn apk_source(name: &str) -> Option<&'static str> {
-            match name {
-                "Amethyst Android" => Some("AngelAuraMC/Amethyst-Android"),
-                "Zalith Launcher 2" => Some("ZalithLauncher/ZalithLauncher2"),
-                "Fold Craft Launcher" => Some("FCL-Team/FoldCraftLauncher"),
-                _ => None,
-            }
-        }
-
-        /// How far the client download has got. It lives here, in the library crate, because
-        /// both halves of the launcher read it: the game's Control Hub draws the percentage while
-        /// the Android launcher writes it, and neither can see the other's module.
-        static TRANSFER: std::sync::Mutex<(u64, u64)> = std::sync::Mutex::new((0, 0));
-
-        /// Records progress; `(0, 0)` means nothing is downloading.
-        pub fn set_transfer(done: u64, total: u64) {
-            if let Ok(mut state) = TRANSFER.lock() {
-                *state = (done, total);
-            }
-        }
-
-        /// `(bytes done, bytes total)`; `(0, 0)` when no download is in flight.
-        pub fn client_transfer_state() -> (u64, u64) {
-            TRANSFER.lock().map(|state| *state).unwrap_or((0, 0))
-        }
-
-        #[cfg(test)]
-        mod apk_sources {
-            use super::*;
-
-            #[test]
-            fn only_android_clients_with_github_releases_have_a_source() {
-                for (_, client) in rows() {
-                    if let Some(repo) = apk_source(client.name) {
-                        // A download is only ever the project's own release page.
-                        assert!(client.android, "{} is not an Android client", client.name);
-                        assert!(repo.contains('/') && !repo.starts_with("http"), "{}", client.name);
-                    }
+        #[test]
+        fn only_android_clients_with_github_releases_have_an_apk_source() {
+            for (_, client) in rows() {
+                if let Some(repo) = apk_source(client.name) {
+                    // A download is only ever the project's own release page.
+                    assert!(client.android, "{} is not an Android client", client.name);
+                    assert!(repo.contains('/') && !repo.starts_with("http"), "{}", client.name);
                 }
-                assert_eq!(apk_source("Amethyst Android"), Some("AngelAuraMC/Amethyst-Android"));
-                // A desktop-only client never resolves to an APK download.
-                assert_eq!(apk_source("Lunar Client"), None);
             }
+            assert_eq!(apk_source("Amethyst Android"), Some("AngelAuraMC/Amethyst-Android"));
+            // A desktop-only client never resolves to an APK download.
+            assert_eq!(apk_source("Lunar Client"), None);
+        }
 
-            #[test]
-            fn a_download_starts_idle_and_reports_what_it_is_told() {
-                // A fresh state is idle, and idle is exactly `(0, 0)`.
-                let (done, total) = client_transfer_state();
-                assert!(total == 0 || done <= total);
-                set_transfer(1024, 4096);
-                assert_eq!(client_transfer_state(), (1024, 4096));
-                set_transfer(0, 0);
-                assert_eq!(client_transfer_state(), (0, 0));
-            }
+        #[test]
+        fn a_download_reports_the_progress_it_is_given() {
+            set_transfer(1024, 4096);
+            assert_eq!(client_transfer_state(), (1024, 4096));
+            // Idle is `(0, 0)`: the launcher draws a percentage only while it is downloading.
+            set_transfer(0, 0);
+            assert_eq!(client_transfer_state(), (0, 0));
         }
     }
 }

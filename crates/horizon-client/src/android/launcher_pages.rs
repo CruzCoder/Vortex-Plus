@@ -84,6 +84,8 @@ fn my3_muted() -> u32 {
 const BRAND_W: f32 = 178.0;
 /// Width of a section pill in the right-hand dock.
 const DOCK_W: f32 = 150.0;
+/// The Winter Event's snowfall seed: one flurry, the same on every phone and every launch.
+const SNOW_SEED: u64 = 0x5749_4E54_4552_2026;
 
 pub(crate) struct AnimState {
     pub last_tick: std::time::Instant,
@@ -117,6 +119,18 @@ pub(crate) struct AnimState {
     pub switches: std::collections::HashMap<String, f32>,
     pub scene_offset: [f32; 2],
     pub scene_shift: f32,
+    /// Seconds the music page has been open, for its cards' entrance. Reset when it opens.
+    pub music_age: f32,
+    /// A free-running clock the page's breathing glow reads; it never resets.
+    pub music_clock: f32,
+    /// The Winter Event's snowfall: seeded once, stepped only while the event is on.
+    pub snow: Option<horizon_client::launcher_fx::Snow>,
+    /// The last screen size the scene was drawn at, so the snow can be seeded to it.
+    pub scene_size: [f32; 2],
+    /// The last frame's delta, clamped, for effects that step outside `step` (the snow).
+    pub last_tick_dt: f32,
+    /// Whether the snow is falling: a page with weather is never a static page.
+    pub snow_on: bool,
 }
 
 impl Default for AnimState {
@@ -149,6 +163,12 @@ impl Default for AnimState {
             switches: std::collections::HashMap::new(),
             scene_offset: [0.0; 2],
             scene_shift: 0.0,
+            music_age: 0.0,
+            music_clock: 0.0,
+            snow: None,
+            scene_size: [0.0, 0.0],
+            last_tick_dt: 0.0,
+            snow_on: false,
         }
     }
 }
@@ -170,6 +190,7 @@ impl AnimState {
             .as_secs_f32()
             .clamp(0.001, 0.08);
         self.last_tick = now;
+        self.last_tick_dt = raw_dt;
         self.target_nav_y = target_nav_y;
 
         if horizon_client::ui_theme::motion::reduced_motion() {
@@ -240,6 +261,12 @@ impl AnimState {
             self.section_expand[i] += (target - self.section_expand[i]) * (dt * 14.0).min(1.0);
         }
         self.shimmer_phase = (self.shimmer_phase + dt * 0.95) % 1.0;
+        self.music_clock += dt;
+        if page == Page::Music {
+            self.music_age += dt;
+        } else {
+            self.music_age = 0.0;
+        }
     }
 
     /// Raises the status toast for `text` and keeps it up for four seconds.
@@ -303,6 +330,8 @@ impl AnimState {
             || self.theme_pulse < 0.99
             || self.section_expand.iter().any(|v| *v > 0.01 && *v < 0.99)
             || self.switches.values().any(|v| *v > 0.005 && *v < 0.995)
+            // Falling snow redraws the page every frame; a still field does not.
+            || (self.snow_on && !horizon_client::ui_theme::motion::reduced_motion())
     }
 }
 
@@ -587,6 +616,10 @@ pub(super) enum Action {
     FovDelta(f32),
     // Animation & Diagnostics Modal actions
     ToggleLauncherAnimations,
+    /// The launcher's own click sound (the "bubble"), on or off.
+    ToggleClickSound,
+    /// Winter Event: snow over the launcher. Off puts everything back as it was.
+    ToggleWinterEvent,
     ToggleGameAnimations,
     ToggleGestureControls,
     ToggleShaderCompatibility,
@@ -1775,6 +1808,12 @@ impl Launcher {
 
     /// The launcher and control editor share the selected live background or theme background.
     fn draw_scene_background(&mut self, ui: &mut Ui, w: f32, full_h: f32) {
+        self.anim.scene_size = [w, full_h];
+        // The Winter Event's field follows the screen it falls over; a rotation rebinds it.
+        self.anim
+            .snow
+            .get_or_insert_with(|| horizon_client::launcher_fx::Snow::new(w, full_h, SNOW_SEED))
+            .resize(w, full_h);
         if !self.catalog.config.use_wallpaper_background {
             let theme = horizon_client::ui_theme::active_theme();
             ui.draw_theme_background(0.0, 0.0, w, full_h, &theme);
@@ -2057,7 +2096,42 @@ impl Launcher {
             let veil_a = (42.0 * self.catalog.config.theme.ui_opacity.clamp(0.10, 1.0)).round() as u8;
             ui.fill(0.0, 0.0, w, full_h, color::hex(0x10111d, veil_a));
         }
+    }
 
+    /// The Winter Event's snow, drawn over whatever background is on and under the pages, so
+    /// every page gets the same weather. Off draws nothing at all: the launcher is then exactly
+    /// the launcher it was before the event.
+    fn draw_winter_snow(&mut self, ui: &mut Ui, w: f32, full_h: f32) {
+        self.anim.snow_on = self.catalog.config.winter_event;
+        if !self.catalog.config.winter_event {
+            return;
+        }
+        // Motion off (or the saver on) holds the flakes still: the weather stays, it just stops.
+        let moving = !horizon_client::ui_theme::motion::reduced_motion();
+        let snow = self
+            .anim
+            .snow
+            .get_or_insert_with(|| horizon_client::launcher_fx::Snow::new(w, full_h, SNOW_SEED));
+        snow.resize(w, full_h);
+        snow.on = true;
+        if moving {
+            let dt = self.anim.last_tick_dt;
+            snow.step(dt);
+        }
+        let ([fx, fy, fw, fh], frost) = horizon_client::launcher_fx::Snow::frost(w, full_h);
+        ui.fill(fx, fy, fw, fh, frost);
+        for flake in &snow.flakes {
+            let x = snow.draw_x(flake);
+            let color = if moving {
+                horizon_client::launcher_fx::Snow::flake_color(flake)
+            } else {
+                // Still: a touch fainter, so a held frame does not look like a dirty screen.
+                let a = (((color >> 24) & 0xFF) as f32 * 0.8) as u32;
+                (a << 24) | (color & 0x00FF_FFFF)
+            };
+            ui.rounded(x - flake.size * 0.5, flake.y - flake.size * 0.5,
+                flake.size, flake.size, flake.size * 0.5, color);
+        }
     }
 
     /// Draws one launcher frame with the renderer lent out (see `draw_pages`).
@@ -2138,6 +2212,8 @@ impl Launcher {
         let h = full_h;
         ui.h = h;
         self.draw_scene_background(&mut ui, w, full_h);
+        // Weather sits above the background and under everything the player touches.
+        self.draw_winter_snow(&mut ui, w, full_h);
         let header_right = w - DOCK_W - 16.0;
         // The top row's four pills need this much line before the dock starts; narrower than
         // that they shorten (Music / Items / Theme) and Discord drops under the brand pill.
@@ -8792,7 +8868,7 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 14;
+                let count = 15;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
@@ -8834,7 +8910,7 @@ impl Launcher {
                 let vortex_summary = crate::vortex_page::summary(&crate::vortex_launcher_settings(
                     &self.catalog.config.game_home(&self.home),
                 ));
-                let rows: [(&str, &str, SettingControl<'_>); 16] = [
+                let rows: [(&str, &str, SettingControl<'_>); 17] = [
                     (
                         "Vortex Settings",
                         "Battery saver, health indicator, emotes and the armor HUD",
@@ -8857,6 +8933,11 @@ impl Launcher {
                             c.disable_launcher_animations,
                             Action::ToggleLauncherAnimations,
                         ),
+                    ),
+                    (
+                        "Click Sound",
+                        "A soft bubble when you press a button in the launcher. Off keeps the whole launcher silent",
+                        SettingControl::Toggle(c.click_sound, Action::ToggleClickSound),
                     ),
                     (
                         "Disable In-Game Animations",
@@ -8967,19 +9048,21 @@ impl Launcher {
                 };
                 let theme_cfg = self.catalog.config.theme.clone();
                 let resolved = theme_cfg.resolve();
+                // The Winter Event row is part of the page now; the extra 56 keeps the shelf's
+                // scroll range honest for both background shapes.
                 let total_h = if theme_cfg.background_mode == BackgroundMode::Gradient {
-                    812.0
+                    868.0
                 } else {
-                    702.0
+                    758.0
                 };
                 let extra_ime = if ime_top_dp.is_some() { 200.0 } else { 0.0 };
                 let max_scroll = (total_h + extra_ime - (list_bottom - list_top)).max(0.0);
                 if let Some(ime_y) = ime_top_dp {
                     let target_row_y = match self.catalog.editing {
-                        Some("theme_accent") => Some(list_top + 438.0),
-                        Some("theme_bg" | "theme_surface") => Some(list_top + 522.0),
+                        Some("theme_accent") => Some(list_top + 494.0),
+                        Some("theme_bg" | "theme_surface") => Some(list_top + 578.0),
                         Some("theme_grad_start" | "theme_grad_mid" | "theme_grad_end") => {
-                            Some(list_top + 650.0)
+                            Some(list_top + 706.0)
                         }
                         _ => None,
                     };
@@ -9149,6 +9232,29 @@ impl Launcher {
                     self.list_targets.push((wp_pick_r, Action::OpenWallpapers));
                 }
                 cy += 50.0;
+                // 2a. Winter Event: the one weather switch. On is snow over whatever background
+                // is below it; off is the launcher exactly as it was before the event.
+                if cy + 52.0 >= list_top && cy <= list_bottom {
+                    let winter = self.catalog.config.winter_event;
+                    ui.rounded(content_x, cy, content_w, 46.0, 12.0, my3_card_bg());
+                    ui.border(content_x, cy, content_w, 46.0, 12.0, my3_card_border());
+                    ui.rounded(content_x + 10.0, cy + 8.0, 30.0, 30.0, 15.0,
+                        color::with_alpha(0xF2FAFF, if winter { 0.30 } else { 0.10 }));
+                    ui.text(Face::SemiBold, 15.0, content_x + 16.0, cy + 14.0,
+                        if winter { 0xF2FAFF } else { my3_muted() }, "❄");
+                    ui.text(Face::Medium, 12.5, content_x + 50.0, cy + 8.0, my3_text(),
+                        "Winter Event");
+                    ui.text(Face::Regular, 10.5, content_x + 50.0, cy + 25.0, my3_muted(),
+                        &ui.fit_text(Face::Regular, 10.5,
+                            "Snow over the launcher. Off keeps it normal, with no snow at all",
+                            (content_w - 190.0).max(80.0)));
+                    let w_r = [content_x + content_w - 128.0, cy + 8.0, 118.0, 30.0];
+                    button(ui, &mut self.targets, w_r,
+                        if winter { "❄ On" } else { "❄ Off" },
+                        Action::ToggleWinterEvent, winter);
+                    self.list_targets.push((w_r, Action::ToggleWinterEvent));
+                }
+                cy += 56.0;
                 if cy + 44.0 >= list_top && cy <= list_bottom {
                     let fifth = (content_w - 24.0) / 5.0;
                     let theme_bg_active = !self.catalog.config.use_wallpaper_background;
@@ -10727,7 +10833,11 @@ impl Launcher {
                 horizon_client::settings::set_source_volumes(volumes);
                 audio
             });
-            audio.play_button_click();
+            // The player's own switch for the click sound. `auto` so a page's redraw is not a
+            // restarted note; every real press starts its own.
+            if self.catalog.config.click_sound {
+                audio.play_launcher_click();
+            }
         }
         let action = match action {
             Some(Action::ChooserHighlight(idx)) => self
@@ -12361,6 +12471,40 @@ impl Launcher {
                     "Reports are saved under Vortex+ > Reports.".into()
                 };
             }
+            Some(Action::ToggleClickSound) => {
+                self.catalog.config.click_sound = !self.catalog.config.click_sound;
+                self.mark_config_dirty();
+                self.catalog.status = if self.catalog.config.click_sound {
+                    "Click sound on: buttons make the bubble again."
+                } else {
+                    "Click sound off: the launcher stays silent."
+                }
+                .into();
+                // Play it once when turning it on, so the choice is audible immediately.
+                if self.catalog.config.click_sound
+                    && let Some(audio) = self.audio.as_mut()
+                {
+                    audio.play_launcher_click();
+                }
+            }
+            Some(Action::ToggleWinterEvent) => {
+                self.catalog.config.winter_event = !self.catalog.config.winter_event;
+                if self.catalog.config.winter_event {
+                    self.anim.snow = Some(horizon_client::launcher_fx::Snow::new(
+                        self.anim.scene_size[0].max(320.0),
+                        self.anim.scene_size[1].max(480.0),
+                        SNOW_SEED,
+                    ));
+                }
+                // Off leaves the field where it is, so turning it back on resumes the same fall.
+                self.mark_config_dirty();
+                self.catalog.status = if self.catalog.config.winter_event {
+                    "❄ Winter Event on: snow over the launcher."
+                } else {
+                    "❄ Winter Event off: the launcher is back to normal."
+                }
+                .into();
+            }
             Some(Action::ToggleLauncherAnimations) => {
                 self.catalog.config.disable_launcher_animations =
                     !self.catalog.config.disable_launcher_animations;
@@ -13143,6 +13287,10 @@ impl Launcher {
                 if !self.catalog.music_fetched_initial {
                     self.catalog.search_music(&self.home);
                 }
+                // The cards rise in again each time the page opens: the animation says "this is
+                // the music page", so it has to play on arrival, not once per app launch.
+                self.anim.music_age = 0.0;
+                self.anim.trigger_page_transition();
             }
             Some(Action::CloseMusic) => {
                 self.catalog.music_save_modal = None;
@@ -15238,6 +15386,8 @@ impl Launcher {
             buffering: snap.buffering,
             downloads,
             scroll: self.catalog.music_scroll,
+            opened_for: self.anim.music_age,
+            clock: self.anim.music_clock,
         };
         // The page is drawn only above the keyboard, so the Ask/Search field it opens stays
         // visible while it is typed into.

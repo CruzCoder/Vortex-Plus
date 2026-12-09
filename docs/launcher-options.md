@@ -63,7 +63,8 @@ Grouped exactly as the page draws them:
 
 - **Top rows** — *Vortex Settings* (opens the Vortex Settings page: battery saver, health
   indicator, emotes, armor HUD), *In-game Clients* (the Clients page), *Launcher UI scale (Phone
-  DPI)*, *Disable Launcher Animations*, *Disable In-Game Animations*, *Gesture Control* (hide the
+  DPI)*, *Disable Launcher Animations*, *Click Sound* (the soft "bubble" every launcher button
+  makes; off silences the whole launcher), *Disable In-Game Animations*, *Gesture Control* (hide the
   touch HUD and play by touching the world), *Mobile Shader Compatibility*, *Enable Discord Rich
   Presence*.
 - **Profiles, worker threads & storage** — *Active game profile* (each profile isolates worlds,
@@ -74,8 +75,11 @@ Grouped exactly as the page draws them:
 - **Theme & background** — listed only, unchanged: accent colour + background summary, five
   background sources (*Solid*, *Gradient*, *Horizon*, *Nightly*, *Custom GIF*), *UI Opacity*,
   preset themes, custom accent hex, custom solid background/card hex, gradient direction and its
-  three stops, *Reset Default*. See section 4 for the full theme map — this document does not
-  change any of it.
+  three stops, *Reset Default*, and **❄ Winter Event** (*On* / *Off*): on, snow falls over the
+  launcher's background and fades out as it reaches the foot; off, the launcher keeps no snow at
+  all and looks exactly as it did before the event. The switch is remembered, and with launcher
+  animations turned off the snow stays where it is instead of falling. See section 4 for the full
+  theme map — this document does not change any of it.
 - **System** — app language/theme rows as the page draws them.
 
 ### 2.3 Theme Customization
@@ -162,7 +166,9 @@ Opened from the floating menu button in game. The tabs, left to right in the sid
 6. **Record** — the screen recorder (needs `RECORD_AUDIO`/media-projection grants it asks for).
 7. **Replay** — replays: play, delete, render.
 8. **Overlay** — HUD overlays and their positions.
-9. **Music** — the internet music stage: playlists, search, downloads.
+9. **Music** — the internet music stage: a now-playing card that breathes while a track plays,
+   the seek bar and transport under it, and the shelf of songs whose cards rise in once each
+   time the page opens. Playlists, search and downloads are the same as before.
 10. **Vortex+ Extras** — the launcher's own in-game mods (HUD, keystrokes, FPS, waypoints, …),
     each with its own settings page.
 11. **Accounts & Skins** — the Vortex In Game Switcher: the launcher's accounts and offline

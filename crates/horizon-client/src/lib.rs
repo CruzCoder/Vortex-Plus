@@ -11,6 +11,9 @@ pub mod breathing;
 pub mod skin_head;
 /// The in-game clients the launcher's Clients page and the Control Hub both list.
 pub mod client_catalog;
+/// Launcher effects that are pure math: the Winter Event's snowfall and the music page's
+/// easing. Shared by the desktop launcher and the Android page, tested without a renderer.
+pub mod launcher_fx;
 /// Skin painter used by the Control Hub's builder: pure pixels and the vanilla part layout, so
 /// the hub and the game draw and save one sheet. No launcher code in here: the gate's on the
 /// library crate, which the game binary and the desktop client both compile.

@@ -137,6 +137,14 @@ pub struct Config {
     /// current default scene, so a later pick by the player is never overridden again.
     #[serde(default)]
     pub wallpaper_default_v2: bool,
+    /// Launcher click sound: the little "bubble" a button makes. On unless the player turns it
+    /// off; it is the launcher's own sound, separate from the game's UI sounds.
+    #[serde(default = "default_true")]
+    pub click_sound: bool,
+    /// Winter Event: snow over the launcher's background and a frosty tint on the page. Off by
+    /// default, and turning it off puts the launcher back exactly as it was.
+    #[serde(default)]
+    pub winter_event: bool,
 }
 
 /// The folder a browser project lands in, for the install view and the receipt.

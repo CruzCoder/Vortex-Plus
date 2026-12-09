@@ -217,6 +217,10 @@ pub mod music {
         pub downloads: usize,
         /// The scrolling offset of the shelf, in dp, clamped by [`music::max_scroll`].
         pub scroll: f32,
+        /// Seconds the page has been on screen: the cards rise in on it, once.
+        pub opened_for: f32,
+        /// Seconds of the now-playing breathing glow, so a paused track still looks alive.
+        pub clock: f32,
     }
 
     /// Height reserved for the header, the stage and the control bar; the shelf gets the rest.
@@ -486,21 +490,36 @@ pub mod music {
         ui.centered_fit(Face::Medium, 12.0, [bx, by, bw, bh], skin.on_accent, "Search");
 
         // ---- the stage: album glow, the track, the seek ----
+        // The stage breathes while a track plays, so "now playing" is legible from across a desk
+        // without a progress bar moving. The glow is the accent, never a picture of ours.
         let top = shelf_top(h);
         if h >= 520.0 {
-            let stage = [pad, HEADER, w - pad * 2.0, 140.0];
-            ui.rounded(stage[0], stage[1], stage[2], stage[3], 20.0, color::with_alpha(skin.accent, 0.12));
-            ui.rounded(stage[0] + 14.0, stage[1] + 18.0, 104.0, 104.0, 16.0, skin.card_high);
-            if !view.now_title.is_empty() {
-                art(ui.raw(), view.now_title, stage[0] + 14.0, stage[1] + 18.0, 104.0);
+            let breath = horizon_client::launcher_fx::now_playing_pulse(view.clock);
+            let glow = if view.playing {
+                color::with_alpha(skin.accent, 0.10 + 0.10 * breath)
             } else {
-                ui.icon(Icon::Music, stage[0] + 54.0, stage[1] + 58.0, 24.0, skin.accent);
+                color::with_alpha(skin.accent, 0.10)
+            };
+            let stage = [pad, HEADER, w - pad * 2.0, 148.0];
+            ui.rounded(stage[0], stage[1], stage[2], stage[3], 22.0, glow);
+            ui.border(stage[0], stage[1], stage[2], stage[3], 22.0,
+                color::with_alpha(skin.accent, 0.22));
+            // The artwork plate lifts by half a dp on the breath: a still page that is alive.
+            let lift = if view.playing { breath * 1.5 } else { 0.0 };
+            ui.rounded(stage[0] + 14.0, stage[1] + 19.0 - lift, 106.0, 106.0, 18.0, skin.card_high);
+            if !view.now_title.is_empty() {
+                art(ui.raw(), view.now_title, stage[0] + 16.0, stage[1] + 20.0 - lift, 102.0);
+            } else {
+                ui.icon(Icon::Music, stage[0] + 55.0, stage[1] + 59.0, 26.0, skin.accent);
             }
-            let text_x = stage[0] + 134.0;
-            let text_w = (stage[2] - 150.0).max(80.0);
+            // A small "NOW PLAYING" rule above the title: the page says what the stage is.
+            ui.text(Face::Medium, 9.5, stage[0] + 136.0, stage[1] + 12.0,
+                color::with_alpha(skin.muted, 0.85), "NOW PLAYING");
+            let text_x = stage[0] + 136.0;
+            let text_w = (stage[2] - 152.0).max(80.0);
             let title = if view.now_title.is_empty() { "Nothing playing" } else { view.now_title };
             let title = ui.fit_text(Face::SemiBold, 17.0, title, text_w);
-            ui.text(Face::SemiBold, 17.0, text_x, stage[1] + 24.0, skin.text, &title);
+            ui.text(Face::SemiBold, 18.0, text_x, stage[1] + 28.0, skin.text, &title);
             let sub = if view.buffering {
                 "Buffering…".to_owned()
             } else if view.now_artist.is_empty() {
@@ -509,13 +528,13 @@ pub mod music {
                 view.now_artist.to_owned()
             };
             let sub = ui.fit_text(Face::Regular, 11.5, &sub, text_w);
-            ui.text(Face::Regular, 11.5, text_x, stage[1] + 46.0, skin.muted, &sub);
+            ui.text(Face::Regular, 12.0, text_x, stage[1] + 52.0, skin.muted, &sub);
             let frac = if view.duration_ms > 0 {
                 (view.position_ms as f32 / view.duration_ms as f32).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-            let bar_y = stage[1] + 96.0;
+            let bar_y = stage[1] + 104.0;
             ui.rounded(text_x, bar_y, text_w, 5.0, 2.5, color::with_alpha(skin.text, 0.12));
             if frac > 0.0 {
                 ui.rounded(text_x, bar_y, (text_w * frac).max(5.0), 5.0, 2.5, skin.accent);
@@ -548,11 +567,16 @@ pub mod music {
                 y += CARD + GAP;
                 continue;
             }
-            let card = [pad, y, w - pad * 2.0, CARD];
+            // The cards rise in one after another when the page opens, then stay put: a page
+            // that keeps sliding while a player scrolls is a page that fights the finger.
+            let (rise, alpha) = horizon_client::launcher_fx::card_enter(
+                (view.opened_for - index as f32 * 0.045) / 0.30,
+            );
+            let card = [pad, y + rise, w - pad * 2.0, CARD];
             let fill = if row.playing {
-                color::with_alpha(skin.accent, 0.20)
+                color::with_alpha(skin.accent, 0.20 * alpha)
             } else {
-                color::with_alpha(skin.text, 0.05)
+                color::with_alpha(skin.text, 0.05 * alpha)
             };
             ui.rounded(card[0], card[1], card[2], card[3], 14.0, fill);
             ui.border(
@@ -572,7 +596,8 @@ pub mod music {
             let text_x = art_rect[0] + art_rect[2] + 12.0;
             let text_w = (card[2] - 56.0 - text_x + card[0]).max(70.0);
             let title = ui.fit_text(Face::Medium, 13.0, &row.title, text_w);
-            ui.text(Face::Medium, 13.0, text_x, card[1] + 13.0, skin.text, &title);
+            ui.text(Face::Medium, 13.0, text_x, card[1] + 13.0,
+                color::with_alpha(skin.text, alpha), &title);
             let meta = format!(
                 "{} · {}:{:02}{}",
                 row.artist,
@@ -581,14 +606,15 @@ pub mod music {
                 if row.downloaded { " · saved" } else { "" }
             );
             let meta = ui.fit_text(Face::Regular, 10.5, &meta, text_w);
-            ui.text(Face::Regular, 10.5, text_x, card[1] + 34.0, skin.muted, &meta);
+            ui.text(Face::Regular, 10.5, text_x, card[1] + 34.0,
+                color::with_alpha(skin.muted, alpha), &meta);
             // The two right-hand buttons, drawn where `hit` expects them.
             let btn_y = card[1] + (CARD - 30.0) * 0.5;
             let dl = [card[0] + card[2] - 84.0, btn_y, 30.0, 30.0];
             let sa = [card[0] + card[2] - 48.0, btn_y, 34.0, 30.0];
-            ui.rounded(dl[0], dl[1], dl[2], dl[3], 9.0, color::with_alpha(skin.text, 0.08));
+            ui.rounded(dl[0], dl[1], dl[2], dl[3], 9.0, color::with_alpha(skin.text, 0.08 * alpha));
             ui.icon(Icon::Download, dl[0] + 8.0, dl[1] + 8.0, 14.0, skin.accent);
-            ui.rounded(sa[0], sa[1], sa[2], sa[3], 9.0, color::with_alpha(skin.text, 0.08));
+            ui.rounded(sa[0], sa[1], sa[2], sa[3], 9.0, color::with_alpha(skin.text, 0.08 * alpha));
             ui.icon(Icon::Plus, sa[0] + 9.0, sa[1] + 8.0, 14.0, skin.text);
             let _ = index;
             y += CARD + GAP;
@@ -683,6 +709,8 @@ pub mod music {
                 buffering: false,
                 downloads: 0,
                 scroll: 0.0,
+                opened_for: 10.0,
+                clock: 0.0,
             }
         }
 

@@ -1371,6 +1371,20 @@ impl Audio {
             false,
         );
     }
+    /// The launcher's own click: a small, soft "bubble" rather than the game's click, so the
+    /// home screen sounds like itself and the two never mix in the ear. The player can turn it
+    /// off in Launcher Settings (`Config::click_sound`), which is why it is its own method.
+    pub fn play_launcher_click(&mut self) {
+        self.play_instance(
+            SoundInstance::for_ui(
+                "minecraft:block.amethyst_block.chime",
+                1.55,
+                0.22,
+                SoundEngine::unseeded(),
+            ),
+            false,
+        );
+    }
     /// `SoundPreviewHandler.preview`: a category volume slider moved to
     /// `volume` on the title screen's options.
     pub fn preview(&mut self, source: usize, volume: f32) {

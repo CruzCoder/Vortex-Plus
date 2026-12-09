@@ -2122,15 +2122,16 @@ impl Launcher {
         ui.fill(fx, fy, fw, fh, frost);
         for flake in &snow.flakes {
             let x = snow.draw_x(flake);
-            let color = if moving {
-                horizon_client::launcher_fx::Snow::flake_color(flake)
+            let flake_color = horizon_client::launcher_fx::Snow::flake_color(flake);
+            let paint = if moving {
+                flake_color
             } else {
                 // Still: a touch fainter, so a held frame does not look like a dirty screen.
-                let a = (((color >> 24) & 0xFF) as f32 * 0.8) as u32;
-                (a << 24) | (color & 0x00FF_FFFF)
+                let a = (((flake_color >> 24) & 0xFF) as f32 * 0.8) as u32;
+                (a << 24) | (flake_color & 0x00FF_FFFF)
             };
             ui.rounded(x - flake.size * 0.5, flake.y - flake.size * 0.5,
-                flake.size, flake.size, flake.size * 0.5, color);
+                flake.size, flake.size, flake.size * 0.5, paint);
         }
     }
 

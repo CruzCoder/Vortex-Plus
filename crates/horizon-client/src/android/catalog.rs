@@ -198,6 +198,8 @@ impl Default for Config {
             preset_edit_mode: String::new(),
             max_fps_unlocked_v2: true,
             max_fps_unlocked_v3: true,
+            click_sound: true,
+            winter_event: false,
             theme: horizon_client::ui_theme::LauncherThemeConfig::default(),
             use_wallpaper_background: true,
             scene_gyro_sensitivity: default_scene_gyro(),

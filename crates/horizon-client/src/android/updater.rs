@@ -57,7 +57,7 @@ static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
 static AUTO_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK_UP_TO_DATE: AtomicBool = AtomicBool::new(false);
 /// The APK most recently downloaded for a client, waiting for the installer.
-static CLIENT_APK: Mutex<Option<PathBuf>> = Mutex::new(None);
+static CLIENT_APK: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 
 struct PreferIpv4Resolver;
 impl ureq::Resolver for PreferIpv4Resolver {
@@ -400,8 +400,9 @@ pub fn client_release_apk(repo: &str) -> Result<(String, String, u64), String> {
 
 /// Downloads an APK into the app's private storage and returns its path. The bytes come from
 /// the project's own release page over https; the file is only ever offered to Android's
-/// package installer (the player confirms), never run or repacked.
-pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String> {
+/// package installer (the player confirms), never run or repacked. `client` is the catalogue
+/// name, so the finished file is handed back to that card and no other.
+pub fn download_client_apk(client: &str, url: &str, file_name: &str) -> Result<PathBuf, String> {
     if !url.starts_with("https://github.com/") {
         return Err("Only a GitHub release URL can be downloaded.".into());
     }
@@ -416,7 +417,7 @@ pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String
     let path = dir.join(if safe.is_empty() { "client.apk".to_owned() } else { safe });
     // The worker owns its copies: only `&str` reaches this function, and the caller keeps its
     // own `path` to hand back.
-    let (url, target) = (url.to_owned(), path.clone());
+    let (client, url, target) = (client.to_owned(), url.to_owned(), path.clone());
     std::thread::Builder::new()
         .name("ClientDownload".into())
         .spawn(move || {
@@ -465,7 +466,7 @@ pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String
             })();
             match result {
                 Ok(()) => {
-                    *CLIENT_APK.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+                    *CLIENT_APK.lock().unwrap_or_else(|e| e.into_inner()) = Some((client, path.clone()));
                     log::info!("Client APK ready at {}", path.display());
                 }
                 Err(error) => {
@@ -479,8 +480,10 @@ pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String
     Ok(path)
 }
 
-/// The last client APK that finished downloading, for the installer.
-pub fn client_apk_ready() -> Option<PathBuf> {
+/// The client whose APK finished downloading last, and where it is. The sheet only offers
+/// Install on the card that file belongs to: one client's build is never installed from
+/// another client's page.
+pub fn client_apk_ready() -> Option<(String, PathBuf)> {
     CLIENT_APK.lock().ok().and_then(|slot| slot.clone())
 }
 

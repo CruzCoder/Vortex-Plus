@@ -1787,7 +1787,7 @@ impl Game<'_> {
                         Some(repo) => match crate::updater::client_release_apk(repo) {
                             Ok((_tag, url, size)) => {
                                 let name = url.rsplit('/').next().unwrap_or("client.apk").to_owned();
-                                match crate::updater::download_client_apk(&url, &name) {
+                                match crate::updater::download_client_apk(client.name, &url, &name) {
                                     Ok(_) => format!(
                                         "Downloading {} ({:.1} MB). Install it from the launcher's Clients page when it finishes.",
                                         client.name,

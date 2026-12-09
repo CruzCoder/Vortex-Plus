@@ -448,8 +448,8 @@ pub(super) enum Action {
     CloseClientBuild,
     /// Downloads that client's APK into the launcher (index in the catalogue).
     DownloadClient(u8),
-    /// Hands the finished APK to Android's installer.
-    InstallClientApk,
+    /// Hands one client's finished APK (index in the catalogue) to Android's installer.
+    InstallClientApk(u8),
     /// The theme shelf: open it, and one card on it.
     OpenThemeShelf,
     ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
@@ -1081,7 +1081,7 @@ fn download_client(client: &crate::vortex_launcher_kit::clients::Client) -> Stri
     match crate::updater::client_release_apk(repo) {
         Ok((_tag, url, size)) => {
             let name = file_name_of(&url);
-            match crate::updater::download_client_apk(&url, &name) {
+            match crate::updater::download_client_apk(client.name, &url, &name) {
                 Ok(_) => format!(
                     "Downloading {} ({:.1} MB) into the launcher…",
                     client.name,
@@ -13088,14 +13088,21 @@ impl Launcher {
                 };
                 self.catalog.status = download_client(client).into();
             }
-            Some(Action::InstallClientApk) => {
-                let ready = crate::updater::client_apk_ready();
+            Some(Action::InstallClientApk(client)) => {
+                // Only the APK this card downloaded: never another client's build.
+                let name = crate::vortex_launcher_kit::clients::ALL
+                    .get(client as usize)
+                    .map(|client| client.name)
+                    .unwrap_or_default();
+                let ready = crate::updater::client_apk_ready()
+                    .filter(|(owner, _)| owner == name)
+                    .map(|(_, path)| path);
                 self.catalog.status = match ready.as_ref() {
                     Some(apk) if crate::updater::install_client_apk(apk) => {
-                        "Android's installer is open: confirm to install.".to_owned()
+                        format!("Android's installer is open: confirm to install {name}.")
                     }
                     Some(_) => "Could not open the installer. The APK is in the launcher's files.".to_owned(),
-                    None => "Nothing downloaded yet.".to_owned(),
+                    None => format!("{name} is not downloaded yet."),
                 }
                 .into();
             }
@@ -14771,7 +14778,9 @@ impl Launcher {
         // Download starts the APK transfer inside the launcher; once it is here the same row
         // becomes Install, which hands it to Android's installer. A desktop-only client gets no
         // such row: its own page is the only honest place to send a phone.
-        let ready = crate::updater::client_apk_ready();
+        let ready = crate::updater::client_apk_ready()
+            .filter(|(owner, _)| owner == client_name)
+            .map(|(_, path)| path);
         match &build {
             Some(build) if client.android => {
                 let state = horizon_client::client_catalog::clients::client_transfer_state();
@@ -14802,8 +14811,8 @@ impl Launcher {
                     color::with_alpha(my3_muted(), 0.9),
                     &ui.fit_text(Face::Regular, 9.5, &note, primary[2] - 24.0));
                 if ready.is_some() {
-                    self.targets.push((primary, Action::InstallClientApk));
-                    self.list_targets.push((primary, Action::InstallClientApk));
+                    self.targets.push((primary, Action::InstallClientApk(index as u8)));
+                    self.list_targets.push((primary, Action::InstallClientApk(index as u8)));
                 } else if busy {
                     // While it runs the row is a progress bar, not a button that restarts it.
                     let progress = (state.0 as f32 / state.1 as f32).clamp(0.0, 1.0);

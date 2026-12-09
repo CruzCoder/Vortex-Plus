@@ -119,6 +119,9 @@ class ClientsPageTests(unittest.TestCase):
                       '&head[..2] != b"PK"', "std::fs::rename"):
             self.assertIn(check.rstrip('&'), download)
         self.assertIn("pub fn install_client_apk", updater)
+        # One card's download is only ever installed from that card.
+        self.assertIn("pub fn download_client_apk(client: &str", updater)
+        self.assertIn("pub fn client_apk_ready() -> Option<(String, PathBuf)>", updater)
         self.assertIn('"installApk"', updater)
         # Only projects that publish APKs on GitHub can be downloaded; the rest fall back.
         # The library crate holds the table (the game reads it too); the bin crate downloads.
@@ -130,9 +133,10 @@ class ClientsPageTests(unittest.TestCase):
         self.assertNotIn("pub fn client_apk_source", updater)
 
         pages = PAGES.read_text()
+        self.assertIn(".filter(|(owner, _)| owner == client_name)", pages)
         self.assertIn('"Download".to_owned()', pages)
         self.assertIn("Action::DownloadClient(index as u8)", pages)
-        self.assertIn("Action::InstallClientApk", pages)
+        self.assertIn("Action::InstallClientApk(index as u8)", pages)
         self.assertIn('format!("Install {client_name}")', pages)
 
         # In game the same tap starts the transfer, and the row shows its progress.

@@ -414,9 +414,13 @@ pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String
     let dir = horizon_client_render::logging::private_home().join("client-downloads");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the download folder: {e}"))?;
     let path = dir.join(if safe.is_empty() { "client.apk".to_owned() } else { safe });
+    // The worker owns its copies: only `&str` reaches this function, and the caller keeps its
+    // own `path` to hand back.
+    let (url, target) = (url.to_owned(), path.clone());
     std::thread::Builder::new()
         .name("ClientDownload".into())
         .spawn(move || {
+            let path = target;
             let result = (|| -> Result<(), String> {
                 use std::io::{Read, Write};
                 let body = ureq::AgentBuilder::new()

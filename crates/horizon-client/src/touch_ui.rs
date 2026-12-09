@@ -2179,7 +2179,7 @@ pub struct ClientBuildRects {
 pub const CLIENT_ROW_H: f32 = 46.0;
 
 pub fn client_build_rects(x: f32, w: f32, y: f32) -> ClientBuildRects {
-    let rows = (0..crate::vortex_launcher_kit::clients::count(Some(true)))
+    let rows = (0..crate::client_catalog::clients::count(Some(true)))
         .map(|i| [x, y + 26.0 + i as f32 * (CLIENT_ROW_H + 8.0), w, CLIENT_ROW_H])
         .collect();
     ClientBuildRects { rows }
@@ -2187,7 +2187,7 @@ pub fn client_build_rects(x: f32, w: f32, y: f32) -> ClientBuildRects {
 
 /// The section's height below `y`: its title line plus every Android client's row.
 pub fn client_build_height() -> f32 {
-    let count = crate::vortex_launcher_kit::clients::count(Some(true));
+    let count = crate::client_catalog::clients::count(Some(true));
     26.0 + count as f32 * (CLIENT_ROW_H + 8.0) + 4.0
 }
 
@@ -7006,7 +7006,7 @@ impl TouchUi {
                     ui.rounded(r[0], r[1], r[2], r[3], 9.0, well_bg);
                     ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
                     ui.icon(Icon::Download, r[0] + 11.0, r[1] + 15.0, 16.0, accent_hi);
-                    let (name, kind) = crate::vortex_launcher_kit::clients::rows_where(Some(true))
+                    let (name, kind) = crate::client_catalog::clients::rows_where(Some(true))
                         .nth(i)
                         .map(|(_, client)| (client.name, client.kind))
                         .unwrap_or(("Client", "Android"));

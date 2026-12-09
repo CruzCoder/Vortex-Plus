@@ -9,6 +9,8 @@ pub mod arrows;
 pub mod block_contact;
 pub mod breathing;
 pub mod skin_head;
+/// The in-game clients the launcher's Clients page and the Control Hub both list.
+pub mod client_catalog;
 /// Skin painter used by the Control Hub's builder: pure pixels and the vanilla part layout, so
 /// the hub and the game draw and save one sheet. No launcher code in here: the gate's on the
 /// library crate, which the game binary and the desktop client both compile.

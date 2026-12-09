@@ -762,7 +762,7 @@ mod tests {
 
     #[test]
     fn every_android_client_has_builds_and_desktop_ones_do_not() {
-        for (_, client) in crate::vortex_launcher_kit::clients::rows_where(Some(true)) {
+        for (_, client) in horizon_client::client_catalog::clients::rows_where(Some(true)) {
             let build = client_builds(client.name)
                 .unwrap_or_else(|| panic!("{} has no builds", client.name));
             assert!(!build.links.is_empty(), "{} has no link", client.name);

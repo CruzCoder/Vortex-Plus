@@ -1774,7 +1774,7 @@ impl Game<'_> {
                 InGameMenuAction::OpenClientBuild(index) => {
                     // The client's own page, not a download of ours: the browser (or Play Store)
                     // installs it, and the launcher starts the game with it afterwards.
-                    let client = crate::vortex_launcher_kit::clients::rows_where(Some(true))
+                    let client = horizon_client::client_catalog::clients::rows_where(Some(true))
                         .nth(index as usize)
                         .map(|(_, client)| client);
                     match client {

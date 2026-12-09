@@ -34,7 +34,7 @@ class ClientsPageTests(unittest.TestCase):
         self.assertIn("SettingControl::Toggle(..)", pages)
 
     def test_every_mobile_client_is_listed_and_the_phone_comes_first(self):
-        kit = (ROOT / "crates/horizon-client/src/android/vortex_launcher_kit.rs").read_text()
+        kit = (ROOT / "crates/horizon-client/src/client_catalog.rs").read_text()
         catalogue = kit.split("pub const ALL: [Client;", 1)[1]
         count = int(catalogue.split("]", 1)[0].strip())
         entries = catalogue.split("];", 1)[0].count("Client {")
@@ -80,6 +80,12 @@ class ClientsPageTests(unittest.TestCase):
         self.assertIn("build.links.iter().any(", opener)
         self.assertIn("crate::platform::open_url(url)", opener)
 
+        # One catalogue in the library crate: the page and the hub's GUI both read it.
+        lib = (ROOT / "crates/horizon-client/src/lib.rs").read_text()
+        self.assertIn("pub mod client_catalog;", lib)
+        kit = (ROOT / "crates/horizon-client/src/android/vortex_launcher_kit.rs").read_text()
+        self.assertIn("pub use horizon_client::client_catalog::clients;", kit)
+
         pages = PAGES.read_text()
         self.assertIn("fn draw_client_build_sheet", pages)
         self.assertIn("Action::OpenClientBuild(", pages)
@@ -89,6 +95,7 @@ class ClientsPageTests(unittest.TestCase):
         # In game: the same clients, under the skin card on the Accounts & Skins tab.
         ui = (ROOT / "crates/horizon-client/src/touch_ui.rs").read_text()
         self.assertIn("pub fn client_build_rects", ui)
+        self.assertIn("crate::client_catalog::clients::count(Some(true))", ui)
         self.assertIn("OpenClientBuild(u8)", ui)
         self.assertIn('"Get a client"', ui)
         self.assertIn("client_build_height()", ui)

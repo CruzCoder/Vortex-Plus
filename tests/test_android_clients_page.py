@@ -146,6 +146,9 @@ class ClientsPageTests(unittest.TestCase):
         self.assertIn("ClientDownloadProvider", manifest)
         self.assertIn("static boolean installApk(", activity)
         self.assertIn("FLAG_GRANT_READ_URI_PERMISSION", activity)
+        # The public-tree gate knows this file is our own Java, not recovered game code.
+        tree = (ROOT / "tools/check_public_tree.py").read_text()
+        self.assertIn("ANDROID_CLIENT_DOWNLOAD_PROVIDER = \"packaging/android/java/dev/horizon/android/ClientDownloadProvider.java\"", tree)
 
     def test_back_returns_where_the_clients_page_was_opened(self):
         self.assertIn("pub clients_return_page: Page,", CATALOG.read_text())

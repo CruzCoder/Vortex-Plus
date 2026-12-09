@@ -440,6 +440,12 @@ pub(super) enum Action {
     OpenClients,
     /// The Clients page's filter chip: `None` all, `Some(true)` Android, `Some(false)` desktop.
     ClientsFilter(Option<bool>),
+    /// Opens a client's download sheet (its index in the catalogue).
+    OpenClientBuild(u8),
+    /// Opens one of a client's own build links (`(client index, link index)`).
+    OpenClientLink(u8, u8),
+    /// Closes the download sheet.
+    CloseClientBuild,
     /// The theme shelf: open it, and one card on it.
     OpenThemeShelf,
     ThemeShelfPick(horizon_client::ui_theme::ThemePreset),
@@ -13007,6 +13013,7 @@ impl Launcher {
                 self.anim.trigger_page_transition();
             }
             Some(Action::OpenClient(i)) => {
+                // The card's own page, opened straight away (the sheet has the build links).
                 let Some(client) = crate::vortex_launcher_kit::clients::ALL.get(i as usize) else {
                     return Ok(());
                 };
@@ -13017,6 +13024,30 @@ impl Launcher {
                 }
                 .into();
             }
+            Some(Action::OpenClientBuild(i)) => {
+                if crate::vortex_launcher_kit::clients::ALL.get(i as usize).is_some() {
+                    self.catalog.client_build = Some(i as usize);
+                }
+            }
+            Some(Action::OpenClientLink(i, link)) => {
+                let Some(client) = crate::vortex_launcher_kit::clients::ALL.get(i as usize) else {
+                    return Ok(());
+                };
+                let Some(build) = crate::updater::client_builds(client.name) else {
+                    return Ok(());
+                };
+                let Some((label, url)) = build.links.get(link as usize).copied() else {
+                    return Ok(());
+                };
+                self.catalog.status = if crate::updater::open_client_build(&build.name, url) {
+                    format!("{} — {} opened in your browser.", client.name, label)
+                } else {
+                    format!("Could not open {url}. {label} is on {}.", build.page)
+                }
+                .into();
+                self.catalog.client_build = None;
+            }
+            Some(Action::CloseClientBuild) => self.catalog.client_build = None,
             Some(Action::OpenThemeShelf) => {
                 if self.catalog.page != Page::ThemeShelf {
                     self.catalog.theme_shelf_return_page = self.catalog.page;
@@ -14612,15 +14643,95 @@ impl Launcher {
                 format!("MC {} • Desktop", client.targets)
             };
             ui.text(Face::Regular, 9.0, text_x, y + 64.0, color::with_alpha(my3_muted(), 0.9), &tags);
-            // The card's own button: the project's page, opened in the browser.
-            let button = [content_x + content_w - 52.0, y + 30.0, 38.0, 24.0];
-            ui.rounded(button[0], button[1], button[2], button[3], 12.0, my3_accent());
-            ui.text_centered(Face::Medium, 9.5, button[0] + 19.0, button[1] + 7.0, my3_on_accent(), "Get");
-            self.targets.push((card, Action::OpenClient(index as u8)));
-            self.list_targets.push((card, Action::OpenClient(index as u8)));
+            // The card's own button: the builds sheet, where the download links are. A client
+            // with no Android build of its own says so instead of pretending.
+            let button = [content_x + content_w - 58.0, y + 30.0, 44.0, 24.0];
+            ui.rounded(button[0], button[1], button[2], button[3], 12.0,
+                if client.android { my3_accent() } else { my3_surface() });
+            ui.text_centered(Face::Medium, 9.0, button[0] + 22.0, button[1] + 7.0,
+                if client.android { my3_on_accent() } else { my3_muted() },
+                if client.android { "Get" } else { "Info" });
+            self.targets.push((button, Action::OpenClientBuild(index as u8)));
+            self.targets.push((card, Action::OpenClientBuild(index as u8)));
+            self.list_targets.push((card, Action::OpenClientBuild(index as u8)));
         }
         ui.set_clip(None);
         self.list_view = Some([view_top, view_bottom, max_scroll]);
+        self.draw_client_build_sheet(ui, content_x, content_w, h);
+    }
+
+    /// The sheet behind a card's "Get": the builds the project publishes for a phone, each one
+    /// a link to the project's own page, the store listing or its release page. The sheet never
+    /// downloads or installs anything itself; the browser does, from the project.
+    fn draw_client_build_sheet(&mut self, ui: &mut Ui, content_x: f32, content_w: f32, h: f32) {
+        use crate::vortex_launcher_kit::clients;
+        let Some(index) = self.catalog.client_build else {
+            return;
+        };
+        let Some(client) = clients::ALL.get(index) else {
+            return;
+        };
+        let build = crate::updater::client_builds(client.name);
+        // A scrim over the page and the sheet centred on it, sized to the links it has.
+        ui.fill(0.0, 0.0, ui.w, ui.h, color::with_alpha(0x000000, 0.55));
+        let rows = build.as_ref().map_or(0, |build| build.links.len());
+        let sheet_h = (108.0 + rows as f32 * 44.0).min(h - 40.0);
+        let sheet_w = content_w.min(420.0);
+        let sx = content_x + (content_w - sheet_w) * 0.5;
+        let sy = (h - sheet_h) * 0.5;
+        ui.rounded(sx, sy, sheet_w, sheet_h, 20.0, my3_card_bg());
+        ui.border(sx, sy, sheet_w, sheet_h, 20.0, my3_card_border());
+        self.targets.push(([0.0, 0.0, ui.w, sy], Action::CloseClientBuild));
+        self.targets.push(([0.0, sy + sheet_h, ui.w, ui.h], Action::CloseClientBuild));
+
+        let title = ui.fit_text(Face::SemiBold, 15.0, client.name, sheet_w - 40.0);
+        ui.text(Face::SemiBold, 15.0, sx + 20.0, sy + 16.0, my3_text(), &title);
+        let sub = match &build {
+            Some(build) => format!(
+                "For this phone: {}  •  Android {}+  •  MC {}",
+                build.abi, build.min_android, client.targets
+            ),
+            None => format!("Desktop only — built for Minecraft {}", client.targets),
+        };
+        ui.text(Face::Regular, 10.5, sx + 20.0, sy + 38.0, my3_muted(),
+            &ui.fit_text(Face::Regular, 10.5, &sub, sheet_w - 40.0));
+        ui.text(Face::Regular, 10.0, sx + 20.0, sy + 56.0,
+            color::with_alpha(my3_muted(), 0.85),
+            &ui.fit_text(Face::Regular, 10.0,
+                "Links open the project's own page: Vortex+ never hosts or repacks a client.",
+                sheet_w - 40.0));
+
+        match &build {
+            Some(build) => {
+                for (link, (label, url)) in build.links.iter().enumerate() {
+                    let row = [sx + 16.0, sy + 78.0 + link as f32 * 44.0, sheet_w - 32.0, 38.0];
+                    ui.rounded(row[0], row[1], row[2], row[3], 12.0, my3_surface());
+                    ui.border(row[0], row[1], row[2], row[3], 12.0, my3_card_border());
+                    ui.text(Face::Medium, 11.5, row[0] + 12.0, row[1] + 11.0, my3_text(),
+                        &ui.fit_text(Face::Medium, 11.5, label, row[2] - 70.0));
+                    ui.icon(Icon::ArrowRight, row[0] + row[2] - 26.0, row[1] + 12.0, 14.0, my3_accent());
+                    self.targets.push((row, Action::OpenClientLink(index as u8, link as u8)));
+                    self.list_targets.push((row, Action::OpenClientLink(index as u8, link as u8)));
+                }
+            }
+            None => {
+                let note = "No Android build: use the card's page for the desktop launcher.";
+                ui.text(Face::Regular, 10.5, sx + 20.0, sy + 84.0, my3_muted(),
+                    &ui.fit_text(Face::Regular, 10.5, note, sheet_w - 40.0));
+                let row = [sx + 16.0, sy + sheet_h - 52.0, sheet_w - 32.0, 38.0];
+                ui.rounded(row[0], row[1], row[2], row[3], 12.0, my3_surface());
+                ui.text(Face::Medium, 11.5, row[0] + 12.0, row[1] + 11.0, my3_text(),
+                    "Open the project's page");
+                self.targets.push((row, Action::OpenClient(index as u8)));
+                self.list_targets.push((row, Action::OpenClient(index as u8)));
+            }
+        }
+        let close = [sx + sheet_w - 84.0, sy + sheet_h - 44.0, 68.0, 30.0];
+        if build.is_some() {
+            ui.rounded(close[0], close[1], close[2], close[3], 12.0, my3_surface());
+            ui.centered_fit(Face::Medium, 11.0, close, my3_muted(), "Close");
+            self.targets.push((close, Action::CloseClientBuild));
+        }
     }
 
     /// The theme shelf: every preset as a live swatch, one tap to apply.

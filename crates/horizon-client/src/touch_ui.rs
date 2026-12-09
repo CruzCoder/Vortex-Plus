@@ -340,6 +340,9 @@ pub enum InGameMenuAction {
     SkinBuildImport,
     SkinBuildSave,
     SkinBuildClose,
+    /// Opens a client's own download page from the Accounts & Skins tab (index from
+    /// `clients::rows_where(Some(true))`).
+    OpenClientBuild(u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2165,6 +2168,27 @@ pub fn skin_builder_rects(x: f32, w: f32, y: f32) -> Option<SkinBuildRects> {
         save,
         grid,
     })
+}
+
+/// The "Get a client" section under the skin card: one row per downloadable client, and its
+/// height, so the tab's scroll range ends on the last one.
+pub struct ClientBuildRects {
+    pub rows: Vec<[f32; 4]>,
+}
+
+pub const CLIENT_ROW_H: f32 = 46.0;
+
+pub fn client_build_rects(x: f32, w: f32, y: f32) -> ClientBuildRects {
+    let rows = (0..crate::vortex_launcher_kit::clients::count(Some(true)))
+        .map(|i| [x, y + 26.0 + i as f32 * (CLIENT_ROW_H + 8.0), w, CLIENT_ROW_H])
+        .collect();
+    ClientBuildRects { rows }
+}
+
+/// The section's height below `y`: its title line plus every Android client's row.
+pub fn client_build_height() -> f32 {
+    let count = crate::vortex_launcher_kit::clients::count(Some(true));
+    26.0 + count as f32 * (CLIENT_ROW_H + 8.0) + 4.0
 }
 
 /// The part a point lands in, and the sheet pixel under the finger (for a flood fill).
@@ -4150,6 +4174,17 @@ impl TouchUi {
                         }
                     }
                 }
+                let build_h = if self.switcher.builder.is_some() {
+                    skin_builder_height(cw, build_y + 6.0)
+                } else {
+                    56.0
+                };
+                let clients_y = build_y + build_h + 10.0;
+                for (i, r) in client_build_rects(cx, cw, clients_y).rows.iter().enumerate() {
+                    if inside(*r) {
+                        return Some(InGameMenuAction::OpenClientBuild(i as u8));
+                    }
+                }
             }
             _ => {}
         }
@@ -4506,7 +4541,7 @@ impl TouchUi {
                 } else {
                     56.0
                 };
-                build_y + built + 26.0
+                build_y + built + client_build_height() + 18.0
             }
             _ if self.music_search_tab => {
                 284.0 + 76.0 + (music_search_snap.results.len().max(1) as f32) * 50.0 + 48.0
@@ -6935,6 +6970,70 @@ impl TouchUi {
                         crate::ingame_switcher::CREDIT
                     ),
                 );
+
+                // Get a client: the Android clients' own download pages, one tap from the game
+                // itself. Vortex+ opens the project's page; it never hosts or repacks a client.
+                let build_h = if painter_open {
+                    skin_builder_height(cw, build_y + 6.0)
+                } else {
+                    56.0
+                };
+                let clients_y = build_y + build_h + 10.0;
+                if clients_y + 20.0 >= body_top && clients_y <= body_top + body_h {
+                    ui.text(
+                        Face::SemiBold,
+                        9.6,
+                        cx,
+                        clients_y,
+                        text_c,
+                        "Get a client",
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.2,
+                        cx + 74.0,
+                        clients_y + 1.0,
+                        (cw - 78.0).max(40.0),
+                        muted_c,
+                        "opens the project's own page",
+                    );
+                }
+                let clients_rects = client_build_rects(cx, cw, clients_y);
+                for (i, r) in clients_rects.rows.iter().enumerate() {
+                    if r[1] + r[3] < body_top || r[1] > body_top + body_h {
+                        continue;
+                    }
+                    ui.rounded(r[0], r[1], r[2], r[3], 9.0, well_bg);
+                    ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
+                    ui.icon(Icon::Download, r[0] + 11.0, r[1] + 15.0, 16.0, accent_hi);
+                    let (name, kind) = crate::vortex_launcher_kit::clients::rows_where(Some(true))
+                        .nth(i)
+                        .map(|(_, client)| (client.name, client.kind))
+                        .unwrap_or(("Client", "Android"));
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        10.0,
+                        r[0] + 36.0,
+                        r[1] + 9.0,
+                        (r[2] - 96.0).max(60.0),
+                        text_c,
+                        name,
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.4,
+                        r[0] + 36.0,
+                        r[1] + 24.0,
+                        (r[2] - 96.0).max(60.0),
+                        muted_c,
+                        kind,
+                    );
+                    let btn_w = 58.0_f32.min(r[2] * 0.3);
+                    let btn = [r[0] + r[2] - btn_w - 8.0, r[1] + 10.0, btn_w, 26.0];
+                    ui.rounded(btn[0], btn[1], btn[2], btn[3], 8.0, accent);
+                    ui.border(btn[0], btn[1], btn[2], btn[3], 8.0, accent_hi);
+                    ui.centered_fit(Face::SemiBold, 8.8, btn, accent_fg, "Download");
+                }
             }
             9 => {
                 let draw_volt_mod_emblem = |ui: &mut Ui<'_>, idx: u8, ix: f32, iy: f32| {

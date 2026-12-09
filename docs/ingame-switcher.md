@@ -67,19 +67,44 @@ currently attached.
 
 ## Where the Clients page is
 
-The launcher lists the other in-game clients on a full page of its own, and it is deliberately
-not one of the dock's entries — the dock keeps room for the pages you open every session:
+**Clients** is an entry of the dock itself, between *Installs* and *Replays* — one tap from any
+page. It is also reachable the old way (Settings → **Launcher Settings** → **In-game Clients**,
+and now the whole row is the button, not just the word *Browse*), and Back returns to whichever
+page opened it.
 
-1. **Settings** — the last entry of the dock on the right.
-2. **Launcher Settings** — the second card of the Settings grid.
-3. **In-game Clients** — the second row of that list; its **Browse** button opens the page.
+The page lists twelve clients for Minecraft 26.3, phone-first, with `All` / `Android` /
+`Desktop` chips that count what they show:
 
-![The three taps between Settings and the Clients list](images/where-clients-live.png)
+| Android builds | What it is |
+| --- | --- |
+| Amethyst Android | PojavLauncher's successor: Java Edition on a phone. |
+| Zalith Launcher 2 | PojavLauncher-based, per-version isolation, more renderers. |
+| Fold Craft Launcher | HMCL's ideas on PojavLauncher's runtime; Forge, Fabric, NeoForge, Quilt. |
+| Phoenix Mobile | Phoenix Client's Android app (alpha). |
+| RK Client | The community's Android PvP client. |
+| Flarial Client | Bedrock's utility client, 140+ modules, official Android app. |
+| Atlas Client | Bedrock, 60+ non-cheat modules on Play Store. |
+| Vortex+ Extras | Built in; nothing to install. |
 
-The page lists six clients for Minecraft 26.3 — Feather Client, RK Client, Lunar Client, Badlion
-Client, Vortex+ Extras and Sodium / Iris — and says which of them also run on Android. Vortex+
-bundles none of them: **Get** on a card opens that project's own page. The back arrow at the top
-left of the page returns to Play rather than to Settings.
+Desktop-only entries (Lunar, Dawn — the renamed Feather, Laby — the renamed LabyMod, and
+NoRisk) still have cards, marked `Desktop` and `Info` instead of `Get`.
+
+### Downloading a client from inside the game
+
+Vortex+ never hosts, mirrors or repackages another team's client. What it does is open the one
+page that is always current, and this works from both places:
+
+- **Launcher** — a card's **Get** opens a sheet with that client's own builds: its release page,
+  its site, or its Play Store listing, labelled with this phone's ABI and the Android version the
+  project asks for. Every link is one `updater::client_builds` holds for the catalogue; a URL
+  from anywhere else is refused before it reaches Android.
+- **In the game** — Control Hub → **Accounts & Skins** → **Get a client**, under the skin card:
+  one row per Android client with a **Download** button and the same links. After installing,
+  start the game from the Vortex+ launcher, which is where the client is picked up.
+
+The launcher's own updater stays on a narrower path: `HorizonActivity.openUpdateUrl` accepts
+only `https://github.com/CruzCoder/Vortex-Plus/…` and its Pages mirror, and the manifest carries
+no `REQUEST_INSTALL_PACKAGES` — installs are always the browser's or the store's.
 
 ## Building a skin inside the game
 

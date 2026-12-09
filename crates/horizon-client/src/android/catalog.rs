@@ -1128,6 +1128,8 @@ pub struct Catalog {
     pub clients_return_page: Page,
     /// The Clients page's platform filter: `None` everything, `Some(true)` the Android ones.
     pub clients_filter: Option<bool>,
+    /// The client whose download links the page is showing, as its index in the catalogue.
+    pub client_build: Option<usize>,
     pub skin_online_query: String,
     pub skin_online_return_page: Page,
     pub music_fetched_initial: bool,
@@ -1252,6 +1254,7 @@ impl Catalog {
             clients_return_page: Page::Settings,
             // The page opens on the phone's own clients: this launcher is on a phone.
             clients_filter: Some(true),
+            client_build: None,
             skin_online_query: String::new(),
             skin_online_return_page: Page::Play,
             music_fetched_initial: false,

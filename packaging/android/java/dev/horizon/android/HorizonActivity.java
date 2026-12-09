@@ -744,14 +744,15 @@ public final class HorizonActivity extends android.app.NativeActivity {
     public static boolean openUpdateUrl(android.content.Context context, String url) {
         if (context == null || url == null) return false;
         String trimmed = url.trim();
-        if (!trimmed.startsWith("https://github.com/decreased890-del/volt-plus/")
-                && !trimmed.startsWith("https://decreased890-del.github.io/volt-plus/")) {
+        // The build's own repository and Pages mirror: the only places this launcher points at.
+        if (!trimmed.startsWith("https://github.com/CruzCoder/Vortex-Plus/")
+                && !trimmed.startsWith("https://cruzcoder.github.io/Vortex-Plus/")) {
             return false;
         }
         String[] candidates = new String[] {
             trimmed,
-            "https://decreased890-del.github.io/volt-plus/#downloads",
-            "https://github.com/decreased890-del/volt-plus/releases/latest"
+            "https://cruzcoder.github.io/Vortex-Plus/#downloads",
+            "https://github.com/CruzCoder/Vortex-Plus/releases/latest"
         };
         for (String target : candidates) {
             if (target == null || target.isEmpty()) continue;

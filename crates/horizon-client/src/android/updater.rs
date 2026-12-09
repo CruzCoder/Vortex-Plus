@@ -516,6 +516,115 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
     }
 }
 
+/// One downloadable build of a third-party client: the project's own release page (never a
+/// download of ours) and whether this device can install it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientBuild {
+    pub name: String,
+    pub page: &'static str,
+    /// Every build the project publishes for phones, the page's own link included.
+    pub links: Vec<(&'static str, &'static str)>,
+    /// The phone's own architecture, in the words the page uses (e.g. "arm64-v8a").
+    pub abi: String,
+    /// The Android version the project asks for, when it says so.
+    pub min_android: &'static str,
+}
+
+/// Builds for a client by its name on the Clients page (`None` when that client has no
+/// downloadable Android build of its own: desktop-only entries, and the launcher's own extras).
+///
+/// The links are the projects' own release pages and the Play Store listings their sites point
+/// at. Vortex+ opens them in the browser; it never hosts, mirrors or repackages any of them, so
+/// what a player installs is exactly what the project published.
+pub fn client_builds(name: &str) -> Option<ClientBuild> {
+    let abi = device_abis().first().cloned().unwrap_or_else(|| "arm64-v8a".into());
+    let (page, links, min_android): (&'static str, &[(&'static str, &'static str)], &'static str) =
+        match name {
+            "Amethyst Android" => (
+                "https://github.com/AngelAuraMC/Amethyst-Android",
+                &[
+                    ("Latest release (APK)", "https://github.com/AngelAuraMC/Amethyst-Android/releases/latest"),
+                    ("All releases", "https://github.com/AngelAuraMC/Amethyst-Android/releases"),
+                ],
+                "8.0",
+            ),
+            "Zalith Launcher 2" => (
+                "https://zalithlauncher.cn",
+                &[
+                    ("Official download page", "https://zalithlauncher.cn"),
+                    ("Source and releases", "https://github.com/ZalithLauncher/ZalithLauncher2/releases"),
+                ],
+                "8.0",
+            ),
+            "Fold Craft Launcher" => (
+                "https://fcl-team.github.io/en/download",
+                &[
+                    ("Downloads by device", "https://fcl-team.github.io/en/download"),
+                    ("Source and releases", "https://github.com/FCL-Team/FoldCraftLauncher/releases"),
+                ],
+                "8.0",
+            ),
+            "Phoenix Mobile" => (
+                "https://phoenixclient.ir/en",
+                &[("Phoenix Mobile (alpha)", "https://phoenixclient.ir/en")],
+                "9.0",
+            ),
+            "RK Client" => (
+                "https://github.com/rkmc-gamerz",
+                &[("Project page", "https://github.com/rkmc-gamerz")],
+                "8.0",
+            ),
+            "Flarial Client" => (
+                "https://flarial.xyz",
+                &[
+                    ("Flarial for Android", "https://flarial.xyz"),
+                    ("Play Store listing", "https://play.google.com/store/apps/details?id=com.flarial.client"),
+                ],
+                "9.0",
+            ),
+            "Atlas Client" => (
+                "https://atlasclient.net",
+                &[
+                    ("Play Store listing", "https://play.google.com/store/apps/details?id=net.atlasclient.atlaspe"),
+                    ("Site downloads", "https://atlasclient.net"),
+                ],
+                "9.0",
+            ),
+            _ => return None,
+        };
+    Some(ClientBuild {
+        name: name.to_owned(),
+        page,
+        links: links.to_vec(),
+        abi,
+        min_android,
+    })
+}
+
+/// Opens a client's build page in Android's browser/Play Store. Only the links this file holds
+/// for the catalogue's own clients are accepted, so no caller can hand it an arbitrary URL.
+pub fn open_client_build(name: &str, url: &str) -> bool {
+    let Some(build) = client_builds(name) else {
+        return false;
+    };
+    let allowed = build.page == url || build.links.iter().any(|(_, link)| *link == url);
+    if !allowed {
+        log::warn!("Refused to open a client build link outside the catalogue: {url}");
+        return false;
+    }
+    // The projects' own sites, their release pages and the Play Store listings. Only the URLs
+    // this file holds for the catalogue are ever handed to the opener.
+    #[cfg(target_os = "android")]
+    {
+        crate::platform::open_url(url)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("Would open client build: {url}");
+        true
+    }
+}
+
 /// Automatic startup/in-game check: runs at most once per process and only raises
 /// the auto-popup once per remote release version.
 pub fn check_in_background() {
@@ -650,6 +759,42 @@ pub fn trigger_install(_apk_path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_android_client_has_builds_and_desktop_ones_do_not() {
+        for (_, client) in crate::vortex_launcher_kit::clients::rows_where(Some(true)) {
+            let build = client_builds(client.name)
+                .unwrap_or_else(|| panic!("{} has no builds", client.name));
+            assert!(!build.links.is_empty(), "{} has no link", client.name);
+            // Every link is https and is one of the project's own pages.
+            for (label, url) in &build.links {
+                assert!(url.starts_with("https://"), "{}: {label} {url}", client.name);
+            }
+            assert_eq!(build.page, client.url, "{}: sheet page is the card's", client.name);
+        }
+        // A desktop-only client has no phone builds, and an unknown name is refused.
+        assert!(client_builds("Lunar Client").is_none());
+        assert!(client_builds("Nobody's Client").is_none());
+        assert!(!open_client_build("Lunar Client", "https://www.lunarclient.com"));
+        assert!(!open_client_build(
+            "Amethyst Android",
+            "https://example.com/not-a-project-page"
+        ));
+    }
+
+    #[test]
+    fn the_launcher_only_opens_this_repositorys_own_urls() {
+        let pages = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packaging/android/java/dev/horizon/android/HorizonActivity.java"
+        ))
+        .unwrap();
+        // The Java guard and this file agree on the repository the builds come from.
+        assert!(pages.contains("https://github.com/CruzCoder/Vortex-Plus/"));
+        assert!(pages.contains("https://cruzcoder.github.io/Vortex-Plus/"));
+        assert!(!pages.contains("decreased890-del"));
+        assert_eq!(REPO, "CruzCoder/Vortex-Plus");
+    }
 
     #[test]
     fn version_parsing_and_comparison() {

@@ -67,6 +67,37 @@ class ClientsPageTests(unittest.TestCase):
         self.assertIn("for (row, (index, client)) in shown.into_iter().enumerate()", pages)
         self.assertIn("Action::OpenClient(index as u8)", pages)
 
+    def test_every_android_client_has_a_download_sheet_and_the_game_has_the_same_list(self):
+        updater = (ROOT / "crates/horizon-client/src/android/updater.rs").read_text()
+        builds = updater.split("pub fn client_builds(", 1)[1].split("/// Opens a client's build page", 1)[0]
+        for name in ("Amethyst Android", "Zalith Launcher 2", "Fold Craft Launcher",
+                     "Phoenix Mobile", "RK Client", "Flarial Client", "Atlas Client"):
+            self.assertIn(f'"{name}" =>', builds)
+        # The launcher's own extras ship with the app: no download for them.
+        self.assertNotIn('"Vortex+ Extras" =>', builds)
+        # The sheet opens only links this file holds: no caller-supplied URL gets through.
+        opener = updater.split("pub fn open_client_build(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("build.links.iter().any(", opener)
+        self.assertIn("crate::platform::open_url(url)", opener)
+
+        pages = PAGES.read_text()
+        self.assertIn("fn draw_client_build_sheet", pages)
+        self.assertIn("Action::OpenClientBuild(", pages)
+        self.assertIn("Action::OpenClientLink(", pages)
+        self.assertIn("self.catalog.client_build = Some(i as usize);", pages)
+
+        # In game: the same clients, under the skin card on the Accounts & Skins tab.
+        ui = (ROOT / "crates/horizon-client/src/touch_ui.rs").read_text()
+        self.assertIn("pub fn client_build_rects", ui)
+        self.assertIn("OpenClientBuild(u8)", ui)
+        self.assertIn('"Get a client"', ui)
+        self.assertIn("client_build_height()", ui)
+        game = (ROOT / "crates/horizon-client/src/game/android_input.rs").read_text()
+        self.assertIn("InGameMenuAction::OpenClientBuild(index) =>", game)
+        self.assertIn("crate::updater::open_client_build(", game)
+        # The player is pointed at the launcher to play, not left guessing.
+        self.assertIn("then start the game from Vortex+'s launcher", game)
+
     def test_back_returns_where_the_clients_page_was_opened(self):
         self.assertIn("pub clients_return_page: Page,", CATALOG.read_text())
         pages = PAGES.read_text()

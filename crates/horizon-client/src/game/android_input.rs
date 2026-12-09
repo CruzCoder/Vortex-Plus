@@ -1771,6 +1771,35 @@ impl Game<'_> {
                     self.pad.touch_ui.switcher.builder = None;
                     self.pad.touch_ui.switcher.builder_note.clear();
                 }
+                InGameMenuAction::OpenClientBuild(index) => {
+                    // The client's own page, not a download of ours: the browser (or Play Store)
+                    // installs it, and the launcher starts the game with it afterwards.
+                    let client = crate::vortex_launcher_kit::clients::rows_where(Some(true))
+                        .nth(index as usize)
+                        .map(|(_, client)| client);
+                    match client {
+                        Some(client)
+                            if crate::updater::open_client_build(client.name, client.url) =>
+                        {
+                            self.pad.touch_ui.switcher.note = format!(
+                                "{}: download it from {}, then start the game from Vortex+'s launcher.",
+                                client.name, client.url
+                            );
+                            self.system_message(horizon_client::text::Text::literal(format!(
+                                "Vortex+: opening {} — install it, then play from the launcher.",
+                                client.name
+                            )));
+                        }
+                        Some(client) => {
+                            self.pad.touch_ui.switcher.note =
+                                format!("Could not open {}. Try its page in a browser.", client.url);
+                        }
+                        None => {
+                            self.pad.touch_ui.switcher.note =
+                                "That client is no longer in the list.".to_owned();
+                        }
+                    }
+                }
                 InGameMenuAction::SkinBuildBase(i) => {
                     if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
                         canvas.base(i as usize);

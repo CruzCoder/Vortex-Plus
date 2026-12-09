@@ -99,7 +99,7 @@ page that is always current, and this works from both places:
   the project's own GitHub release. The button shows the live percentage while it runs, then
   becomes **Install**, which hands the file to Android's package installer through a
   read-only, unexported provider — the player still confirms the install in Android's own
-  dialog, and the app asks for no install permission. A project that publishes no APK on GitHub
+  dialog. A project that publishes no APK on GitHub
   (Phoenix, Flarial, Atlas, RK) keeps its own page one tap away and says so.
 - **In the game** — Control Hub → **Accounts & Skins** → **Get a client**, under the skin card:
   the same rows, and the same download. A tap starts the transfer; the row shows its progress,
@@ -108,7 +108,10 @@ page that is always current, and this works from both places:
 
 The launcher's own updater stays on a narrower path: `HorizonActivity.openUpdateUrl` accepts
 only `https://github.com/CruzCoder/Vortex-Plus/…` and its Pages mirror, and the manifest carries
-no `REQUEST_INSTALL_PACKAGES` — installs are always the browser's or the store's.
+one install permission, `REQUEST_INSTALL_PACKAGES`, used only for a client APK the player
+downloaded on the Clients page. It never installs by itself: the file goes to Android's own
+installer through a read-only provider, the player confirms there, and if Vortex+ has not been
+granted *Install unknown apps* yet, the launcher opens that switch instead of failing silently.
 
 ## Building a skin inside the game
 

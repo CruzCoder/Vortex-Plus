@@ -114,9 +114,12 @@ class ReleaseAuditTests(unittest.TestCase):
         workflow = (root / '.github/workflows/vortex-plus.yml').read_text(encoding='utf-8')
         pages_sync = (root / 'tools/build_pages_site.py').read_text(encoding='utf-8')
 
-        self.assertNotIn('REQUEST_INSTALL_PACKAGES', manifest)
-        # Downloads are handed to the system installer through one narrow, read-only provider
-        # (no install permission: the player confirms in Android's own dialog).
+        # One install permission, declared for one reason: the Clients page downloads a
+        # client's APK and hands it to the system installer, which still asks the player.
+        self.assertEqual(manifest.count('REQUEST_INSTALL_PACKAGES'), 1)
+        self.assertIn('action.MANAGE_UNKNOWN_APP_SOURCES', activity)
+        self.assertIn('canRequestPackageInstalls', activity)
+        # Downloads are handed to the system installer through one narrow, read-only provider.
         self.assertIn('dev.horizon.android.ClientDownloadProvider', manifest)
         self.assertIn('android:exported="false"', manifest)
         self.assertNotIn('ApkUpdateProvider', manifest)

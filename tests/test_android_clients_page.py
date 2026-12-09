@@ -149,8 +149,11 @@ class ClientsPageTests(unittest.TestCase):
         manifest = (ROOT / "packaging/android/AndroidManifest.xml").read_text()
         provider = (ROOT / "packaging/android/java/dev/horizon/android/ClientDownloadProvider.java").read_text()
         activity = (ROOT / "packaging/android/java/dev/horizon/android/HorizonActivity.java").read_text()
-        # Still no install permission: the system dialog is the gate.
-        self.assertNotIn("REQUEST_INSTALL_PACKAGES", manifest)
+        # One install permission, for this one hand-off; Android's dialog is still the gate,
+        # and "Install unknown apps" is the player's own switch.
+        self.assertEqual(manifest.count("REQUEST_INSTALL_PACKAGES"), 1)
+        self.assertIn("canRequestPackageInstalls", activity)
+        self.assertIn("ACTION_MANAGE_UNKNOWN_APP_SOURCES", activity)
         self.assertIn("ClientDownloadProvider", manifest)
         self.assertIn("static boolean installApk(", activity)
         self.assertIn("FLAG_GRANT_READ_URI_PERMISSION", activity)

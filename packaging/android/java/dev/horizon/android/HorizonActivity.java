@@ -756,6 +756,20 @@ public final class HorizonActivity extends android.app.NativeActivity {
             if (!file.isFile() || file.length() < 1024) return false;
             if (!file.getCanonicalPath().contains("/client-downloads/")) return false;
             if (!file.getName().endsWith(".apk")) return false;
+            // Android 8 and later gate this per app. Sending the player to that switch is the
+            // honest failure: the installer would otherwise refuse without saying why.
+            if (!context.getPackageManager().canRequestPackageInstalls()) {
+                android.content.Intent settings = new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + context.getPackageName()));
+                settings.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    context.startActivity(settings);
+                } catch (Throwable missing) {
+                    return false;
+                }
+                return true;
+            }
             android.net.Uri uri = new android.net.Uri.Builder()
                     .scheme("content")
                     .authority(context.getPackageName() + ClientDownloadProvider.AUTHORITY_SUFFIX)

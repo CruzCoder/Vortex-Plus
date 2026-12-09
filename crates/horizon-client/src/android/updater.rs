@@ -418,6 +418,7 @@ pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String
         .name("ClientDownload".into())
         .spawn(move || {
             let result = (|| -> Result<(), String> {
+                use std::io::{Read, Write};
                 let body = ureq::AgentBuilder::new()
                     .resolver(PreferIpv4Resolver)
                     .timeout_connect(Duration::from_secs(15))
@@ -439,7 +440,6 @@ pub fn download_client_apk(url: &str, file_name: &str) -> Result<PathBuf, String
                 let mut done = 0u64;
                 set_transfer(done, total);
                 loop {
-                    use std::io::{Read, Write};
                     let read = reader.read(&mut buffer).map_err(|e| format!("Transfer broke: {e}"))?;
                     if read == 0 {
                         break;

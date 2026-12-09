@@ -1783,7 +1783,7 @@ impl Game<'_> {
                             "That client is no longer in the list.".to_owned();
                         return Ok(true);
                     };
-                    let note = match crate::updater::client_apk_source(client.name) {
+                    let note = match horizon_client::client_catalog::clients::apk_source(client.name) {
                         Some(repo) => match crate::updater::client_release_apk(repo) {
                             Ok((_tag, url, size)) => {
                                 let name = url.rsplit('/').next().unwrap_or("client.apk").to_owned();

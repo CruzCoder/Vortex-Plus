@@ -108,7 +108,7 @@ class ClientsPageTests(unittest.TestCase):
     def test_get_downloads_inside_the_launcher_and_hands_the_apk_to_android(self):
         updater = (ROOT / "crates/horizon-client/src/android/updater.rs").read_text()
         # A release lookup with no "is it newer" filter: a player adding a client wants the build.
-        release = updater.split("pub fn client_release_apk(", 1)[1].split("/// The GitHub repository", 1)[0]
+        release = updater.split("pub fn client_release_apk(", 1)[1].split("/// Downloads an APK", 1)[0]
         self.assertIn('format!("https://api.github.com/repos/{repo}/releases")', release)
         self.assertIn('releases/download/{tag}/{asset_name}', release)
         self.assertNotIn("is_newer_version", release)
@@ -121,10 +121,13 @@ class ClientsPageTests(unittest.TestCase):
         self.assertIn("pub fn install_client_apk", updater)
         self.assertIn('"installApk"', updater)
         # Only projects that publish APKs on GitHub can be downloaded; the rest fall back.
-        sources = updater.split("pub fn client_apk_source(", 1)[1].split("/// Downloads an APK", 1)[0]
+        # The library crate holds the table (the game reads it too); the bin crate downloads.
+        catalogue = (ROOT / "crates/horizon-client/src/client_catalog.rs").read_text()
+        sources = catalogue.split("pub fn apk_source(", 1)[1].split("#[cfg(test)]", 1)[0]
         for repo in ("AngelAuraMC/Amethyst-Android", "ZalithLauncher/ZalithLauncher2",
                      "FCL-Team/FoldCraftLauncher"):
             self.assertIn(repo, sources)
+        self.assertNotIn("pub fn client_apk_source", updater)
 
         pages = PAGES.read_text()
         self.assertIn('"Download".to_owned()', pages)
@@ -134,7 +137,7 @@ class ClientsPageTests(unittest.TestCase):
 
         # In game the same tap starts the transfer, and the row shows its progress.
         ui = (ROOT / "crates/horizon-client/src/touch_ui.rs").read_text()
-        self.assertIn("crate::updater::client_transfer_state()", ui)
+        self.assertIn('horizon_client::client_catalog::clients::client_transfer_state()', ui)
         game = (ROOT / "crates/horizon-client/src/game/android_input.rs").read_text()
         self.assertIn("crate::updater::download_client_apk(", game)
 

@@ -58,8 +58,6 @@ static AUTO_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK_UP_TO_DATE: AtomicBool = AtomicBool::new(false);
 /// The APK most recently downloaded for a client, waiting for the installer.
 static CLIENT_APK: Mutex<Option<PathBuf>> = Mutex::new(None);
-/// `(done, total)` bytes of the client download in flight; `total == 0` when idle.
-static CLIENT_TRANSFER: Mutex<(u64, u64)> = Mutex::new((0, 0));
 
 struct PreferIpv4Resolver;
 impl ureq::Resolver for PreferIpv4Resolver {
@@ -400,19 +398,6 @@ pub fn client_release_apk(repo: &str) -> Result<(String, String, u64), String> {
     Err(format!("{repo} has no Android APK published yet."))
 }
 
-/// The GitHub repository whose releases carry `name`'s APK, when the client publishes one on
-/// GitHub. A client whose builds live only on its own site or the Play Store has no entry here.
-pub fn client_apk_source(name: &str) -> Option<&'static str> {
-    match name {
-        "Amethyst Android" => Some("AngelAuraMC/Amethyst-Android"),
-        "Zalith Launcher 2" => Some("ZalithLauncher/ZalithLauncher2"),
-        "Fold Craft Launcher" => Some("FCL-Team/FoldCraftLauncher"),
-        // RK Client's page is a GitHub profile, not a release repo; Flarial, Atlas and Phoenix
-        // ship through the Play Store or their own site, which the sheet's links open.
-        _ => None,
-    }
-}
-
 /// Downloads an APK into the app's private storage and returns its path. The bytes come from
 /// the project's own release page over https; the file is only ever offered to Android's
 /// package installer (the player confirms), never run or repacked.
@@ -495,15 +480,9 @@ pub fn client_apk_ready() -> Option<PathBuf> {
     CLIENT_APK.lock().ok().and_then(|slot| slot.clone())
 }
 
+/// Progress lives in the library crate, where the game's hub can read it too.
 fn set_transfer(done: u64, total: u64) {
-    if let Ok(mut slot) = CLIENT_TRANSFER.lock() {
-        *slot = (done, total);
-    }
-}
-
-/// `(bytes done, bytes total)` of the download in flight; `(0, 0)` when there is none.
-pub fn client_transfer_state() -> (u64, u64) {
-    CLIENT_TRANSFER.lock().map(|slot| *slot).unwrap_or((0, 0))
+    horizon_client::client_catalog::clients::set_transfer(done, total);
 }
 
 /// Hands a finished APK to Android's package installer. The player still confirms the install;

@@ -1073,7 +1073,7 @@ impl SettingControl<'_> {
 /// Downloads one client's APK into the launcher's private storage. Returns the line the page
 /// shows under the list: the size on its way in, or why it could not start.
 fn download_client(client: &crate::vortex_launcher_kit::clients::Client) -> String {
-    let Some(repo) = crate::updater::client_apk_source(client.name) else {
+    let Some(repo) = horizon_client::client_catalog::clients::apk_source(client.name) else {
         // Nothing to download here: open the page that does have the build.
         crate::updater::open_client_build(client.name, client.url);
         return format!("{} installs from its own page: {}", client.name, client.url);
@@ -14698,7 +14698,7 @@ impl Launcher {
             // is running — the percentage it has reached. A desktop-only client has no APK of
             // its own and says so instead of pretending.
             let button = [content_x + content_w - 64.0, y + 30.0, 50.0, 24.0];
-            let running = crate::updater::client_transfer_state();
+            let running = horizon_client::client_catalog::clients::client_transfer_state();
             let downloading = running.0 > 0 && running.1 > 0;
             let label = if !client.android {
                 "Info".to_owned()
@@ -14774,14 +14774,14 @@ impl Launcher {
         let ready = crate::updater::client_apk_ready();
         match &build {
             Some(build) if client.android => {
-                let state = crate::updater::client_transfer_state();
+                let state = horizon_client::client_catalog::clients::client_transfer_state();
                 let busy = state.0 > 0 && state.1 > 0;
                 let primary = [sx + 16.0, sy + 78.0, sheet_w - 32.0, 40.0];
                 let (label, note) = if let Some(apk) = ready.as_ref() {
                     (format!("Install {client_name}"), format!("Downloaded: {}", apk.file_name().unwrap_or_default().to_string_lossy()))
                 } else if busy {
                     (format!("Downloading… {:.0}%", (state.0 as f32 / state.1 as f32 * 100.0).clamp(0.0, 100.0)), format!("{:.1} of {:.1} MB", state.0 as f32 / 1_048_576.0, state.1 as f32 / 1_048_576.0))
-                } else if crate::updater::client_apk_source(client_name).is_some() {
+                } else if horizon_client::client_catalog::clients::apk_source(client_name).is_some() {
                     (
                         format!("Download {client_name}"),
                         "The APK for this phone, from the project's own release".to_owned(),

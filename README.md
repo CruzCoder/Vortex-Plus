@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/media/volt-plus/logo.png" width="230" alt="Volt Plus logo" />
+  <img src="docs/media/vortex-plus/logo.png" width="230" alt="Vortex+ logo" />
 </p>
 
-<h1 align="center">Volt Plus</h1>
+<h1 align="center">Vortex+</h1>
 
 <p align="center">
   <b>A high-performance native Android port of Minecraft: Java Edition 26.3, rewritten in Rust with <code>wgpu</code> (Vulkan &amp; OpenGL ES).</b><br />
@@ -10,22 +10,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/decreased890-del/volt-plus/releases"><img src="https://img.shields.io/github/downloads/decreased890-del/volt-plus/total?style=for-the-badge&label=Downloads&logo=github&logoColor=white" alt="Total downloads" /></a>
-  <a href="https://github.com/decreased890-del/volt-plus/releases/latest"><img src="https://img.shields.io/github/v/release/decreased890-del/volt-plus?style=for-the-badge&label=Release&logo=github&logoColor=white" alt="Latest release" /></a>
-  <a href="https://github.com/decreased890-del/volt-plus/releases"><img src="https://img.shields.io/github/downloads/decreased890-del/volt-plus/latest/total?style=for-the-badge&label=Latest%20APK%20downloads&logo=android&logoColor=white" alt="Downloads of the latest release" /></a>
+  <a href="https://github.com/CruzCoder/Vortex-Plus/releases"><img src="https://img.shields.io/github/downloads/CruzCoder/Vortex-Plus/total?style=for-the-badge&label=Downloads&logo=github&logoColor=white" alt="Total downloads" /></a>
+  <a href="https://github.com/CruzCoder/Vortex-Plus/releases/latest"><img src="https://img.shields.io/github/v/release/CruzCoder/Vortex-Plus?style=for-the-badge&label=Release&logo=github&logoColor=white" alt="Latest release" /></a>
+  <a href="https://github.com/CruzCoder/Vortex-Plus/releases"><img src="https://img.shields.io/github/downloads/CruzCoder/Vortex-Plus/latest/total?style=for-the-badge&label=Latest%20APK%20downloads&logo=android&logoColor=white" alt="Downloads of the latest release" /></a>
 </p>
 
 <p align="center">
-  <a href="https://discord.gg/pSVVJ7PbrJ"><img src="https://img.shields.io/badge/Join%20the%20Discord-pSVVJ7PbrJ-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Volt Plus Discord" /></a>
+  <a href="https://discord.gg/z42KVFr3f"><img src="https://img.shields.io/badge/Join%20the%20Discord-Vortex%20Studio-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Vortex+ Discord" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4527A0?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License: MIT" /></a>
-  <a href="https://github.com/decreased890-del/volt-plus"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
-  <a href="https://github.com/decreased890-del/volt-plus"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
+  <a href="https://github.com/CruzCoder/Vortex-Plus"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
+  <a href="https://github.com/CruzCoder/Vortex-Plus"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/decreased890-del/volt-plus/releases/latest"><b>⬇ Download the latest APK</b></a>
+  <a href="https://github.com/CruzCoder/Vortex-Plus/releases/latest"><b>⬇ Download the latest APK</b></a>
   &nbsp;·&nbsp;
-  <a href="https://discord.gg/pSVVJ7PbrJ"><b>💬 Discord</b></a>
+  <a href="https://discord.gg/z42KVFr3f"><b>💬 Discord</b></a>
   &nbsp;·&nbsp;
   <a href="docs/android.md">Build guide</a>
   &nbsp;·&nbsp;
@@ -39,13 +39,15 @@
 ## Watch the intro
 
 <p align="center">
-  <a href="https://github.com/decreased890-del/volt-plus/blob/Volt-plus/packaging/android/media/intro.mp4?raw=true" title="Play the intro with sound">
-    <img src="docs/media/volt-plus/intro.gif" width="720" alt="Volt Plus intro animation — click to play with sound" />
+  <a href="packaging/android/media/intro.mp4" title="Play the intro">
+    <img src="docs/media/vortex-plus/intro.gif" width="720" alt="Vortex intro animation — the blue 3D V in a light from above, then VORTEX and V+ Vortex Studio" />
   </a>
   <br />
-  <a href="https://github.com/decreased890-del/volt-plus/blob/Volt-plus/packaging/android/media/intro.mp4?raw=true"><b>▶ Play the intro with sound</b></a>
+  <a href="packaging/android/media/intro.mp4"><b>▶ Play the intro</b></a>
   <br />
-  <sub>The same 5-second clip the launcher plays on first start (<code>packaging/android/media/intro.mp4</code>, 1080p60, 4.2 MB).</sub>
+  <sub>Vortex's 5-second startup clip (<code>packaging/android/media/intro.mp4</code>, 1080p60, silent):
+  the blue **V** in a light from above, then <b>VORTEX</b> and <b>V+ VORTEX STUDIO</b>. Drawn in code by
+  <code>tools/vortex_intro.py</code> — run it to change the timing or the colours.</sub>
 </p>
 
 ---
@@ -53,20 +55,20 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/media/volt-plus/launcher.jpg" width="100%" alt="Volt Plus launcher home" />
+  <img src="docs/media/vortex-plus/launcher.jpg" width="100%" alt="Vortex+ launcher home" />
 </p>
 
 | **Mods** | **Resource Packs** |
 | :---: | :---: |
-| ![Mods tab: 260 curated mods, one-tap install](docs/media/volt-plus/mods.jpg) | ![Resource packs catalog with Modrinth results](docs/media/volt-plus/resource-packs.jpg) |
+| ![Mods tab: 260 curated mods, one-tap install](docs/media/vortex-plus/mods.jpg) | ![Resource packs catalog with Modrinth results](docs/media/vortex-plus/resource-packs.jpg) |
 
 | **Shader Packs** | **Content Library** |
 | :---: | :---: |
-| ![Shader packs: Volt and Modrinth catalogs](docs/media/volt-plus/shader-packs.jpg) | ![Installed content: mods, packs and shaders](docs/media/volt-plus/content-library.jpg) |
+| ![Shader packs: Vortex and Modrinth catalogs](docs/media/vortex-plus/shader-packs.jpg) | ![Installed content: mods, packs and shaders](docs/media/vortex-plus/content-library.jpg) |
 
 | **Skins & Capes Studio** | **Settings** |
 | :---: | :---: |
-| ![Skins and capes studio with the 3D character preview](docs/media/volt-plus/skins.jpg) | ![Settings: video, launcher, controls, diagnostics, account](docs/media/volt-plus/settings.jpg) |
+| ![Skins and capes studio with the 3D character preview](docs/media/vortex-plus/skins.jpg) | ![Settings: video, launcher, controls, diagnostics, account](docs/media/vortex-plus/settings.jpg) |
 
 ---
 
@@ -76,8 +78,8 @@
 - 📁 **Content library**: mods (`.hmod`), resource packs and shaders in one place, with a built-in file manager for the folders behind them.
 - 🔄 **In-app updater**: checks GitHub releases on start, downloads in the background, shows the changelog and installs the APK.
 - ⚡ **Performance**: uncapped frame rate up to 260 FPS, battery-saver VSync mode, resolution scaling 25–100 %, fast chunk uploads, cave and entity culling.
-- 🎮 **Touch controls**: four control styles including MCPE Bedrock, dynamic floating joystick, the Volt+ Control Hub and a full on-screen layout editor with opacity and sizing.
-- 🎬 **Screen recorder**: 240p–1440p × 30–165 FPS, microphone / in-game / no audio, raw gameplay (HUD hidden) or with controls, straight into `Movies/VoltPlus`.
+- 🎮 **Touch controls**: four control styles including MCPE Bedrock, dynamic floating joystick, the Vortex+ Control Hub and a full on-screen layout editor with opacity and sizing.
+- 🎬 **Screen recorder**: 240p–1440p × 30–165 FPS, microphone / in-game / no audio, raw gameplay (HUD hidden) or with controls, straight into `Movies/VortexPlus`.
 - 🌐 **Java multiplayer**: direct connections to Java Edition servers and LAN worlds, online or offline mode.
 
 ---
@@ -118,26 +120,26 @@ Contributions, bug reports and optimisations are welcome.
 
 ## About this fork
 
-**Volt Plus** is an open fork of **Starling**, which itself builds on the **Horizon** Rust engine and Android port. It is maintained in the open so you can fork it, customize it, and add whatever features, mods, themes, or improvements you want under the terms of the [MIT License](LICENSE).
+**Vortex+** is an open fork of **Starling**, which itself builds on the **Horizon** Rust engine and Android port. It is maintained in the open so you can fork it, customize it, and add whatever features, mods, themes, or improvements you want under the terms of the [MIT License](LICENSE).
 
 ---
 
 ## License & legal
 
-- **Real MIT License:** Volt Plus is genuinely licensed under the standard, verbatim OSI-approved **[MIT License](LICENSE)**. It is not a custom or fake license — anyone is free to use, copy, modify, merge, publish, distribute, fork, and add what they want, provided the original copyright and permission notices are kept intact.
-- **Upstream attribution:** Volt Plus is a fork of **Starling**, built on the **Horizon** Rust engine (`Copyright (c) 2026 Ludovic Marie and the Horizon contributors`). Both upstream copyright notices are preserved in [`LICENSE`](LICENSE), and full third-party component licenses and provenance are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- **Real MIT License:** Vortex+ is genuinely licensed under the standard, verbatim OSI-approved **[MIT License](LICENSE)**. It is not a custom or fake license — anyone is free to use, copy, modify, merge, publish, distribute, fork, and add what they want, provided the original copyright and permission notices are kept intact.
+- **Upstream attribution:** Vortex+ is a fork of **Starling**, built on the **Horizon** Rust engine (`Copyright (c) 2026 Ludovic Marie and the Horizon contributors`). Both upstream copyright notices are preserved in [`LICENSE`](LICENSE), and full third-party component licenses and provenance are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - **Trademarks & assets:** Minecraft is a trademark of Mojang Synergies AB. This project is not affiliated with, endorsed by, or associated with Mojang or Microsoft.
 - **Clean source tree:** No proprietary game assets, jars, or binary resources are stored in this repository.
 
 ---
 
 <p align="center">
-  <img src="docs/media/volt-plus/owner.jpg" width="220" alt="Volt Plus owner" />
+  <img src="docs/media/vortex-plus/owner.jpg" width="220" alt="Vortex+ owner" />
 </p>
 
 <h3 align="center">Owner</h3>
 
 <p align="center">
-  <b>Volt Plus</b> is built and maintained by its owner.<br />
-  Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/decreased890-del/volt-plus">GitHub</a>
+  <b>Vortex+</b> is built and maintained by its owner.<br />
+  Questions, bug reports and builds: <a href="https://discord.gg/z42KVFr3f">Discord</a> · <a href="https://github.com/CruzCoder/Vortex-Plus">GitHub</a>
 </p>

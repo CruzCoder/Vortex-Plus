@@ -20,6 +20,7 @@ mod github_mods_page;
 mod home;
 mod home_tabs;
 mod import_page;
+mod instance_art;
 mod instance_icons;
 mod instance_mods;
 mod instances_page;

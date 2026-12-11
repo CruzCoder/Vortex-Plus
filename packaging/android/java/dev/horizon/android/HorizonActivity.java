@@ -83,14 +83,14 @@ public final class HorizonActivity extends android.app.NativeActivity {
                 @Override public void run() {
                     try { startActivity(intent); }
                     catch (Throwable error) {
-                        android.util.Log.e("VoltJavaControls", "Could not start experimental studio", error);
+                        android.util.Log.e("VortexJavaControls", "Could not start experimental studio", error);
                         android.widget.Toast.makeText(HorizonActivity.this, "Could not open Java Control Studio", android.widget.Toast.LENGTH_LONG).show();
                     }
                 }
             });
             return true;
         } catch (Throwable error) {
-            android.util.Log.w("VoltJavaControls", "Experimental studio unavailable", error);
+            android.util.Log.w("VortexJavaControls", "Experimental studio unavailable", error);
             return false;
         }
     }
@@ -741,17 +741,74 @@ public final class HorizonActivity extends android.app.NativeActivity {
         }
     }
 
+    /**
+     * Hands a downloaded client APK to the package installer, the only use of this app's
+     * REQUEST_INSTALL_PACKAGES permission. Nothing is installed silently: Android's own dialog
+     * asks the player, and Android's "Install unknown apps" switch decides whether it may.
+     *
+     * <p>The file comes from {@link ClientDownloadProvider}, read-only and not exported, so the
+     * installer is the only app that ever sees these bytes.
+     */
+    public static boolean installApk(android.content.Context context, String path) {
+        if (context == null || path == null) return false;
+        java.io.File file = new java.io.File(path.trim());
+        try {
+            if (!file.isFile() || file.length() < 1024) return false;
+            if (!file.getCanonicalPath().contains("/client-downloads/")) return false;
+            if (!file.getName().endsWith(".apk")) return false;
+            // Android 8 and later gate this per app. Sending the player to that switch is the
+            // honest failure: the installer would otherwise refuse without saying why.
+            if (!context.getPackageManager().canRequestPackageInstalls()) {
+                android.content.Intent settings = new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + context.getPackageName()));
+                settings.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    context.startActivity(settings);
+                } catch (Throwable missing) {
+                    return false;
+                }
+                return true;
+            }
+            android.net.Uri uri = new android.net.Uri.Builder()
+                    .scheme("content")
+                    .authority(context.getPackageName() + ClientDownloadProvider.AUTHORITY_SUFFIX)
+                    .appendPath(file.getName())
+                    .build();
+            android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Throwable error) {
+            android.util.Log.w("HorizonActivity", "Failed to hand the APK to the installer", error);
+            try {
+                // Nothing can install it here: at least let the player open the file themselves.
+                android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                view.setDataAndType(android.net.Uri.fromFile(file),
+                        "application/vnd.android.package-archive");
+                view.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(view);
+                return true;
+            } catch (Throwable fallback) {
+                return false;
+            }
+        }
+    }
+
     public static boolean openUpdateUrl(android.content.Context context, String url) {
         if (context == null || url == null) return false;
         String trimmed = url.trim();
-        if (!trimmed.startsWith("https://github.com/decreased890-del/volt-plus/")
-                && !trimmed.startsWith("https://decreased890-del.github.io/volt-plus/")) {
+        // The build's own repository and Pages mirror: the only places this launcher points at.
+        if (!trimmed.startsWith("https://github.com/CruzCoder/Vortex-Plus/")
+                && !trimmed.startsWith("https://cruzcoder.github.io/Vortex-Plus/")) {
             return false;
         }
         String[] candidates = new String[] {
             trimmed,
-            "https://decreased890-del.github.io/volt-plus/#downloads",
-            "https://github.com/decreased890-del/volt-plus/releases/latest"
+            "https://cruzcoder.github.io/Vortex-Plus/#downloads",
+            "https://github.com/CruzCoder/Vortex-Plus/releases/latest"
         };
         for (String target : candidates) {
             if (target == null || target.isEmpty()) continue;

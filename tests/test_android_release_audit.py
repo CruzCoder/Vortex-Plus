@@ -111,16 +111,29 @@ class ReleaseAuditTests(unittest.TestCase):
         manifest = (root / 'packaging/android/AndroidManifest.xml').read_text(encoding='utf-8')
         activity = (root / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text(encoding='utf-8')
         gradle = (root / 'packaging/android/build.gradle').read_text(encoding='utf-8')
-        workflow = (root / '.github/workflows/volt-plus.yml').read_text(encoding='utf-8')
+        workflow = (root / '.github/workflows/vortex-plus.yml').read_text(encoding='utf-8')
         pages_sync = (root / 'tools/build_pages_site.py').read_text(encoding='utf-8')
 
-        self.assertNotIn('REQUEST_INSTALL_PACKAGES', manifest)
+        # One install permission, declared for one reason: the Clients page downloads a
+        # client's APK and hands it to the system installer, which still asks the player.
+        self.assertEqual(manifest.count('REQUEST_INSTALL_PACKAGES'), 1)
+        self.assertIn('MANAGE_UNKNOWN_APP_SOURCES', activity)
+        self.assertIn('canRequestPackageInstalls', activity)
+        # Downloads are handed to the system installer through one narrow, read-only provider.
+        self.assertIn('dev.horizon.android.ClientDownloadProvider', manifest)
+        self.assertIn('android:exported="false"', manifest)
         self.assertNotIn('ApkUpdateProvider', manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/ApkUpdateProvider.java').exists())
-        self.assertNotIn('ACTION_MANAGE_UNKNOWN_APP_SOURCES', activity)
-        self.assertNotIn('application/vnd.android.package-archive', activity)
-        self.assertIn("versionName '1.1.3'", gradle)
+        # The unknown-source switch is opened only from installApk, for a client APK the
+        # player downloaded; the app never asks for it at launch.
+        self.assertEqual(activity.count('ACTION_MANAGE_UNKNOWN_APP_SOURCES'), 1)
+        self.assertLess(activity.find('installApk('),
+                        activity.find('ACTION_MANAGE_UNKNOWN_APP_SOURCES'))
+        # The installer intent is the only place the APK MIME type may appear.
+        self.assertEqual(activity.count('application/vnd.android.package-archive'), 2)
+        self.assertIn('public static boolean installApk(', activity)
+        self.assertIn("versionName '1.2.2'", gradle)
         self.assertIn('publish-release:', workflow)
-        self.assertIn('gh release create v1.1.3', workflow)
+        self.assertIn('gh release create v1.2.2', workflow)
         self.assertIn('deploy-website:', workflow)
         self.assertIn('"tag_name": "v1.1.2"', pages_sync)

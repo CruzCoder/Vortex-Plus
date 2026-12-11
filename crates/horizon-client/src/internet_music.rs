@@ -1327,7 +1327,7 @@ fn open_track_audio_stream(track: &MusicTrack) -> Result<(ureq::Response, String
         let mut dynamic = Vec::new();
         for host in audius_hosts(&api_agent).into_iter().take(5) {
             // 1. Ask discovery node for the signed content-node URL via no_redirect=true
-            let nr_url = format!("{host}/v1/tracks/{tid}/stream?no_redirect=true&app_name=VoltPlus");
+            let nr_url = format!("{host}/v1/tracks/{tid}/stream?no_redirect=true&app_name=VortexPlus");
             if let Ok(resp) = api_agent.get(&nr_url).call()
                 && let Ok(val) = resp.into_json::<serde_json::Value>()
             {
@@ -1336,7 +1336,7 @@ fn open_track_audio_stream(track: &MusicTrack) -> Result<(ureq::Response, String
                 }
             }
             // 2. Ask track metadata for stream.url + stream.mirrors
-            let meta_url = format!("{host}/v1/tracks/{tid}?app_name=VoltPlus");
+            let meta_url = format!("{host}/v1/tracks/{tid}?app_name=VortexPlus");
             if let Ok(resp) = api_agent.get(&meta_url).call()
                 && let Ok(val) = resp.into_json::<serde_json::Value>()
             {
@@ -1354,7 +1354,7 @@ fn open_track_audio_stream(track: &MusicTrack) -> Result<(ureq::Response, String
             // 3. Direct /stream endpoint on this discovery host
             push_unique_url(
                 &mut dynamic,
-                &format!("{host}/v1/tracks/{tid}/stream?app_name=VoltPlus"),
+                &format!("{host}/v1/tracks/{tid}/stream?app_name=VortexPlus"),
             );
         }
         for url in dynamic {
@@ -1434,11 +1434,11 @@ fn parse_audius_tracks(host: &str, json: &serde_json::Value) -> Vec<MusicTrack> 
         }
         push_unique_url(
             &mut candidates,
-            &format!("{host}/v1/tracks/{id}/stream?app_name=VoltPlus"),
+            &format!("{host}/v1/tracks/{id}/stream?app_name=VortexPlus"),
         );
         push_unique_url(
             &mut candidates,
-            &format!("https://api.audius.co/v1/tracks/{id}/stream?app_name=VoltPlus"),
+            &format!("https://api.audius.co/v1/tracks/{id}/stream?app_name=VortexPlus"),
         );
         let stream_url = candidates.remove(0);
         out.push(MusicTrack {
@@ -1510,17 +1510,17 @@ fn search_audius_paged(
                 let enc_g =
                     url::form_urlencoded::byte_serialize(g.as_bytes()).collect::<String>();
                 format!(
-                    "{host}/v1/tracks/trending?genre={enc_g}{time_param}&limit={limit}&offset={offset}&app_name=VoltPlus"
+                    "{host}/v1/tracks/trending?genre={enc_g}{time_param}&limit={limit}&offset={offset}&app_name=VortexPlus"
                 )
             } else {
                 format!(
-                    "{host}/v1/tracks/trending?{time_param}limit={limit}&offset={offset}&app_name=VoltPlus"
+                    "{host}/v1/tracks/trending?{time_param}limit={limit}&offset={offset}&app_name=VortexPlus"
                 )
                 .replace("?&", "?")
             }
         } else {
             format!(
-                "{host}/v1/tracks/search?query={encoded_q}&sort_method={sort_param}&limit={limit}&offset={offset}&app_name=VoltPlus"
+                "{host}/v1/tracks/search?query={encoded_q}&sort_method={sort_param}&limit={limit}&offset={offset}&app_name=VortexPlus"
             )
         };
         match agent.get(&endpoint).call() {
@@ -1529,7 +1529,7 @@ fn search_audius_paged(
                     let mut tracks = parse_audius_tracks(&host, &json);
                     if tracks.is_empty() && trimmed.is_empty() && genre_clean.is_some() {
                         let fallback_ep = format!(
-                            "{host}/v1/tracks/search?query={encoded_q}&sort_method={sort_param}&limit={limit}&offset={offset}&app_name=VoltPlus"
+                            "{host}/v1/tracks/search?query={encoded_q}&sort_method={sort_param}&limit={limit}&offset={offset}&app_name=VortexPlus"
                         );
                         if let Ok(r2) = agent.get(&fallback_ep).call()
                             && let Ok(j2) = r2.into_json::<serde_json::Value>()

@@ -35,9 +35,9 @@ class AndroidStabilityTests(unittest.TestCase):
         self.assertIn('end_frame(&mut self.limiter, limit', limiter)
 
     def test_debug_only_branch_does_not_trigger_release(self):
-        debug = text('.github/workflows/volt-plus-debug.yml')
-        release = text('.github/workflows/volt-plus.yml')
-        branch = 'arena/d8a7f449-volt-plus'
+        debug = text('.github/workflows/vortex-plus-debug.yml')
+        release = text('.github/workflows/vortex-plus.yml')
+        branch = 'arena/vortex-debug'
         self.assertIn(branch, debug.split('  workflow_dispatch:', 1)[0])
         self.assertNotIn(branch, release.split('  workflow_dispatch:', 1)[0])
         self.assertNotIn("github.ref == 'refs/heads/" + branch + "'", release.split('    runs-on:', 1)[0])

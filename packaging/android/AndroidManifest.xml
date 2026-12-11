@@ -8,9 +8,20 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Downloading a client's APK into the launcher, then handing it to Android's package
+         installer (Clients page: Download -> Install). This permission only makes the install
+         dialog possible: it never installs anything by itself, the player confirms in Android's
+         own dialog, and Android 8+ additionally requires "Install unknown apps" for Vortex+,
+         which the launcher offers to open instead of failing silently. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Discord Rich Presence: the Discord app publishes cards through a bound service, and
          Android 11 and later only let the app see a package it declares here. -->
     <queries>
+        <!-- The package installer, which gets the downloaded APK. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
         <package android:name="com.discord" />
         <package android:name="com.discord.beta" />
         <package android:name="com.discord.alpha" />
@@ -34,6 +45,9 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <!-- The one bridge to Android's package installer: a downloaded client APK, read-only,
+             not exported, only reachable through the install intent's read grant. -->
+        <provider android:name="dev.horizon.android.ClientDownloadProvider" android:authorities="${applicationId}.clientdownloads" android:exported="false" android:grantUriPermissions="true" />
         <!-- Records the screen from the game's own overlay (see RecorderService). -->
         <service android:name="dev.horizon.android.RecorderService" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="true" />
         <activity android:name="dev.horizon.android.HorizonActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|screenLayout" android:windowSoftInputMode="adjustResize" android:theme="@style/HorizonGameTheme">

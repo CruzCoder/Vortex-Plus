@@ -43,6 +43,12 @@ pub struct TouchUi {
     pub hub_scroll_drag: Option<(u64, f32, f32, bool)>,
     pub presets_modal_open: bool,
     pub preset_dialog: Option<PresetDialogState>,
+    /// Vortex In Game Switcher: the accounts, the note under them and the offline name being
+    /// typed. The Account tab reads and draws it; the game applies a choice.
+    pub switcher: crate::ingame_switcher::Panel,
+    /// The sheet pixel the last builder tap landed on. The hit test knows the finger's place
+    /// inside a part; the action that follows only knows which part, so the pixel waits here.
+    pub skin_build_point: Option<(u32, u32)>,
     pub cached_presets: Vec<crate::touch::PresetMeta>,
     pub cached_presets_style: Option<crate::touch::ControlStyle>,
     pub sensitivity_dragging: bool,
@@ -68,17 +74,17 @@ pub struct TouchUi {
     pub music_search_tab: bool,
     /// Whether the in-game Music search field is currently focused for Android OSK input.
     pub music_editing_search: bool,
-    /// Built-in Volt+ Extras mods state (all 84 built-in client mods).
+    /// Built-in Vortex+ Extras mods state (all 84 built-in client mods).
     pub volt_extras: crate::extras::VoltExtras,
-    /// Which Volt+ Extras mod (`0..84`) is currently opened for per-mod configuration (`None` = list).
+    /// Which Vortex+ Extras mod (`0..84`) is currently opened for per-mod configuration (`None` = list).
     pub volt_extras_config_mod: Option<u8>,
-    /// Active Volt+ Extras category filter tab (`0=All, 1=PvP, 2=HUD, 3=Camera, 4=World, 5=Utility`).
+    /// Active Vortex+ Extras category filter tab (`0=All, 1=PvP, 2=HUD, 3=Camera, 4=World, 5=Utility`).
     pub volt_extras_cat: u8,
-    /// Search query inside Volt+ Extras Control Hub tab.
+    /// Search query inside Vortex+ Extras Control Hub tab.
     pub volt_extras_search: String,
-    /// Whether the Volt+ Extras search bar is focused for typing / Android OSK.
+    /// Whether the Vortex+ Extras search bar is focused for typing / Android OSK.
     pub volt_extras_search_focused: bool,
-    /// Volt+ Extras enabled filter (`0=All, 1=Enabled, 2=Disabled`).
+    /// Vortex+ Extras enabled filter (`0=All, 1=Enabled, 2=Disabled`).
     pub volt_extras_filter: u8,
     /// When true, sort enabled mods to the top of the list.
     pub volt_extras_sort_enabled: bool,
@@ -151,6 +157,8 @@ impl Default for TouchUi {
             page_anim: Cell::new(0.0),
             hub_scroll_drag: None,
             presets_modal_open: false,
+            switcher: Default::default(),
+            skin_build_point: None,
             preset_dialog: None,
             cached_presets: Vec::new(),
             cached_presets_style: None,
@@ -308,6 +316,33 @@ pub enum InGameMenuAction {
     UpdateVoltExtras(crate::extras::VoltExtras),
     VoltQuickAction(crate::extras::VoltQuickAction),
     FocusVoltExtrasSearch,
+    /// Vortex In Game Switcher: play as the signed-in account with this key (its UUID).
+    SwitchToAccount(String),
+    /// Play as this offline name (kept in the launcher's list the first time).
+    SwitchToOffline(String),
+    /// Type a new offline name: the game shows the keyboard for `AddingOfflineName`.
+    BeginAddOffline,
+    /// The typed name is done; the game hides the keyboard.
+    FinishAddOffline,
+    /// Allow or block mods from outside Vortex+ (the game reloads its mod list).
+    SetThirdPartyMods(bool),
+    /// Import a skin from Android's files (a PNG); it is worn once the player picks it.
+    ImportSwitcherSkin,
+    /// The Build section's own buttons: the painter, its paints, tools and saves.
+    ToggleSkinBuilder,
+    SkinBuildBase(u8),
+    SkinBuildColor(usize),
+    SkinBuildTool,
+    SkinBuildBrush,
+    SkinBuildPart(u8),
+    SkinBuildStamp,
+    SkinBuildName,
+    SkinBuildImport,
+    SkinBuildSave,
+    SkinBuildClose,
+    /// Opens a client's own download page from the Accounts & Skins tab (index from
+    /// `clients::rows_where(Some(true))`).
+    OpenClientBuild(u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -854,7 +889,7 @@ impl TouchUi {
         Some(tok.to_owned())
     }
 
-    /// Captures a physical or soft-keyboard `KeyCode` when a Volt+ Extras mod keybind picker is open.
+    /// Captures a physical or soft-keyboard `KeyCode` when a Vortex+ Extras mod keybind picker is open.
     pub fn capture_volt_key_picker_key(&mut self, code: KeyCode) -> Option<crate::extras::VoltExtras> {
         let (mod_id, is_use, _) = self.volt_key_picker?;
         if code == KeyCode::Escape {
@@ -867,7 +902,7 @@ impl TouchUi {
         Some(self.volt_extras.clone())
     }
 
-    /// Captures a typed character from the Android soft keyboard when a Volt+ Extras mod keybind picker is open.
+    /// Captures a typed character from the Android soft keyboard when a Vortex+ Extras mod keybind picker is open.
     pub fn capture_volt_key_picker_text(&mut self, text: &str) -> Option<crate::extras::VoltExtras> {
         let (mod_id, is_use, _) = self.volt_key_picker?;
         let ch = text.chars().find(|c| !c.is_control())?;
@@ -1306,7 +1341,7 @@ const COLOR_SWATCHES: [(u32, &str); 8] = [
     (crate::ui_theme::color::hex(0x9A7BFF, 235), "Violet"),
     (crate::ui_theme::color::hex(0xD0BCFF, 235), "Lavender"),
     (crate::ui_theme::color::hex(0x38BDF8, 235), "Cyan"),
-    (crate::ui_theme::color::hex(0x34D399, 235), "Emerald"),
+    (crate::ui_theme::color::hex(0x2F6FE0, 235), "Vortex Blue"),
     (crate::ui_theme::color::hex(0xFBBF24, 235), "Amber"),
     (crate::ui_theme::color::hex(0xF87171, 235), "Crimson"),
     (crate::ui_theme::color::hex(0xF4EFFA, 235), "Snow"),
@@ -2055,6 +2090,127 @@ fn record_cells(cx: f32, cw: f32, body_y: f32) -> RecordCells {
     }
 }
 
+/// The Build section's controls, in GUI coordinates, for one width. The hit test and the
+/// painter both read this, so a tap always lands on the control it looks like it lands on.
+pub struct SkinBuildRects {
+    pub close: [f32; 4],
+    /// The 12 part cells, in `skin_paint::PARTS` order: one sheet pixel is `cell` dp.
+    pub cells: [[f32; 4]; 12],
+    pub bases: [[f32; 4]; 4],
+    pub palette: [[f32; 4]; 12],
+    pub tool: [f32; 4],
+    pub brush: [f32; 4],
+    pub name: [f32; 4],
+    pub stamp: [f32; 4],
+    pub import: [f32; 4],
+    pub save: [f32; 4],
+    /// The grid's own rectangle (all cells), for its outline.
+    pub grid: [f32; 4],
+}
+
+/// One cell is this many dp, so a 64-pixel sheet is dragged about rather than aimed at.
+pub const SKIN_CELL: f32 = 6.0;
+
+/// `None` while the builder is closed: the pinned card it opens from is the tap target then.
+pub fn skin_builder_rects(x: f32, w: f32, y: f32) -> Option<SkinBuildRects> {
+    let cell = SKIN_CELL;
+    // 32 sheet columns wide: the widest row of PARTS cells (arm + leg side by side).
+    let scale = (w / 34.0 / cell).clamp(0.62, 1.0);
+    let c = cell * scale;
+    let x0 = x;
+    let row_y = |sheet_y: u32| y + 22.0 + sheet_y as f32 * c;
+    let mut cells = [[0.0; 4]; 12];
+    for (i, part) in crate::skin_paint::PARTS.iter().enumerate() {
+        let [gx, gy, gw, gh] = part.cell;
+        cells[i] = [
+            x0 + gx as f32 * c,
+            row_y(gy),
+            gw as f32 * c,
+            gh as f32 * c,
+        ];
+    }
+    let grid_bottom = row_y(48);
+    let mut after = grid_bottom + 10.0;
+    let chip = |x: f32, y: f32, w: f32| [x, y, w, 26.0];
+    let bases = [
+        chip(x0, after, (w - 8.0) * 0.25 - 4.0),
+        chip(x0 + (w - 8.0) * 0.25, after, (w - 8.0) * 0.25 - 4.0),
+        chip(x0 + (w - 8.0) * 0.5, after, (w - 8.0) * 0.25 - 4.0),
+        chip(x0 + (w - 8.0) * 0.75, after, (w - 8.0) * 0.25 - 4.0),
+    ];
+    after += 34.0;
+    let sw = 24.0;
+    let gap = ((w - 8.0) - sw * 12.0) / 11.0;
+    let palette: [[f32; 4]; 12] = std::array::from_fn(|i| {
+        [x0 + i as f32 * (sw + gap), after, sw, sw]
+    });
+    after += sw + 10.0;
+    let tool = [x0, after, (w - 20.0) / 3.0, 30.0];
+    let brush = [x0 + (w - 20.0) / 3.0 + 10.0, after, (w - 20.0) / 3.0, 30.0];
+    let name = [x0 + 2.0 * ((w - 20.0) / 3.0 + 10.0), after, (w - 20.0) / 3.0, 30.0];
+    after += 38.0;
+    let third = (w - 20.0) / 3.0;
+    let stamp = [x0, after, third, 34.0];
+    let import = [x0 + third + 10.0, after, third, 34.0];
+    let save = [x0 + 2.0 * (third + 10.0), after, third, 34.0];
+    let close = [x0 + w - 62.0, y - 2.0, 62.0, 22.0];
+    let grid = [x0 - 1.0, row_y(1) - 2.0, w, grid_bottom - row_y(1) + 4.0];
+    Some(SkinBuildRects {
+        close,
+        cells,
+        bases,
+        palette,
+        tool,
+        brush,
+        name,
+        stamp,
+        import,
+        save,
+        grid,
+    })
+}
+
+/// The "Get a client" section under the skin card: one row per downloadable client, and its
+/// height, so the tab's scroll range ends on the last one.
+pub struct ClientBuildRects {
+    pub rows: Vec<[f32; 4]>,
+}
+
+pub const CLIENT_ROW_H: f32 = 46.0;
+
+pub fn client_build_rects(x: f32, w: f32, y: f32) -> ClientBuildRects {
+    let rows = (0..crate::client_catalog::clients::count(Some(true)))
+        .map(|i| [x, y + 26.0 + i as f32 * (CLIENT_ROW_H + 8.0), w, CLIENT_ROW_H])
+        .collect();
+    ClientBuildRects { rows }
+}
+
+/// The section's height below `y`: its title line plus every Android client's row.
+pub fn client_build_height() -> f32 {
+    let count = crate::client_catalog::clients::count(Some(true));
+    26.0 + count as f32 * (CLIENT_ROW_H + 8.0) + 4.0
+}
+
+/// The part a point lands in, and the sheet pixel under the finger (for a flood fill).
+pub fn skin_builder_hit(rects: &SkinBuildRects, p: [f32; 2]) -> Option<(u8, u32, u32)> {
+    for (i, r) in rects.cells.iter().enumerate() {
+        if p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3] {
+            let part = crate::skin_paint::PARTS[i];
+            let sx = part.sheet[0] as f32 + (p[0] - r[0]) / r[2] * part.sheet[2] as f32;
+            let sy = part.sheet[1] as f32 + (p[1] - r[1]) / r[3] * part.sheet[3] as f32;
+            return Some((i as u8, sx as u32, sy as u32));
+        }
+    }
+    None
+}
+
+/// The builder's height below `y`, so the tab's scroll range includes it.
+pub fn skin_builder_height(w: f32, y: f32) -> f32 {
+    skin_builder_rects(0.0, w, y)
+        .map(|r| r.save[1] + r.save[3] + 12.0 - y)
+        .unwrap_or(0.0)
+}
+
 fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
     let dw = (w - 16.0).clamp(368.0, 628.0);
     let dh = (h - 12.0).clamp(276.0, 424.0);
@@ -2070,7 +2226,7 @@ fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) 
 
 struct HubSidebarRects {
     quick_studio: [f32; 4],
-    tabs: [[f32; 4]; 10],
+    tabs: [[f32; 4]; 11],
     done_btn: [f32; 4],
     close_x: [f32; 4],
     mode_badge: [f32; 4],
@@ -2085,8 +2241,8 @@ fn hub_sidebar_rects(dx: f32, dy: f32, dw: f32, dh: f32, side_w: f32) -> HubSide
     let tabs_top = quick_studio[1] + quick_studio[3] + 7.0;
     let tabs_avail = (done_y - 7.0 - tabs_top).max(120.0);
     let gap = 4.0;
-    let tab_h = ((tabs_avail - gap * 9.0) / 10.0).clamp(14.0, 30.0);
-    let mut tabs = [[0.0f32; 4]; 10];
+    let tab_h = ((tabs_avail - gap * 10.0) / 11.0).clamp(11.0, 30.0);
+    let mut tabs = [[0.0f32; 4]; 11];
     for (i, slot) in tabs.iter_mut().enumerate() {
         *slot = [
             dx + pad,
@@ -2422,7 +2578,7 @@ impl TouchUi {
             }
         }
 
-        // 0a. If Volt+ Extras Mod Keybind Picker Modal is open:
+        // 0a. If Vortex+ Extras Mod Keybind Picker Modal is open:
         if let Some((mod_id, is_use, step)) = self.volt_key_picker {
             use crate::touch::PickerStep;
             if let Some((drag_id, last_x, mut moved)) = self.custom_kb_drag
@@ -3135,7 +3291,7 @@ impl TouchUi {
             return Some(InGameMenuAction::Close);
         }
 
-        // 3. Main Horizon Control Hub Dialog (Option 2 Volt Graphics Sidebar + Panel)
+        // 3. Main Horizon Control Hub Dialog (Vortex sidebar + panel)
         let sb_rects = hub_sidebar_rects(dx, dy, dw, dh, side_w);
         if phase == TouchPhase::Started {
             if !inside([dx, dy, dw, dh])
@@ -3185,6 +3341,11 @@ impl TouchUi {
                         }
                         if next_tab == 9 {
                             self.volt_extras_config_mod = None;
+                        }
+                        if next_tab == 10 {
+                            // Who plays can change while the game runs (the launcher, another
+                            // game): the Account tab reads the list again every time it opens.
+                            crate::ingame_switcher::refresh(&mut self.switcher);
                         }
                     }
                     return Some(InGameMenuAction::Close);
@@ -3905,10 +4066,135 @@ impl TouchUi {
                     }
                 }
             }
+            10 => {
+                // Vortex In Game Switcher: one row per account or offline name, the add row,
+                // the third-party mods switch, and the credit line under them.
+                let body_y = body_top - self.hub_scroll;
+                let row_y = body_y + 40.0;
+                let shown = self.switcher.rows.len();
+                for (idx, row) in self.switcher.rows.iter().enumerate() {
+                    let ry = row_y + idx as f32 * 52.0;
+                    if inside([cx, ry, cw, 46.0]) {
+                        if row.active {
+                            return Some(InGameMenuAction::Close);
+                        }
+                        return Some(if row.offline {
+                            InGameMenuAction::SwitchToOffline(row.key.clone())
+                        } else {
+                            InGameMenuAction::SwitchToAccount(row.key.clone())
+                        });
+                    }
+                }
+                let add_y = row_y + shown as f32 * 52.0 + 2.0;
+                if inside([cx, add_y, cw, 40.0]) {
+                    self.switcher.adding = Some(String::new());
+                    self.switcher.note.clear();
+                    return Some(InGameMenuAction::BeginAddOffline);
+                }
+                // The hint line sits under the add row, the typing field takes its place.
+                let typing_y = add_y + 48.0;
+                let field = [cx, typing_y, cw - 74.0, 42.0];
+                let done = [cx + cw - 68.0, typing_y + 6.0, 68.0, 32.0];
+                if self.switcher.adding.is_some() {
+                    if inside(field) {
+                        return Some(InGameMenuAction::BeginAddOffline);
+                    }
+                    if inside(done) {
+                        let Some(name) = self.switcher.adding.take() else {
+                            return Some(InGameMenuAction::Close);
+                        };
+                        let name = name.trim().to_owned();
+                        if crate::ingame_switcher::valid_offline_name(&name) {
+                            return Some(InGameMenuAction::SwitchToOffline(name));
+                        }
+                        self.switcher.note =
+                            "An offline name is 3 to 16 letters, digits or _.".to_owned();
+                        return Some(InGameMenuAction::FinishAddOffline);
+                    }
+                    return Some(InGameMenuAction::Close);
+                }
+                let switch_y = typing_y + 54.0;
+                if inside([cx, switch_y, cw, 52.0]) {
+                    return Some(InGameMenuAction::SetThirdPartyMods(
+                        !self.switcher.third_party,
+                    ));
+                }
+                if inside([cx, switch_y + 58.0, cw, 44.0]) {
+                    // The picker takes the window: the hub steps out of its way, and the
+                    // landing import is reported when it arrives.
+                    self.switcher.pending_skin = true;
+                    self.floating_menu = false;
+                    return Some(InGameMenuAction::ImportSwitcherSkin);
+                }
+                let build_y = switch_y + 112.0;
+                if self.switcher.builder.is_none() {
+                    if inside([cx, build_y, cw, 50.0]) {
+                        return Some(InGameMenuAction::ToggleSkinBuilder);
+                    }
+                } else if let Some(rects) = skin_builder_rects(cx, cw, build_y + 6.0) {
+                    {
+                        if inside(rects.close) {
+                            return Some(InGameMenuAction::SkinBuildClose);
+                        }
+                        // The canvas: a finger that lands on a part paints there, and the
+                        // builder's board scrolls with the pane like everything else.
+                        if let Some((part, px, py)) = skin_builder_hit(&rects, p) {
+                            self.skin_build_point = Some((px, py));
+                            return Some(InGameMenuAction::SkinBuildPart(part));
+                        }
+                        if inside(rects.stamp) {
+                            return Some(InGameMenuAction::SkinBuildStamp);
+                        }
+                        if inside(rects.name) {
+                            return Some(InGameMenuAction::SkinBuildName);
+                        }
+                        for (i, r) in rects.bases.iter().enumerate() {
+                            if inside(*r) {
+                                return Some(InGameMenuAction::SkinBuildBase(i as u8));
+                            }
+                        }
+                        for (i, r) in rects.palette.iter().enumerate() {
+                            if inside(*r) {
+                                return Some(InGameMenuAction::SkinBuildColor(i));
+                            }
+                        }
+                        if inside(rects.tool) {
+                            return Some(InGameMenuAction::SkinBuildTool);
+                        }
+                        if inside(rects.brush) {
+                            return Some(InGameMenuAction::SkinBuildBrush);
+                        }
+                        if inside(rects.import) {
+                            self.switcher.pending_skin = true;
+                            self.floating_menu = false;
+                            return Some(InGameMenuAction::SkinBuildImport);
+                        }
+                        if inside(rects.save) {
+                            return Some(InGameMenuAction::SkinBuildSave);
+                        }
+                    }
+                }
+                let build_h = if self.switcher.builder.is_some() {
+                    skin_builder_height(cw, build_y + 6.0)
+                } else {
+                    56.0
+                };
+                let clients_y = build_y + build_h + 10.0;
+                for (i, r) in client_build_rects(cx, cw, clients_y).rows.iter().enumerate() {
+                    if inside(*r) {
+                        return Some(InGameMenuAction::OpenClientBuild(i as u8));
+                    }
+                }
+            }
             _ => {}
         }
 
         Some(InGameMenuAction::Close)
+    }
+
+    /// The sheet pixel the last builder tap landed on, taken once.
+    pub fn take_skin_build_point(&mut self) -> Option<(u32, u32)> {
+        self.skin_build_point.take()
     }
 
     /// Draws the Floating Menu Button (MCPE stone-slate `H` button vs GoyControl `=` bubble) and
@@ -4052,7 +4338,7 @@ impl TouchUi {
                     1.6,
                     color::with_alpha(accent, bubble_alpha),
                 );
-                // Branded Volt+ "V+" floating trigger (white letters on black)
+                // Branded Vortex+ "V+" floating trigger (white letters on black)
                 ui.centered_fit(
                     Face::SemiBold,
                     font_sz,
@@ -4094,13 +4380,13 @@ impl TouchUi {
         ui.fill(dx + side_w, dy + 47.0, dw - side_w, 1.0, border_c);
         ui.stroke_rounded(dx, dy, dw, dh, 18.0, 1.4, border_c);
 
-        // Sidebar Brand Header: Volt+ Icon + "Volt+" + "Control Hub"
+        // Sidebar Brand Header: Vortex+ Icon + "Vortex+" + "Control Hub"
         let brand_x = dx + 12.0;
         let brand_y = dy + 10.0;
-        ui.rounded(brand_x, brand_y + 2.0, 22.0, 22.0, 6.0, accent);
-        ui.fill(brand_x + 2.0, brand_y + 2.0, 18.0, 1.0, accent_edge);
-        ui.icon(Icon::HorizonLogo, brand_x + 4.0, brand_y + 6.0, 14.0, accent_fg);
-        ui.text(Face::SemiBold, 12.2, brand_x + 28.0, brand_y, text_c, "Volt+");
+        // The mark carries its own colours from the sheet, so it sits on the sidebar's own
+        // surface rather than on a tinted tile.
+        ui.vortex_logo(brand_x + 11.0, brand_y + 13.0, 22.0, 1.0);
+        ui.text(Face::SemiBold, 12.2, brand_x + 28.0, brand_y, text_c, "Vortex+");
         ui.text(Face::Regular, 9.2, brand_x + 28.0, brand_y + 15.0, muted_c, "Control Hub");
 
         // Quick Controls Studio Launch Pill in Sidebar
@@ -4117,8 +4403,8 @@ impl TouchUi {
             "Customize HUD",
         );
 
-        // 10 Category Tabs in Sidebar (Volt Graphics rounded plates + crisp active outline)
-        let tabs: [(Icon, &str); 10] = [
+        // 10 Category Tabs in Sidebar (Vortex rounded plates + crisp active outline)
+        let tabs: [(Icon, &str); 11] = [
             (Icon::HorizonLogo, "Recommended"),
             (Icon::Gamepad, "Controls"),
             (Icon::Crosshair, "Aiming"),
@@ -4128,7 +4414,8 @@ impl TouchUi {
             (Icon::Play, "Replay"),
             (Icon::Settings, "Overlay"),
             (Icon::Music, "Music"),
-            (Icon::Mods, "Volt+ Extras"),
+            (Icon::Mods, "Vortex+ Extras"),
+            (Icon::Skins, "Accounts & Skins"),
         ];
         for (ti, (ic, lbl)) in tabs.iter().enumerate() {
             let active = self.hub_tab == ti as u8;
@@ -4157,7 +4444,7 @@ impl TouchUi {
             );
         }
 
-        // Bottom-left Purple "Done" Button (matching Option 2 & Volt Graphics)
+        // Bottom-left Purple "Done" Button (Vortex style)
         let db = sb_rects.done_btn;
         ui.rounded(db[0], db[1], db[2], db[3], 9.0, accent);
         ui.fill(db[0] + 4.0, db[1], (db[2] - 8.0).max(8.0), 1.2, accent_edge);
@@ -4243,6 +4530,19 @@ impl TouchUi {
                     50.0 + (rows as f32) * 54.0
                 }
             },
+            10 => {
+                // Header, one row per player, the add row and its hint, the mods switch, the
+                // skin import, the builder and the credit line — the same offsets the tab
+                // draws with, so the pane scrolls far enough to reach the last control.
+                let n = self.switcher.rows.len().max(1);
+                let build_y = 40.0 + (n as f32) * 52.0 + 2.0 + 48.0 + 54.0 + 58.0 + 54.0;
+                let built = if self.switcher.builder.is_some() {
+                    skin_builder_height(cw, build_y + 6.0)
+                } else {
+                    56.0
+                };
+                build_y + built + client_build_height() + 18.0
+            }
             _ if self.music_search_tab => {
                 284.0 + 76.0 + (music_search_snap.results.len().max(1) as f32) * 50.0 + 48.0
             }
@@ -6260,6 +6560,495 @@ impl TouchUi {
                     );
                 }
             }
+            10 => {
+                // Vortex In Game Switcher — Built by Vortex Team. The list is the launcher's
+                // accounts and offline names; a tap is answered by the game, which saves the
+                // choice and hands the window back to the launcher to start the next game.
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y,
+                    muted_c,
+                    "VORTEX IN GAME SWITCHER  •  BUILT BY VORTEX TEAM",
+                );
+                let current = self
+                    .switcher
+                    .active()
+                    .map_or("the game's own name", |r| r.name.as_str());
+                ui.text_clipped(
+                    Face::Regular,
+                    8.8,
+                    cx,
+                    body_y + 14.0,
+                    cw,
+                    muted_c,
+                    &format!("Playing as {current} — tap a name to switch on the next launch"),
+                );
+                let row_y = body_y + 40.0;
+                if self.switcher.rows.is_empty() {
+                    ui.rounded(cx, row_y, cw, 46.0, 11.0, card_bg);
+                    ui.border(cx, row_y, cw, 46.0, 11.0, border_c);
+                    ui.text(
+                        Face::SemiBold,
+                        11.0,
+                        cx + 14.0,
+                        row_y + 8.0,
+                        text_c,
+                        "No accounts in the launcher yet",
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        9.2,
+                        cx + 14.0,
+                        row_y + 26.0,
+                        cw - 28.0,
+                        muted_c,
+                        "Sign in on the launcher's Account page, or add an offline name below",
+                    );
+                }
+                for (idx, row) in self.switcher.rows.iter().enumerate() {
+                    let ry = row_y + idx as f32 * 52.0;
+                    if ry + 46.0 < body_top || ry > body_top + body_h {
+                        continue;
+                    }
+                    ui.rounded(cx, ry, cw, 46.0, 11.0, if row.active { card_sel } else { card_bg });
+                    ui.border(
+                        cx,
+                        ry,
+                        cw,
+                        46.0,
+                        11.0,
+                        if row.active { accent } else { border_c },
+                    );
+                    ui.avatar_head_2d(cx + 10.0, ry + 8.0, 30.0, &row.name);
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        11.0,
+                        cx + 48.0,
+                        ry + 7.0,
+                        (cw - 48.0 - (if row.active { 74.0 } else { 18.0 })).max(40.0),
+                        text_c,
+                        &row.name,
+                    );
+                    ui.text(
+                        Face::Regular,
+                        9.0,
+                        cx + 48.0,
+                        ry + 25.0,
+                        muted_c,
+                        row.provider,
+                    );
+                    if row.active {
+                        let bw = 62.0;
+                        let bx = cx + cw - bw - 10.0;
+                        ui.rounded(bx, ry + 10.0, bw, 26.0, 8.0, accent);
+                        ui.border(bx, ry + 10.0, bw, 26.0, 8.0, accent_hi);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            10.2,
+                            [bx, ry + 10.0, bw, 26.0],
+                            accent_fg,
+                            "Playing",
+                        );
+                    } else {
+                        ui.icon(
+                            Icon::ArrowRight,
+                            cx + cw - 30.0,
+                            ry + 16.0,
+                            14.0,
+                            accent_hi,
+                        );
+                    }
+                }
+                let add_y = row_y + self.switcher.rows.len() as f32 * 52.0 + 2.0;
+                ui.rounded(cx, add_y, cw, 40.0, 10.0, well_bg);
+                ui.border(cx, add_y, cw, 40.0, 10.0, accent);
+                ui.icon(Icon::Plus, cx + 12.0, add_y + 11.0, 16.0, accent_hi);
+                ui.text(
+                    Face::SemiBold,
+                    10.4,
+                    cx + 34.0,
+                    add_y + 12.0,
+                    text_c,
+                    "Add an offline name",
+                );
+                let typing_y = add_y + 48.0;
+                if let Some(typed) = self.switcher.adding.clone() {
+                    let field = [cx, typing_y, cw - 74.0, 42.0];
+                    ui.rounded(field[0], field[1], field[2], field[3], 10.0, card_bg);
+                    ui.border(
+                        field[0],
+                        field[1],
+                        field[2],
+                        field[3],
+                        10.0,
+                        accent_hi,
+                    );
+                    let shown = if typed.is_empty() {
+                        "Name (3–16 letters, digits or _)".to_owned()
+                    } else {
+                        typed.clone()
+                    };
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        10.6,
+                        field[0] + 12.0,
+                        field[1] + 13.0,
+                        field[2] - 24.0,
+                        if typed.is_empty() { muted_c } else { text_c },
+                        &shown,
+                    );
+                    let done = [cx + cw - 68.0, typing_y + 6.0, 68.0, 32.0];
+                    ui.rounded(done[0], done[1], done[2], done[3], 9.0, accent);
+                    ui.centered_fit(Face::SemiBold, 10.4, done, accent_fg, "Done");
+                } else if !self.switcher.note.is_empty() {
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.8,
+                        cx,
+                        add_y + 40.0,
+                        cw,
+                        muted_c,
+                        &self.switcher.note.clone(),
+                    );
+                } else {
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.8,
+                        cx,
+                        add_y + 40.0,
+                        cw,
+                        muted_c,
+                        "Offline names play without a Microsoft account; they keep their own skin",
+                    );
+                }
+                let switch_y = typing_y + 54.0;
+                let on = self.switcher.third_party;
+                ui.rounded(cx, switch_y, cw, 52.0, 11.0, card_bg);
+                ui.border(cx, switch_y, cw, 52.0, 11.0, border_c);
+                ui.text(
+                    Face::SemiBold,
+                    10.8,
+                    cx + 14.0,
+                    switch_y + 8.0,
+                    text_c,
+                    "Third-party mods",
+                );
+                ui.text_clipped(
+                    Face::Regular,
+                    9.0,
+                    cx + 14.0,
+                    switch_y + 27.0,
+                    (cw - 84.0).max(60.0),
+                    muted_c,
+                    if on {
+                        "Allowed: .jar, .hmod and .hnmod from outside Vortex+ load too"
+                    } else {
+                        "Blocked: only Vortex+ Extras and its own mods load"
+                    },
+                );
+                let sw_x = cx + cw - 54.0;
+                let sw_y = switch_y + 15.0;
+                ui.rounded(sw_x, sw_y, 40.0, 22.0, 11.0, if on { accent } else { well_bg });
+                ui.border(
+                    sw_x,
+                    sw_y,
+                    40.0,
+                    22.0,
+                    11.0,
+                    if on { accent_hi } else { border_c },
+                );
+                ui.rounded(
+                    if on { sw_x + 21.0 } else { sw_x + 3.0 },
+                    sw_y + 3.0,
+                    16.0,
+                    16.0,
+                    8.0,
+                    accent_fg,
+                );
+                let skin_y = switch_y + 58.0;
+                ui.rounded(cx, skin_y, cw, 44.0, 10.0, well_bg);
+                ui.border(cx, skin_y, cw, 44.0, 10.0, border_c);
+                ui.icon(Icon::Skins, cx + 12.0, skin_y + 13.0, 18.0, accent_hi);
+                ui.text(
+                    Face::SemiBold,
+                    10.4,
+                    cx + 38.0,
+                    skin_y + 7.0,
+                    text_c,
+                    "Import a skin",
+                );
+                ui.text_clipped(
+                    Face::Regular,
+                    8.8,
+                    cx + 38.0,
+                    skin_y + 24.0,
+                    (cw - 108.0).max(60.0),
+                    muted_c,
+                    if self.switcher.pending_skin {
+                        "Choose a skin PNG in Android Files…"
+                    } else {
+                        "A 64×64 PNG from Files: it is worn on the next launch"
+                    },
+                );
+                ui.icon(Icon::ArrowRight, cx + cw - 30.0, skin_y + 15.0, 14.0, accent_hi);
+                // Skin builder: a card that opens the painter in place, under the switcher.
+                let build_y = skin_y + 54.0;
+                let painter_open = self.switcher.builder.is_some();
+                if !painter_open {
+                    ui.rounded(cx, build_y, cw, 50.0, 11.0, card_bg);
+                    ui.border(cx, build_y, cw, 50.0, 11.0, accent);
+                    ui.icon(Icon::Plus, cx + 12.0, build_y + 15.0, 20.0, accent_hi);
+                    ui.text(
+                        Face::SemiBold,
+                        10.6,
+                        cx + 40.0,
+                        build_y + 8.0,
+                        text_c,
+                        "Build a skin here",
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.8,
+                        cx + 40.0,
+                        build_y + 26.0,
+                        (cw - 108.0).max(60.0),
+                        muted_c,
+                        "A 64×64 canvas in this menu: paint it, name it, wear it next launch",
+                    );
+                    ui.icon(Icon::ArrowRight, cx + cw - 30.0, build_y + 18.0, 14.0, accent_hi);
+                } else if let Some(rects) = skin_builder_rects(cx, cw, build_y + 6.0) {
+                    // Skin builder: the part grid, the paints, the tools and the two saves.
+                    let canvas = self.switcher.builder.as_ref().expect("open above");
+                    ui.rounded(cx - 2.0, build_y, cw + 4.0, (rects.save[1] + rects.save[3] + 8.0 - build_y).max(120.0), 12.0, well_bg);
+                    ui.border(cx - 2.0, build_y, cw + 4.0, (rects.save[1] + rects.save[3] + 8.0 - build_y).max(120.0), 12.0, border_c);
+                    ui.text(Face::SemiBold, 10.2, cx, build_y + 6.0, text_c, "SKIN BUILDER  •  64 × 64");
+                    ui.rounded(rects.close[0], rects.close[1], rects.close[2], rects.close[3], 7.0, card_sel);
+                    ui.border(rects.close[0], rects.close[1], rects.close[2], rects.close[3], 7.0, border_c);
+                    ui.centered_fit(Face::SemiBold, 9.0, rects.close, muted_c, "Close");
+
+                    // The head, live: the same 8×8 face the switcher's rows draw.
+                    let head_x = cx + cw - 34.0;
+                    let head_y = build_y + 20.0;
+                    for row in 0..8u32 {
+                        for col in 0..8u32 {
+                            let px = canvas.pixels[((row) * 64 + 8 + col) as usize];
+                            if px[3] == 0 {
+                                continue;
+                            }
+                            ui.fill(
+                                head_x + col as f32 * 3.0,
+                                head_y + row as f32 * 3.0,
+                                3.0,
+                                3.0,
+                                rgba(px[0], px[1], px[2], 255),
+                            );
+                        }
+                    }
+
+                    // The parts: a tapped pixel is painted in the brush colour, or cleared by
+                    // the eraser; the fill tool floods the area the tap started in.
+                    for (i, part) in crate::skin_paint::PARTS.iter().enumerate() {
+                        let r = rects.cells[i];
+                        ui.rounded(r[0], r[1], r[2], r[3], 2.0, card_bg);
+                        let [sx, sy, sw, sh] = part.sheet;
+                        let pw = r[2] / sw as f32;
+                        let ph = r[3] / sh as f32;
+                        for y in 0..sh {
+                            for x in 0..sw {
+                                let px = canvas.pixels[((sy + y) * 64 + sx + x) as usize];
+                                if px[3] == 0 {
+                                    continue;
+                                }
+                                ui.fill(
+                                    r[0] + x as f32 * pw,
+                                    r[1] + y as f32 * ph,
+                                    pw + 0.4,
+                                    ph + 0.4,
+                                    rgba(px[0], px[1], px[2], 255),
+                                );
+                            }
+                        }
+                        ui.border(r[0], r[1], r[2], r[3], 2.0, accent_hi);
+                    }
+
+                    // Base fills: one tap each, so a first skin is not 4096 taps.
+                    for (i, (label, r)) in ["Blank", "Skin", "Cloth", "Shirt"]
+                        .iter()
+                        .zip(rects.bases.iter())
+                        .enumerate()
+                    {
+                        ui.rounded(r[0], r[1], r[2], r[3], 7.0, card_sel);
+                        ui.border(r[0], r[1], r[2], r[3], 7.0, border_c);
+                        ui.centered_fit(Face::SemiBold, 8.8, *r, text_c, label);
+                        let _ = i;
+                    }
+
+                    // The paints the palette offers, the chosen one ringed.
+                    for (i, (_, c)) in crate::skin_paint::PALETTE.iter().enumerate() {
+                        let r = rects.palette[i];
+                        let chosen = canvas.color == *c && canvas.tool != crate::skin_paint::Tool::Eraser;
+                        ui.rounded(r[0], r[1], r[2], r[3], 6.0, rgba(c[0], c[1], c[2], 255));
+                        ui.border(
+                            r[0],
+                            r[1],
+                            r[2],
+                            r[3],
+                            6.0,
+                            if chosen { accent_hi } else { border_c },
+                        );
+                        if chosen {
+                            ui.stroke_rounded(r[0] - 2.0, r[1] - 2.0, r[2] + 4.0, r[3] + 4.0, 8.0, 1.6, accent_hi);
+                        }
+                    }
+
+                    // Tool, brush size and the name the chest label is drawn from.
+                    for (r, label) in [
+                        (rects.tool, canvas.tool.label()),
+                        (rects.brush, match canvas.brush {
+                            1 => "Brush 1px",
+                            2 => "Brush 2px",
+                            _ => "Brush 4px",
+                        }),
+                        (rects.name, "Name"),
+                    ] {
+                        ui.rounded(r[0], r[1], r[2], r[3], 8.0, card_sel);
+                        ui.border(r[0], r[1], r[2], r[3], 8.0, border_c);
+                        ui.centered_fit(Face::SemiBold, 9.2, r, text_c, label);
+                    }
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.4,
+                        rects.name[0] + 6.0,
+                        rects.name[1] + 32.0,
+                        rects.name[2] - 12.0,
+                        muted_c,
+                        &canvas.name.clone(),
+                    );
+
+                    // Stamp the name across the chest, import a PNG to keep working on it, and
+                    // save into the gallery the game already reads.
+                    for (r, label, filled) in [
+                        (rects.stamp, "Stamp name", false),
+                        (rects.import, "From PNG", false),
+                        (rects.save, "Save & wear", true),
+                    ] {
+                        ui.rounded(r[0], r[1], r[2], r[3], 9.0, if filled { accent } else { card_sel });
+                        ui.border(r[0], r[1], r[2], r[3], 9.0, if filled { accent_hi } else { border_c });
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            9.4,
+                            r,
+                            if filled { accent_fg } else { text_c },
+                            label,
+                        );
+                    }
+                    let note_y = rects.save[1] + rects.save[3] + 4.0;
+                    let note = if self.switcher.builder_note.is_empty() {
+                        "Tap the canvas to paint. Imported skins open here as 64×64."
+                    } else {
+                        self.switcher.builder_note.as_str()
+                    };
+                    ui.text_clipped(Face::Regular, 8.2, cx, note_y, cw, muted_c, note);
+                }
+                ui.text_clipped(
+                    Face::Regular,
+                    8.6,
+                    cx,
+                    if painter_open {
+                        skin_builder_rects(cx, cw, build_y + 6.0)
+                            .map(|r| r.save[1] + r.save[3] + 18.0)
+                            .unwrap_or(build_y + 8.0)
+                    } else {
+                        build_y + 56.0
+                    },
+                    cw,
+                    muted_c,
+                    &format!(
+                        "{}  •  a switch starts a new game with the chosen player",
+                        crate::ingame_switcher::CREDIT
+                    ),
+                );
+
+                // Get a client: the Android clients' own download pages, one tap from the game
+                // itself. Vortex+ opens the project's page; it never hosts or repacks a client.
+                let build_h = if painter_open {
+                    skin_builder_height(cw, build_y + 6.0)
+                } else {
+                    56.0
+                };
+                let clients_y = build_y + build_h + 10.0;
+                if clients_y + 20.0 >= body_top && clients_y <= body_top + body_h {
+                    ui.text(
+                        Face::SemiBold,
+                        9.6,
+                        cx,
+                        clients_y,
+                        text_c,
+                        "Get a client",
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.2,
+                        cx + 74.0,
+                        clients_y + 1.0,
+                        (cw - 78.0).max(40.0),
+                        muted_c,
+                        "opens the project's own page",
+                    );
+                }
+                let clients_rects = client_build_rects(cx, cw, clients_y);
+                for (i, r) in clients_rects.rows.iter().enumerate() {
+                    if r[1] + r[3] < body_top || r[1] > body_top + body_h {
+                        continue;
+                    }
+                    ui.rounded(r[0], r[1], r[2], r[3], 9.0, well_bg);
+                    ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
+                    ui.icon(Icon::Download, r[0] + 11.0, r[1] + 15.0, 16.0, accent_hi);
+                    let (name, kind) = crate::client_catalog::clients::rows_where(Some(true))
+                        .nth(i)
+                        .map(|(_, client)| (client.name, client.kind))
+                        .unwrap_or(("Client", "Android"));
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        10.0,
+                        r[0] + 36.0,
+                        r[1] + 9.0,
+                        (r[2] - 96.0).max(60.0),
+                        text_c,
+                        name,
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        8.4,
+                        r[0] + 36.0,
+                        r[1] + 24.0,
+                        (r[2] - 96.0).max(60.0),
+                        muted_c,
+                        kind,
+                    );
+                    let state = crate::client_catalog::clients::client_transfer_state();
+                    let busy = state.0 > 0 && state.1 > 0;
+                    let btn_w = 58.0_f32.min(r[2] * 0.3);
+                    let btn = [r[0] + r[2] - btn_w - 8.0, r[1] + 10.0, btn_w, 26.0];
+                    ui.rounded(btn[0], btn[1], btn[2], btn[3], 8.0, accent);
+                    ui.border(btn[0], btn[1], btn[2], btn[3], 8.0, accent_hi);
+                    // The same tap downloads it into the launcher; while it runs, the row shows
+                    // how far it has got instead of pretending it can be started again.
+                    let label = if busy {
+                        format!("{:.0}%", (state.0 as f32 / state.1 as f32 * 100.0).clamp(0.0, 100.0))
+                    } else {
+                        "Download".to_owned()
+                    };
+                    ui.centered_fit(Face::SemiBold, 8.8, btn, accent_fg, &label);
+                    if busy {
+                        ui.rounded(r[0] + 1.0, r[1] + r[3] - 3.0,
+                            (r[2] - 2.0) * (state.0 as f32 / state.1 as f32).clamp(0.0, 1.0),
+                            2.0, 1.0, accent_hi);
+                    }
+                }
+            }
             9 => {
                 let draw_volt_mod_emblem = |ui: &mut Ui<'_>, idx: u8, ix: f32, iy: f32| {
                     let meta = &crate::extras::VOLT_MODS[usize::from(idx).min(crate::extras::VOLT_MOD_COUNT - 1)];
@@ -6356,7 +7145,7 @@ impl TouchUi {
                         cx,
                         body_y,
                         muted_c,
-                        &format!("VOLT+ EXTRAS  •  {active_cnt} / {} ACTIVE", crate::extras::VOLT_MOD_COUNT),
+                        &format!("VORTEX+ EXTRAS  •  {active_cnt} / {} ACTIVE", crate::extras::VOLT_MOD_COUNT),
                     );
                     ui.text(
                         Face::Regular,
@@ -6832,7 +7621,7 @@ impl TouchUi {
             }
         }
 
-        // Volt+ Extras Waypoint Manager Sub-Modal
+        // Vortex+ Extras Waypoint Manager Sub-Modal
         if self.volt_waypoint_manager {
             ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 205));
             let mdw = (w - 24.0).clamp(310.0, 540.0);
@@ -6959,7 +7748,7 @@ impl TouchUi {
             );
         }
 
-        // Volt+ Extras Block Outline Color Customizer Sub-Modal
+        // Vortex+ Extras Block Outline Color Customizer Sub-Modal
         if self.volt_block_outline_color_modal {
             ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, 205));
             let mdw = (w - 20.0).clamp(310.0, 560.0);
@@ -7217,7 +8006,7 @@ impl TouchUi {
             }
         }
 
-        // Volt+ Extras Mod Keybind Picker Sub-Modal (same picker UI as Controls)
+        // Vortex+ Extras Mod Keybind Picker Sub-Modal (same picker UI as Controls)
         if let Some((_mod_id, _is_use, step)) = self.volt_key_picker {
             draw_input_picker_modal(
                 &mut ui,

@@ -1,4 +1,4 @@
-//! Volt Graphics video settings UI (`Page::Video`): sidebar tabs, live search,
+//! Vortex's video settings UI (`Page::Video`): sidebar tabs, live search,
 //! grouped option rows with smooth sliders and cycle selectors, a description
 //! footer with performance cost badges, and frame-independent animations.
 use std::time::Instant;
@@ -913,24 +913,25 @@ impl VoltVideoUi {
         let main_dy = (1.0 - open_p) * 6.0;
         let ui_alpha = 0.25 + 0.75 * open_p;
 
-        // Volt Graphics palette — lighter frosted slate surfaces for higher clarity
+        // Vortex palette — lighter frosted slate surfaces for higher clarity
         let panel_bg = with_alpha(rgba(34, 32, 48, 224), ui_alpha);
         let bar_bg = with_alpha(rgba(42, 40, 60, 232), ui_alpha);
         let border_subtle = with_alpha(rgba(255, 255, 255, 58), ui_alpha);
         let border_strong = with_alpha(rgba(255, 255, 255, 232), ui_alpha);
-        let accent = with_alpha(rgba(116, 92, 235, 255), ui_alpha);
-        let accent_hi = with_alpha(rgba(140, 118, 248, 255), ui_alpha);
-        let accent_edge = with_alpha(rgba(180, 164, 255, 210), ui_alpha);
+        // Vortex blue in place of the old violet chrome.
+        let accent = with_alpha(rgba(47, 111, 224, 255), ui_alpha);
+        let accent_hi = with_alpha(rgba(120, 170, 250, 255), ui_alpha);
+        let accent_edge = with_alpha(rgba(188, 218, 255, 210), ui_alpha);
         let text_primary = with_alpha(rgba(248, 247, 255, 255), ui_alpha);
         let text_muted = with_alpha(rgba(188, 186, 206, 255), ui_alpha);
         let text_dim = with_alpha(rgba(136, 134, 154, 255), ui_alpha);
 
-        // 1. Left Sidebar Brand ("Volt" / "Graphics")
+        // 1. Left Sidebar Brand ("VORTEX" / "Graphics")
         let bx = geom.side_x + side_dx;
         let by = geom.brand_y;
         batch.fill(atlas, bx + 4.0, by + 3.0, 8.0, 8.0, accent);
         batch.fill(atlas, bx + 4.0, by + 3.0, 8.0, 1.0, accent_edge);
-        batch.text(atlas, "Volt", bx + 15.0, by + 3.0, text_primary, true);
+        batch.text(atlas, "VORTEX", bx + 15.0, by + 3.0, text_primary, true);
         batch.text(atlas, "Graphics", bx + 4.0, by + 14.0, text_muted, true);
 
         // 2. Search Options Input Box

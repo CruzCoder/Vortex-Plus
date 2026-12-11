@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 
-pub const CURRENT_VERSION: &str = "1.1.2";
-pub const REPO: &str = "decreased890-del/volt-plus";
-pub const OWNER_GITHUB_URL: &str = "https://github.com/decreased890-del";
-pub const WEBSITE_DOWNLOADS_URL: &str = "https://decreased890-del.github.io/volt-plus/#downloads";
-pub const WEBSITE_MANIFEST_URL: &str = "https://decreased890-del.github.io/volt-plus/latest-release.json";
+pub const CURRENT_VERSION: &str = "1.2.2";
+pub const REPO: &str = "CruzCoder/Vortex-Plus";
+pub const OWNER_GITHUB_URL: &str = "https://github.com/CruzCoder";
+pub const WEBSITE_DOWNLOADS_URL: &str = "https://cruzcoder.github.io/Vortex-Plus/#downloads";
+pub const WEBSITE_MANIFEST_URL: &str = "https://cruzcoder.github.io/Vortex-Plus/latest-release.json";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleaseInfo {
@@ -56,6 +56,8 @@ static CHECKING: AtomicBool = AtomicBool::new(false);
 static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
 static AUTO_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK_UP_TO_DATE: AtomicBool = AtomicBool::new(false);
+/// The APK most recently downloaded for a client, waiting for the installer.
+static CLIENT_APK: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 
 struct PreferIpv4Resolver;
 impl ureq::Resolver for PreferIpv4Resolver {
@@ -351,6 +353,173 @@ fn score_apk_for_abis_and_pkg(asset_name: &str, abis: &[String], is_debug_pkg: b
     0
 }
 
+/// The published APK for `name`'s project, whichever release is current — the newest asset
+/// that fits this phone, with no "is it newer than what I have" filter: a player adding a
+/// client wants the build, not an upgrade from a version this app happens to know.
+pub fn client_release_apk(repo: &str) -> Result<(String, String, u64), String> {
+    let abis = device_abis();
+    let agent = ureq::AgentBuilder::new()
+        .resolver(PreferIpv4Resolver)
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(15))
+        .build();
+    let url = format!("https://api.github.com/repos/{repo}/releases");
+    let val: Value = agent
+        .get(&url)
+        .set("User-Agent", "VortexPlus-Android/ClientDownload")
+        .set("Accept", "application/vnd.github.v3+json")
+        .call()
+        .map_err(|e| format!("Could not reach {repo}'s releases: {e}"))?
+        .into_json()
+        .map_err(|e| format!("{repo}'s release list is not JSON: {e}"))?;
+    let releases = val.as_array().ok_or("The release list was empty.")?;
+    for release in releases {
+        if release["draft"].as_bool() == Some(true) {
+            continue;
+        }
+        let tag = release["tag_name"].as_str().unwrap_or("").trim();
+        let Some(assets) = release["assets"].as_array() else {
+            continue;
+        };
+        let mut best: Option<(u32, &str, u64)> = None;
+        for asset in assets {
+            let name = asset["name"].as_str().unwrap_or("");
+            let score = score_apk_for_abis(name, &abis);
+            let size = asset["size"].as_u64().unwrap_or(0);
+            if score > best.map_or(0, |(s, _, _)| s) {
+                best = Some((score, name, size));
+            }
+        }
+        if let Some((_, asset_name, size)) = best {
+            let url = format!("https://github.com/{repo}/releases/download/{tag}/{asset_name}");
+            return Ok((tag.to_owned(), url, size));
+        }
+    }
+    Err(format!("{repo} has no Android APK published yet."))
+}
+
+/// Downloads an APK into the app's private storage and returns its path. The bytes come from
+/// the project's own release page over https; the file is only ever offered to Android's
+/// package installer (the player confirms), never run or repacked. `client` is the catalogue
+/// name, so the finished file is handed back to that card and no other.
+pub fn download_client_apk(client: &str, url: &str, file_name: &str) -> Result<PathBuf, String> {
+    if !url.starts_with("https://github.com/") {
+        return Err("Only a GitHub release URL can be downloaded.".into());
+    }
+    let safe: String = file_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    // The same private home the game uses for its saves: app-private on Android, so no other
+    // app can read the download, and the installer reaches it only through the read grant.
+    let dir = horizon_client_render::logging::private_home().join("client-downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the download folder: {e}"))?;
+    let path = dir.join(if safe.is_empty() { "client.apk".to_owned() } else { safe });
+    // The worker owns its copies: only `&str` reaches this function, and the caller keeps its
+    // own `path` to hand back.
+    let (client, url, target) = (client.to_owned(), url.to_owned(), path.clone());
+    std::thread::Builder::new()
+        .name("ClientDownload".into())
+        .spawn(move || {
+            let path = target;
+            let result = (|| -> Result<(), String> {
+                use std::io::{Read, Write};
+                let body = ureq::AgentBuilder::new()
+                    .resolver(PreferIpv4Resolver)
+                    .timeout_connect(Duration::from_secs(15))
+                    .timeout_read(Duration::from_secs(120))
+                    .build()
+                    .get(&url)
+                    .set("User-Agent", "VortexPlus-Android/ClientDownload")
+                    .call()
+                    .map_err(|e| format!("The download failed: {e}"))?;
+                let total = body
+                    .header("Content-Length")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let part = path.with_extension("apk.part");
+                let mut file = std::fs::File::create(&part)
+                    .map_err(|e| format!("Could not write the APK: {e}"))?;
+                let mut reader = body.into_reader();
+                let mut buffer = vec![0u8; 64 * 1024];
+                let mut done = 0u64;
+                set_transfer(done, total);
+                loop {
+                    let read = reader.read(&mut buffer).map_err(|e| format!("Transfer broke: {e}"))?;
+                    if read == 0 {
+                        break;
+                    }
+                    file.write_all(&buffer[..read]).map_err(|e| format!("Could not write the APK: {e}"))?;
+                    done += read as u64;
+                    set_transfer(done, total.max(done));
+                }
+                file.flush().map_err(|e| format!("Could not finish the APK: {e}"))?;
+                drop(file);
+                // An APK is a zip: the first bytes are its signature, not HTML or a redirect.
+                let head = std::fs::read(&part).map_err(|e| format!("Could not read the APK: {e}"))?;
+                if head.len() < 22 || &head[..2] != b"PK" {
+                    let _ = std::fs::remove_file(&part);
+                    return Err("What arrived is not an APK. Try the project's page instead.".into());
+                }
+                std::fs::rename(&part, &path).map_err(|e| format!("Could not keep the APK: {e}"))?;
+                Ok(())
+            })();
+            match result {
+                Ok(()) => {
+                    *CLIENT_APK.lock().unwrap_or_else(|e| e.into_inner()) = Some((client, path.clone()));
+                    log::info!("Client APK ready at {}", path.display());
+                }
+                Err(error) => {
+                    log::warn!("Client APK download failed: {error}");
+                    *CLIENT_APK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+            }
+            set_transfer(0, 0);
+        })
+        .map_err(|e| format!("Could not start the download: {e}"))?;
+    Ok(path)
+}
+
+/// The client whose APK finished downloading last, and where it is. The sheet only offers
+/// Install on the card that file belongs to: one client's build is never installed from
+/// another client's page.
+pub fn client_apk_ready() -> Option<(String, PathBuf)> {
+    CLIENT_APK.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// Progress lives in the library crate, where the game's hub can read it too.
+fn set_transfer(done: u64, total: u64) {
+    horizon_client::client_catalog::clients::set_transfer(done, total);
+}
+
+/// Hands a finished APK to Android's package installer. The player still confirms the install;
+/// this app never installs anything silently.
+pub fn install_client_apk(path: &Path) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let shown: Option<bool> = crate::platform::with_context(|env, activity| {
+            let path_str = env.new_string(path.to_string_lossy())?;
+            let cls = env.get_object_class(activity)?;
+            let val = env.call_static_method(
+                &cls,
+                "installApk",
+                "(Landroid/content/Context;Ljava/lang/String;)Z",
+                &[
+                    jni::objects::JValue::Object(activity),
+                    jni::objects::JValue::Object(&path_str.into()),
+                ],
+            )?;
+            Ok(val.z().unwrap_or(false))
+        });
+        shown.unwrap_or(false)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("Would install {}", path.display());
+        true
+    }
+}
+
 fn parse_github_release_json(
     val: &Value,
     installed_ver: &str,
@@ -471,7 +640,7 @@ fn parse_pages_manifest_json(
 
 /// Fetches the latest published GitHub Release (never drafts or prereleases) and selects
 /// the best ABI-compatible APK asset for the currently installed package identity.
-/// Falls back to the Volt Plus Pages release manifest if GitHub API is rate-limited.
+/// Falls back to the Vortex+ Pages release manifest if GitHub API is rate-limited.
 pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
     let installed_ver = installed_version_name();
     let is_debug_pkg = installed_package_name().ends_with(".debug");
@@ -484,7 +653,7 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
         .build();
     match agent
         .get(&url)
-        .set("User-Agent", &format!("VoltPlus-Android/{installed_ver}"))
+        .set("User-Agent", &format!("VortexPlus-Android/{installed_ver}"))
         .set("Accept", "application/vnd.github.v3+json")
         .call()
     {
@@ -497,7 +666,7 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
         Err(api_err) => {
             if let Ok(pages_resp) = agent
                 .get(WEBSITE_MANIFEST_URL)
-                .set("User-Agent", &format!("VoltPlus-Android/{installed_ver}"))
+                .set("User-Agent", &format!("VortexPlus-Android/{installed_ver}"))
                 .call()
                 && let Ok(val) = pages_resp.into_json::<Value>()
             {
@@ -513,6 +682,115 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
                 other => Err(format!("Could not reach GitHub Releases: {other}")),
             }
         }
+    }
+}
+
+/// One downloadable build of a third-party client: the project's own release page (never a
+/// download of ours) and whether this device can install it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientBuild {
+    pub name: String,
+    pub page: &'static str,
+    /// Every build the project publishes for phones, the page's own link included.
+    pub links: Vec<(&'static str, &'static str)>,
+    /// The phone's own architecture, in the words the page uses (e.g. "arm64-v8a").
+    pub abi: String,
+    /// The Android version the project asks for, when it says so.
+    pub min_android: &'static str,
+}
+
+/// Builds for a client by its name on the Clients page (`None` when that client has no
+/// downloadable Android build of its own: desktop-only entries, and the launcher's own extras).
+///
+/// The links are the projects' own release pages and the Play Store listings their sites point
+/// at. Vortex+ opens them in the browser; it never hosts, mirrors or repackages any of them, so
+/// what a player installs is exactly what the project published.
+pub fn client_builds(name: &str) -> Option<ClientBuild> {
+    let abi = device_abis().first().cloned().unwrap_or_else(|| "arm64-v8a".into());
+    let (page, links, min_android): (&'static str, &[(&'static str, &'static str)], &'static str) =
+        match name {
+            "Amethyst Android" => (
+                "https://github.com/AngelAuraMC/Amethyst-Android",
+                &[
+                    ("Latest release (APK)", "https://github.com/AngelAuraMC/Amethyst-Android/releases/latest"),
+                    ("All releases", "https://github.com/AngelAuraMC/Amethyst-Android/releases"),
+                ],
+                "8.0",
+            ),
+            "Zalith Launcher 2" => (
+                "https://zalithlauncher.cn",
+                &[
+                    ("Official download page", "https://zalithlauncher.cn"),
+                    ("Source and releases", "https://github.com/ZalithLauncher/ZalithLauncher2/releases"),
+                ],
+                "8.0",
+            ),
+            "Fold Craft Launcher" => (
+                "https://fcl-team.github.io/en/download",
+                &[
+                    ("Downloads by device", "https://fcl-team.github.io/en/download"),
+                    ("Source and releases", "https://github.com/FCL-Team/FoldCraftLauncher/releases"),
+                ],
+                "8.0",
+            ),
+            "Phoenix Mobile" => (
+                "https://phoenixclient.ir/en",
+                &[("Phoenix Mobile (alpha)", "https://phoenixclient.ir/en")],
+                "9.0",
+            ),
+            "RK Client" => (
+                "https://github.com/rkmc-gamerz",
+                &[("Project page", "https://github.com/rkmc-gamerz")],
+                "8.0",
+            ),
+            "Flarial Client" => (
+                "https://flarial.xyz",
+                &[
+                    ("Flarial for Android", "https://flarial.xyz"),
+                    ("Play Store listing", "https://play.google.com/store/apps/details?id=com.flarial.client"),
+                ],
+                "9.0",
+            ),
+            "Atlas Client" => (
+                "https://atlasclient.net",
+                &[
+                    ("Play Store listing", "https://play.google.com/store/apps/details?id=net.atlasclient.atlaspe"),
+                    ("Site downloads", "https://atlasclient.net"),
+                ],
+                "9.0",
+            ),
+            _ => return None,
+        };
+    Some(ClientBuild {
+        name: name.to_owned(),
+        page,
+        links: links.to_vec(),
+        abi,
+        min_android,
+    })
+}
+
+/// Opens a client's build page in Android's browser/Play Store. Only the links this file holds
+/// for the catalogue's own clients are accepted, so no caller can hand it an arbitrary URL.
+pub fn open_client_build(name: &str, url: &str) -> bool {
+    let Some(build) = client_builds(name) else {
+        return false;
+    };
+    let allowed = build.page == url || build.links.iter().any(|(_, link)| *link == url);
+    if !allowed {
+        log::warn!("Refused to open a client build link outside the catalogue: {url}");
+        return false;
+    }
+    // The projects' own sites, their release pages and the Play Store listings. Only the URLs
+    // this file holds for the catalogue are ever handed to the opener.
+    #[cfg(target_os = "android")]
+    {
+        crate::platform::open_url(url)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        log::info!("Would open client build: {url}");
+        true
     }
 }
 
@@ -555,7 +833,7 @@ fn run_check(auto_prompt: bool) {
                     set_status(UpdateStatus::Available(info));
                 }
                 Ok(None) => {
-                    log::info!("Volt Plus is up to date ({})", installed_version_name());
+                    log::info!("Vortex+ is up to date ({})", installed_version_name());
                     *LAST_INFO.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     AUTO_PROMPT_ACTIVE.store(false, Ordering::Relaxed);
                     if !auto_prompt {
@@ -602,7 +880,7 @@ fn open_trusted_update_url(url: &str) -> bool {
 }
 
 /// Hands off the update to the user's browser on the official GitHub Release or
-/// Volt Plus website so the app itself never requests `REQUEST_INSTALL_PACKAGES`.
+/// Vortex+ website so the app itself never requests `REQUEST_INSTALL_PACKAGES`.
 pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
     init_home(&home);
     persist_seen_version(&info.version);
@@ -612,7 +890,7 @@ pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
         .clone()
         .filter(|u| {
             u.starts_with(&format!("https://github.com/{REPO}/"))
-                || u.starts_with("https://decreased890-del.github.io/volt-plus/")
+                || u.starts_with("https://cruzcoder.github.io/Vortex-Plus/")
         })
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
@@ -622,7 +900,7 @@ pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
         set_status(UpdateStatus::Dismissed);
     } else {
         set_status(UpdateStatus::Error(
-            "Could not open browser for update. Visit decreased890-del.github.io/volt-plus".into(),
+            "Could not open browser for update. Visit cruzcoder.github.io/Vortex-Plus".into(),
         ));
     }
 }
@@ -633,7 +911,7 @@ pub fn trigger_install(_apk_path: &Path) {
         .and_then(|info| info.download_url)
         .filter(|u| {
             u.starts_with(&format!("https://github.com/{REPO}/"))
-                || u.starts_with("https://decreased890-del.github.io/volt-plus/")
+                || u.starts_with("https://cruzcoder.github.io/Vortex-Plus/")
         })
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
@@ -642,7 +920,7 @@ pub fn trigger_install(_apk_path: &Path) {
         set_status(UpdateStatus::Dismissed);
     } else {
         set_status(UpdateStatus::Error(
-            "Could not open browser for update. Visit decreased890-del.github.io/volt-plus".into(),
+            "Could not open browser for update. Visit cruzcoder.github.io/Vortex-Plus".into(),
         ));
     }
 }
@@ -650,6 +928,42 @@ pub fn trigger_install(_apk_path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_android_client_has_builds_and_desktop_ones_do_not() {
+        for (_, client) in horizon_client::client_catalog::clients::rows_where(Some(true)) {
+            let build = client_builds(client.name)
+                .unwrap_or_else(|| panic!("{} has no builds", client.name));
+            assert!(!build.links.is_empty(), "{} has no link", client.name);
+            // Every link is https and is one of the project's own pages.
+            for (label, url) in &build.links {
+                assert!(url.starts_with("https://"), "{}: {label} {url}", client.name);
+            }
+            assert_eq!(build.page, client.url, "{}: sheet page is the card's", client.name);
+        }
+        // A desktop-only client has no phone builds, and an unknown name is refused.
+        assert!(client_builds("Lunar Client").is_none());
+        assert!(client_builds("Nobody's Client").is_none());
+        assert!(!open_client_build("Lunar Client", "https://www.lunarclient.com"));
+        assert!(!open_client_build(
+            "Amethyst Android",
+            "https://example.com/not-a-project-page"
+        ));
+    }
+
+    #[test]
+    fn the_launcher_only_opens_this_repositorys_own_urls() {
+        let pages = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packaging/android/java/dev/horizon/android/HorizonActivity.java"
+        ))
+        .unwrap();
+        // The Java guard and this file agree on the repository the builds come from.
+        assert!(pages.contains("https://github.com/CruzCoder/Vortex-Plus/"));
+        assert!(pages.contains("https://cruzcoder.github.io/Vortex-Plus/"));
+        assert!(!pages.contains("decreased890-del"));
+        assert_eq!(REPO, "CruzCoder/Vortex-Plus");
+    }
 
     #[test]
     fn version_parsing_and_comparison() {
@@ -670,10 +984,10 @@ mod tests {
     #[test]
     fn abi_and_package_matching_rejects_mismatched_builds() {
         let abis = vec!["arm64-v8a".to_owned(), "armeabi-v7a".to_owned()];
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus.245.abc-arm64-v8a.apk", &abis, false), 100);
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus-Debug.66.abc-arm64-v8a.apk", &abis, false), 0);
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus-Debug.66.abc-arm64-v8a.apk", &abis, true), 100);
-        assert_eq!(score_apk_for_abis_and_pkg("Volt-Plus.245.abc-arm64-v8a.apk", &abis, true), 0);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus.245.abc-arm64-v8a.apk", &abis, false), 100);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus-Debug.66.abc-arm64-v8a.apk", &abis, false), 0);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus-Debug.66.abc-arm64-v8a.apk", &abis, true), 100);
+        assert_eq!(score_apk_for_abis_and_pkg("Vortex-Plus.245.abc-arm64-v8a.apk", &abis, true), 0);
     }
 
     #[test]
@@ -683,20 +997,20 @@ mod tests {
             "status": "ready",
             "tag_name": "v1.2",
             "version": "1.2",
-            "name": "Volt Launcher Plus 1.2",
+            "name": "Vortex+ 1.2",
             "notes": "Bug fixes",
             "assets": {
-                "arm64": { "filename": "Volt-Plus-arm64-v8a.apk", "size_bytes": 59_000_000 },
-                "armv7": { "filename": "Volt-Plus-armeabi-v7a.apk", "size_bytes": 54_000_000 },
-                "universal": { "filename": "Volt-Plus-universal.apk", "size_bytes": 99_000_000 }
+                "arm64": { "filename": "Vortex-Plus-arm64-v8a.apk", "size_bytes": 59_000_000 },
+                "armv7": { "filename": "Vortex-Plus-armeabi-v7a.apk", "size_bytes": 54_000_000 },
+                "universal": { "filename": "Vortex-Plus-universal.apk", "size_bytes": 99_000_000 }
             }
         });
         let info = parse_pages_manifest_json(&val, "1.0", &abis, false).expect("release parsed");
         assert_eq!(info.version, "1.2");
-        assert_eq!(info.asset_name, "Volt-Plus-arm64-v8a.apk");
+        assert_eq!(info.asset_name, "Vortex-Plus-arm64-v8a.apk");
         assert_eq!(
             info.download_url.as_deref(),
-            Some("https://github.com/decreased890-del/volt-plus/releases/download/v1.2/Volt-Plus-arm64-v8a.apk")
+            Some("https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2/Vortex-Plus-arm64-v8a.apk")
         );
         assert!(parse_pages_manifest_json(&val, "1.2", &abis, false).is_none());
         assert!(parse_pages_manifest_json(&val, "1.0", &abis, true).is_none());

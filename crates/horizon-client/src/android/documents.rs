@@ -116,7 +116,24 @@ fn imported(text: impl Into<String>, kind: Kind) {
     });
 }
 
+/// The last pickup's notice, left for `poll`: an appearance import says nothing straight away
+/// (the game picks the skin up and reports it), so its landing waits here rather than being
+/// swallowed by another import's notice.
+static APPEARANCE_NOTICE: Mutex<bool> = Mutex::new(false);
+
+/// Marks that the next notice is an appearance import's landing, worth reporting.
+pub fn expect_appearance_notice() {
+    *APPEARANCE_NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = true;
+}
+
 pub fn poll() -> Option<Notice> {
+    if std::mem::take(&mut *APPEARANCE_NOTICE.lock().unwrap_or_else(|e| e.into_inner())) {
+        return Some(Notice {
+            text: "Skin picked up.".into(),
+            changed: false,
+            kind: None,
+        });
+    }
     if crate::document_provider::take_changes() {
         return Some(Notice {
             text: "Content files changed. Reload packs to apply.".into(),

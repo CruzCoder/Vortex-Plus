@@ -63,6 +63,13 @@ pub(super) struct Pads {
     pub(super) physical_cursor: Option<(f32, f32)>,
     #[cfg(target_os = "android")]
     pub(super) touch_ui: horizon_client::touch_ui::TouchUi,
+    /// The Control Hub's skin builder is typing its name on Android's keyboard.
+    #[cfg(target_os = "android")]
+    pub(super) skin_builder_typing: bool,
+    /// The skin builder asked for a PNG and the picker is out: the file it lands opens on the
+    /// canvas instead of becoming the whole look.
+    #[cfg(target_os = "android")]
+    pub(super) skin_builder_importing: bool,
     /// Splitscreen: this player's pad, read by `PadRouter` for every game, instead of the pads.
     pub(super) feed: Option<PadState>,
     /// The real controllers and the DualSense's output.

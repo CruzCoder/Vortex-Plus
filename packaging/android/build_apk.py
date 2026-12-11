@@ -301,7 +301,13 @@ def main():
     add_code(out / "base.apk", libraries, dex, out / "unsigned.apk")
     aligned = out / "aligned.apk"
     run(tool(build_tools, "zipalign"), "-P", "16", "-f", "4", out / "unsigned.apk", aligned)
-    apk = out / f"horizon{'-' + variant if variant else ''}-{VERSION_NAME}-{ABI}.apk"
+    # The name the builders hand out. The dev preview keeps its own, so a test build is never
+    # mistaken for the release.
+    apk = out / (
+        f"Vortex-{variant}-{VERSION_NAME}-{ABI}.apk"
+        if variant
+        else f"Vortex+For64Bit-{VERSION_NAME}.apk"
+    )
     sign(build_tools, aligned, apk, out)
     print(apk)
     if args.zip:

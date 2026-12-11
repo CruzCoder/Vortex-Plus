@@ -126,7 +126,7 @@ public final class RecorderService extends Service {
     public void onCreate() {
         super.onCreate();
         current = this;
-        worker = new HandlerThread("Volt recorder");
+        worker = new HandlerThread("Vortex recorder");
         worker.start();
         workerHandler = new Handler(worker.getLooper());
     }
@@ -158,7 +158,7 @@ public final class RecorderService extends Service {
     }
 
     private void startForegroundNotice() {
-        String title = "Volt Plus is recording";
+        String title = "Vortex+ is recording";
         String text = "Tap the overlay to stop";
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -334,7 +334,7 @@ public final class RecorderService extends Service {
             Surface surface = recorder.getSurface();
             display =
                     projection.createVirtualDisplay(
-                            "VoltPlus",
+                            "VortexPlus",
                             width,
                             height,
                             Math.max(120, getResources().getDisplayMetrics().densityDpi),
@@ -406,7 +406,7 @@ public final class RecorderService extends Service {
     }
 
     private void openTarget() throws Exception {
-        String name = "VoltPlus-" + timestamp() + ".mp4";
+        String name = "VortexPlus-" + timestamp() + ".mp4";
         displayName = name;
         target = null;
         legacyTarget = null;
@@ -839,7 +839,7 @@ public final class RecorderService extends Service {
                                     self.pump();
                                 }
                             },
-                            "Volt recorder audio");
+                            "Vortex recorder audio");
             thread.start();
             started = true;
         }

@@ -326,6 +326,8 @@ mod ui_control;
 mod vault;
 mod villagers;
 mod volt_extras;
+/// Vortex Settings: power saver, built-in emotes, health indicator, armour HUD.
+mod vortex_suite;
 mod wandering_trader;
 mod win;
 mod wind;
@@ -810,6 +812,8 @@ enum Screen {
     Mod,
     /// DebugOptionsScreen, F3+F6 (game/debug_options.rs).
     DebugOptions,
+    /// Vortex Settings (game/vortex_suite.rs): the app's own menu, opened from the pause menu.
+    VortexSettings,
 }
 impl Screen {
     /// The id native mods see for this screen (`NativeScreenView.id`, the
@@ -836,6 +840,7 @@ impl Screen {
             Screen::DialogWarning => "dialog_warning",
             Screen::Win => "win",
             Screen::DebugOptions => "debug_options",
+            Screen::VortexSettings => "vortex_settings",
             Screen::Mod => "mod",
         }
     }
@@ -2328,6 +2333,8 @@ struct Game<'a> {
     /// Frames drawn with the player in the world, for `--world-frames`.
     world_frames: u64,
     fps: f32,
+    /// Vortex Settings: the power saver's state and the built-in features' toggles.
+    vortex: vortex_suite::VortexSuiteState,
     fps_frames: u64,
     fps_at: Instant,
     ticks: u64,
@@ -6873,6 +6880,7 @@ impl Game<'_> {
         self.tick_debug_charts();
         self.tick_tutorial();
         self.volt_extras_tick();
+        self.vortex_tick();
         if self.screen == Screen::Creative {
             self.refresh_creative_tabs();
             // CreativeModeInventoryScreen.containerTick: a player without
@@ -7661,6 +7669,7 @@ impl Game<'_> {
                     | Screen::DialogWarning
                     | Screen::CommandBlock
                     | Screen::DebugOptions
+                    | Screen::VortexSettings
             ) || self.book.is_some()
                 || self.win_screen_pauses()
                 || self.touch_editing())
@@ -8302,6 +8311,9 @@ impl Game<'_> {
             horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
                 self.draw_volt_extras_hud(b, wi, hi)
             });
+            horizon_client::hud::inset_overlay(&mut batch, margins, |b| {
+                self.draw_vortex_hud(b, wi, hi)
+            });
             self.draw_mod_shapes(&mut batch);
         }
         if show_hud {
@@ -8507,6 +8519,7 @@ impl Game<'_> {
             Screen::CommandBlock => self.draw_command_block(&mut batch),
             Screen::BlockEditor => self.draw_block_editor(&mut batch),
             Screen::DebugOptions => self.draw_debug_options(&mut batch),
+            Screen::VortexSettings => self.draw_vortex_settings(&mut batch),
             Screen::Inventory => {
                 self.draw_inventory(&mut batch);
                 self.draw_mod_browser(&mut batch);
@@ -8517,6 +8530,11 @@ impl Game<'_> {
             Screen::Chat => self.draw_chat_screen(&mut batch),
             Screen::Mod => self.draw_mod_screen(&mut batch),
             Screen::Playing | Screen::Options | Screen::Win => {}
+        }
+        // The emote wheel is drawn above whatever else is on screen; it is the only overlay this
+        // feature adds.
+        if self.vortex.wheel_open {
+            self.draw_emote_wheel(&mut batch);
         }
         if matches!(
             screen,
@@ -16058,6 +16076,38 @@ impl Game<'_> {
         if self.remote.is_some() && self.remote_key(key)? {
             return Ok(());
         }
+        // Vortex Settings and the emote wheel take their keys first; neither exists while the
+        // other is open.
+        if self.screen == Screen::VortexSettings {
+            return self.vortex_settings_key(key);
+        }
+        if self.vortex.wheel_open {
+            match key {
+                KeyCode::Escape => self.toggle_emote_wheel(),
+                KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4
+                | KeyCode::Digit5 | KeyCode::Digit6 => {
+                    let index = match key {
+                        KeyCode::Digit1 => 0,
+                        KeyCode::Digit2 => 1,
+                        KeyCode::Digit3 => 2,
+                        KeyCode::Digit4 => 3,
+                        KeyCode::Digit5 => 4,
+                        _ => 5,
+                    };
+                    if let Some(emote) = horizon_client::vortex_suite::Emote::ALL.get(index) {
+                        self.play_emote(*emote);
+                    }
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        // The universal emote key (B), only while playing: the wheel is a HUD thing, not a
+        // text field's.
+        if key == KeyCode::KeyB && self.screen == Screen::Playing {
+            self.toggle_emote_wheel();
+            return Ok(());
+        }
         match key {
             KeyCode::Escape => match self.screen {
                 Screen::Options => self.options_key(KeyCode::Escape, None)?,
@@ -16085,7 +16135,9 @@ impl Game<'_> {
                         self.death_confirm_answer(false)?;
                     }
                 }
-                Screen::Stats | Screen::Friends => self.screen = Screen::Paused,
+                Screen::Stats | Screen::Friends | Screen::VortexSettings => {
+                    self.screen = Screen::Paused
+                }
                 Screen::ServerLinks => self.screen = Screen::Paused,
                 // ConfirmScreen.keyPressed: Escape answers no; both return to
                 // the Server Links screen they came from.
@@ -16674,7 +16726,7 @@ impl ApplicationHandler for Game<'_> {
         let size = self.options.window_size.map(f64::from);
         self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
         let attributes = Window::default_attributes()
-            .with_title("Volt Plus")
+            .with_title("Vortex+")
             .with_window_icon(horizon_client::window::icon());
         // Wayland names the window by its app id, which the horizon.desktop entry matches.
         #[cfg(target_os = "linux")]
@@ -18305,6 +18357,22 @@ impl Game<'_> {
                             return Ok(());
                         }
                     }
+                    // The emote button, then the wheel over the world: neither tap reaches the
+                    // game's own click handling.
+                    if pressed
+                        && button == MouseButton::Left
+                        && self.screen == Screen::Playing
+                        && self.emote_button_hit(self.cursor)
+                    {
+                        self.toggle_emote_wheel();
+                        return Ok(());
+                    }
+                    if self.vortex.wheel_open {
+                        if pressed && button == MouseButton::Left {
+                            self.emote_wheel_click();
+                        }
+                        return Ok(());
+                    }
                     match self.screen {
                         Screen::Playing => {
                             if pressed && !self.captured && !self.extras.volt.jei_open {
@@ -18406,6 +18474,9 @@ impl Game<'_> {
                         }
                         Screen::Friends if pressed && button == MouseButton::Left => {
                             self.friends_screen_click()
+                        }
+                        Screen::VortexSettings if pressed && button == MouseButton::Left => {
+                            self.vortex_settings_click()
                         }
                         Screen::CommandBlock if pressed && button == MouseButton::Left => {
                             self.command_block_click()
@@ -19357,6 +19428,7 @@ impl<'a> Game<'a> {
             item_level_cache: Default::default(),
             world_frames: 0,
             fps: 0.0,
+            vortex: vortex_suite::VortexSuiteState::load(&Self::options_path().parent().map_or_else(Default::default, std::path::Path::to_path_buf)),
             fps_frames: 0,
             fps_at: now,
             ticks: 0,
@@ -21535,7 +21607,7 @@ impl Loading {
             .map(f64::from);
         self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
         let attributes = Window::default_attributes()
-            .with_title("Volt Plus")
+            .with_title("Vortex+")
             .with_window_icon(horizon_client::window::icon());
         // Wayland names the window by its app id, which the horizon.desktop entry matches.
         #[cfg(target_os = "linux")]
@@ -22416,7 +22488,7 @@ pub fn run() -> Result<()> {
     if options.execution_role.is_client() {
         narrator::start(&early_settings);
     }
-    // "Playing Volt+" on Discord: never for a server; an automated run only talks to a test's fake Discord.
+    // "Playing Vortex+" on Discord: never for a server; an automated run only talks to a test's fake Discord.
     if options.dedicated.is_none() {
         let automated = options.benchmark.is_some()
             || options.offscreen
@@ -22788,6 +22860,7 @@ mod tests {
             Screen::DialogWarning,
             Screen::Win,
             Screen::DebugOptions,
+            Screen::VortexSettings,
         ];
         let ids: Vec<&'static str> = all.iter().map(|screen| screen.id()).collect();
         let unique: BTreeSet<&'static str> = ids.iter().copied().collect();

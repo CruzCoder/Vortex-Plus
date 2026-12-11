@@ -883,7 +883,7 @@ class LauncherOverhaulTests(unittest.TestCase):
                 zf.writestr("fabric.mod.json", json.dumps({
                     "id": "vein-zoom-wrench",
                     "name": "Vein Zoom Wrench",
-                    "version": "1.2.0",
+                    "version": "1.2.2",
                     "description": "Test Java mod for bytecode transpiler"
                 }))
                 zf.writestr("com/example/VeinMinerHandler.class", cls_bytes)
@@ -1402,7 +1402,7 @@ class LauncherOverhaulTests(unittest.TestCase):
 
         # 3. Shared landscape and bottom navigation replace the old hero and rail.
         lp_rs = _read_repo_file("crates/horizon-client/src/android/launcher_pages.rs")
-        self.assertIn('greenhouse_poster.png', lp_rs)
+        self.assertIn('vortex-valley-poster.png', lp_rs)
         self.assertIn('self.wardrobe.draw_scene', lp_rs)
         self.assertIn('let nav_pages = [Page::Play, Page::Mods, Page::Packs, Page::Shaders,', lp_rs)
         self.assertIn('Page::Installed, Page::Skins, Page::Settings]', lp_rs)

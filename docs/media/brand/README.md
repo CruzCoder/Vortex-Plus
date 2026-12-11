@@ -64,3 +64,23 @@ NODE_PATH="$d/node_modules" node -e 'const {chromium}=require("playwright");(asy
   upload `social/github-social-1280x640.png`.
 - **Discord** (the server icon and banner, Kira's avatar): they live in the private kira repo since 2026-10-15
   (`assets/`, its README's "Discord brand assets"): this repo holds only the game, the launcher and the website.
+
+## Vortex+'s rainbow logo
+
+`vortex-launcher-plus.png` is Vortex+'s own sheet (1664x1536, the rainbow V with its plus over the
+"VORTEX LAUNCHER PLUS" wordmark, painted on black) and the one master for every place the name
+shows: the app icon and the drawer's mipmaps, the Discord card's picture, the desktop icons and
+the launcher's own logo in its UI. `python3 tools/render_vortex_logo.py` (needs Pillow) cuts it:
+
+| Output | Used by |
+|--------|---------|
+| `packaging/android/res/mipmap-*/ic_launcher.png`, `drawable-nodpi/launcher_icon.png` | the app icon: the mark on the sheet's black plate, 22 % corners, 48–512 px |
+| `packaging/android/res/drawable-nodpi/rich_presence_icon.png` | the Discord card's picture (keyed, transparent) and the release's `rich-presence-icon.png` |
+| `packaging/icons/hicolor/<size>/apps/horizon.png` | the desktop launcher's icons (16–512) |
+| `crates/horizon-client/assets/logo_mark-{320,160}.png` | what the launcher draws: the brand pill, `Icon::HorizonLogo`, the install screen and the intro (`Ui::vortex_logo`) |
+| `crates/horizon-client/assets/logo_wordmark.png` | the wordmark: the boot screen and the About card (`Ui::vortex_wordmark`) |
+
+The plate is keyed by `max(r, g, b)`: the sheet is antialiased against black, so that is how much
+of the mark is in a pixel. The two mark sizes are there because a compact atlas's image band is
+192 px tall; `Ui::brand_mark` asks the atlas which one it can hold, and draws the older varsity V
+(`vortex_v` in `ui_theme.rs`) only when neither fits, so the brand is never missing.

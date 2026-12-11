@@ -26,6 +26,12 @@ pub(crate) mod android;
 mod android_dns;
 #[path = "android/wallpapers.rs"]
 mod wallpapers;
+#[path = "android/vortex_page.rs"]
+mod vortex_page;
+#[path = "android/vortex_launcher_kit.rs"]
+mod vortex_launcher_kit;
+#[path = "android/vortex_pages.rs"]
+mod vortex_pages;
 #[path = "android/catalog.rs"]
 mod catalog;
 #[path = "android/device_preferences.rs"]
@@ -52,10 +58,43 @@ mod exit_reports;
 mod gallery;
 #[path = "android/native_ime.rs"]
 mod native_ime;
+
 #[path = "android/performance.rs"]
 mod performance;
 #[path = "android/platform.rs"]
 mod platform;
+/// The launcher's half of the battery saver (a file of its own; see `docs/vortex-suite.md`).
+#[path = "android/launcher_power.rs"]
+mod launcher_power;
+
+/// The data folder the client was started with: the game home, where `vortex-suite.json` lives.
+static DATA_HOME: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Records the data folder at startup, for the launcher's power tick.
+pub(crate) fn set_data_home(home: std::path::PathBuf) {
+    if let Ok(mut slot) = DATA_HOME.lock() {
+        *slot = Some(home);
+    }
+}
+
+/// The folder the shared Vortex Settings file lives in, or `None` before Android has said.
+pub(crate) fn power_store() -> Option<std::path::PathBuf> {
+    DATA_HOME.lock().ok().and_then(|slot| slot.clone())
+}
+
+pub(crate) use launcher_power::{launcher_power_tick, launcher_wait};
+
+/// Vortex Settings as the launcher's page reads it, from the game home the launcher is using.
+/// A missing file is the defaults, which is also what a fresh install has.
+pub(crate) fn vortex_launcher_settings(
+    game_home: &std::path::Path,
+) -> horizon_client::vortex_suite::SuiteSettings {
+    horizon_client::vortex_suite::SuiteSettings::load(game_home)
+}
+/// The battery and thermal state for the power saver (a file of its own; see
+/// `docs/vortex-suite.md`).
+#[path = "android/power_saver.rs"]
+pub(crate) mod power_saver;
 #[path = "android/discord.rs"]
 mod discord_presence_android;
 #[path = "android/recorder.rs"]
@@ -78,7 +117,7 @@ mod updater;
 mod skins;
 // The shared account protocol needs only the launcher's version and data path.
 mod backend {
-    pub const VERSION: &str = "1.1.2";
+    pub const VERSION: &str = "1.2.2";
     static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     pub fn initialize(home: std::path::PathBuf) {
         let _ = HOME.set(home);
@@ -134,9 +173,36 @@ pub(crate) const PUBLIC_BUILD: bool = match option_env!("HORIZON_ANDROID_PUBLIC"
     None => false,
 };
 
+/// Files a sheet painted in the Control Hub's builder into the launcher's wardrobe: the gallery
+/// the Skins page and `+ Import Skin PNG` share, selected for the player the switcher shows, so
+/// the next launch wears it. Installed at startup because only this binary compiles `skins`.
+fn save_built_skin(
+    dir: &std::path::Path,
+    title: &str,
+    png: &[u8],
+) -> std::result::Result<String, String> {
+    use horizon_client::ingame_switcher::{player_key, wardrobe_dir};
+    use skins::library::{Kind, Library};
+    let key = player_key(dir);
+    if key.is_empty() {
+        return Err("Sign in on the launcher first, so the skin has a player.".into());
+    }
+    let root = wardrobe_dir(dir);
+    let mut library = Library::load(&root)?;
+    let id = library.import(&root, title, Kind::Skin, png)?;
+    library.select(&root, &key, &id, Kind::Skin)?;
+    Ok(format!("'{title}' saved to your gallery and worn next launch."))
+}
+
+/// The builder's save, for the hub in this binary and for anyone sharing the same gallery.
+pub fn install_skin_builder() {
+    horizon_client::ingame_switcher::set_built_skin_saver(save_built_skin);
+}
+
 #[unsafe(no_mangle)]
 fn android_on_create(state: &winit::platform::android::activity::OnCreateState<'_>) {
     init_logging();
+    install_skin_builder();
     horizon_protocol::install_system_srv_lookup(android_dns::query_srv);
     if let Err(error) =
         unsafe { native_ime::initialize(state.vm_as_ptr().cast(), state.activity_as_ptr().cast()) }
@@ -227,6 +293,7 @@ fn android_main(app: AndroidApp) {
         log::error!("Android supplied no application data directory");
         return;
     };
+    set_data_home(home.clone());
     backend::initialize(home.clone());
     horizon_client::internet_music::initialize(&home);
     native_ime::music_install_backend();

@@ -15,10 +15,10 @@ public final class ScreenRecorder {
     public static final int REQUEST_MIC = 4211;
 
     /**
-     * Where a finished recording lands in Android's shared storage: {@code Movies/VoltPlus}
+     * Where a finished recording lands in Android's shared storage: {@code Movies/VortexPlus}
      * (Android 10+ MediaStore rejects {@code Recordings} for {@code MediaStore.Video.Media}).
      */
-    static final String FOLDER = android.os.Environment.DIRECTORY_MOVIES + "/VoltPlus";
+    static final String FOLDER = android.os.Environment.DIRECTORY_MOVIES + "/VortexPlus";
 
     static java.io.File localRecordingsFolder(android.content.Context context) {
         java.io.File folder = new java.io.File(context.getFilesDir(), "recordings");
@@ -314,13 +314,13 @@ public final class ScreenRecorder {
                             + (activity == null ? "no activity" : activity.getClass().getSimpleName())
                             + ")";
             android.util.Log.w(
-                    "VoltRecorder",
+                    "VortexRecorder",
                     "consent result " + result + " data=" + (data != null) + " request=" + request);
             return;
         }
         consentResult = result;
         consentData = data;
-        android.util.Log.w("VoltRecorder", "consent granted, starting the capture service");
+        android.util.Log.w("VortexRecorder", "consent granted, starting the capture service");
         state = "starting";
         message = "";
         try {
@@ -380,7 +380,7 @@ public final class ScreenRecorder {
 
     /**
      * One recording per line, {@code name\tbytes\taddedMillis\turi}. On Android 10 and newer the
-     * list is MediaStore's {@code Recordings} folder (plus the older {@code Movies/VoltPlus});
+     * list is MediaStore's {@code Recordings} folder (plus the older {@code Movies/VortexPlus});
      * before that it is the folder the service writes to, where playing back needs Android 10.
      */
     public static String recordings(android.content.Context context) {

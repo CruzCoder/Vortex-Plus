@@ -26,7 +26,7 @@ pub(super) struct ExtrasState {
     minimap_dim: Option<Dim>,
     /// Auto-reconnect's attempts at the current server.
     reconnect: Tracker,
-    /// Runtime state for all 52 built-in Volt+ Extras mods.
+    /// Runtime state for all 52 built-in Vortex+ Extras mods.
     pub(super) volt: super::volt_extras::VoltRuntimeState,
 }
 /// CPU time the minimap's tiles may take per frame.

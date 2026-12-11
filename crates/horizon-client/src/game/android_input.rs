@@ -1706,6 +1706,206 @@ impl Game<'_> {
                     self.pad.touch_ui.volt_extras_search_focused = true;
                     crate::platform::show(&self.pad.touch_ui.volt_extras_search);
                 }
+                InGameMenuAction::BeginAddOffline => {
+                    // The name is typed on Android's own keyboard, as every other field is.
+                    let typed = self.pad.touch_ui.switcher.adding.clone().unwrap_or_default();
+                    crate::platform::show(&typed);
+                }
+                InGameMenuAction::FinishAddOffline => {
+                    crate::platform::hide();
+                }
+                InGameMenuAction::SetThirdPartyMods(allowed) => {
+                    let dir = horizon_client::ingame_switcher::game_dir();
+                    let note = match horizon_client::ingame_switcher::set_third_party(&dir, allowed) {
+                        Ok(()) => {
+                            // The loader reads the switch before every scan, so it follows
+                            // here and in the next game.
+                            if allowed {
+                                "Third-party mods allowed: they load with the next game."
+                                    .to_owned()
+                            } else {
+                                "Third-party mods blocked: only Vortex+ Extras load."
+                                    .to_owned()
+                            }
+                        }
+                        Err(error) => error,
+                    };
+                    self.pad.touch_ui.switcher.third_party = allowed;
+                    self.pad.touch_ui.switcher.note = note;
+                }
+                InGameMenuAction::SwitchToAccount(key) => {
+                    let dir = horizon_client::ingame_switcher::launcher_dir();
+                    match horizon_client::ingame_switcher::select(&dir, &key) {
+                        Ok(()) => {
+                            let name = self.pad.touch_ui.switcher.rows.iter()
+                                .find(|r| r.key == key)
+                                .map_or_else(String::new, |r| r.name.clone());
+                            self.switched_as(horizon_client::ingame_switcher::Request {
+                                account: Some(key),
+                                offline: None,
+                            }, &name);
+                        }
+                        Err(error) => self.pad.touch_ui.switcher.note = error,
+                    }
+                }
+                InGameMenuAction::SwitchToOffline(name) => {
+                    self.switcher_play_as_offline(&name);
+                }
+                InGameMenuAction::ImportSwitcherSkin => {
+                    self.switcher_import_skin();
+                }
+                InGameMenuAction::ToggleSkinBuilder => {
+                    // A fresh canvas, not the launcher's current look: the first tap on a base
+                    // does more than any default would.
+                    if self.pad.touch_ui.switcher.builder.is_some() {
+                        self.pad.touch_ui.switcher.builder = None;
+                        self.pad.touch_ui.switcher.builder_note.clear();
+                    } else {
+                        self.pad.touch_ui.switcher.builder =
+                            Some(horizon_client::skin_paint::Canvas::default());
+                        self.pad.touch_ui.switcher.builder_note =
+                            "Pick a base, then paint. Save writes it to your gallery.".to_owned();
+                    }
+                }
+                InGameMenuAction::SkinBuildClose => {
+                    self.pad.touch_ui.switcher.builder = None;
+                    self.pad.touch_ui.switcher.builder_note.clear();
+                }
+                InGameMenuAction::OpenClientBuild(index) => {
+                    // A tap downloads the build straight into the launcher, from the project's
+                    // own release page: no browser detour, no mirror of ours. When the project
+                    // publishes no APK (the Play Store or its own site has it), that page opens.
+                    let client = horizon_client::client_catalog::clients::rows_where(Some(true))
+                        .nth(index as usize)
+                        .map(|(_, client)| client);
+                    let Some(client) = client else {
+                        self.pad.touch_ui.switcher.note =
+                            "That client is no longer in the list.".to_owned();
+                        return Ok(true);
+                    };
+                    let note = match horizon_client::client_catalog::clients::apk_source(client.name) {
+                        Some(repo) => match crate::updater::client_release_apk(repo) {
+                            Ok((_tag, url, size)) => {
+                                let name = url.rsplit('/').next().unwrap_or("client.apk").to_owned();
+                                match crate::updater::download_client_apk(client.name, &url, &name) {
+                                    Ok(_) => format!(
+                                        "Downloading {} ({:.1} MB). Install it from the launcher's Clients page when it finishes.",
+                                        client.name,
+                                        size as f32 / 1_048_576.0
+                                    ),
+                                    Err(error) => error,
+                                }
+                            }
+                            Err(error) => format!("{error} Opening its page instead: {}", client.url),
+                        },
+                        None => {
+                            crate::updater::open_client_build(client.name, client.url);
+                            format!("{} installs from its own page: {}.", client.name, client.url)
+                        }
+                    };
+                    self.pad.touch_ui.switcher.note = note.clone();
+                    self.system_message(horizon_client::text::Text::literal(format!(
+                        "Vortex+: {note}"
+                    )));
+                }
+                InGameMenuAction::SkinBuildBase(i) => {
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        canvas.base(i as usize);
+                    }
+                }
+                InGameMenuAction::SkinBuildColor(i) => {
+                    use horizon_client::skin_paint::{PALETTE, Tool};
+                    if let (Some(canvas), Some((_, color))) = (
+                        self.pad.touch_ui.switcher.builder.as_mut(),
+                        PALETTE.get(i),
+                    ) {
+                        canvas.color = *color;
+                        if canvas.tool == Tool::Eraser {
+                            canvas.tool = Tool::Brush;
+                        }
+                    }
+                }
+                InGameMenuAction::SkinBuildTool => {
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        canvas.tool = canvas.tool.cycle();
+                    }
+                }
+                InGameMenuAction::SkinBuildBrush => {
+                    use horizon_client::skin_paint::BRUSHES;
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        let next = BRUSHES
+                            .iter()
+                            .position(|b| *b == canvas.brush)
+                            .map(|i| BRUSHES[(i + 1) % BRUSHES.len()])
+                            .unwrap_or(1);
+                        canvas.brush = next;
+                    }
+                }
+                InGameMenuAction::SkinBuildPart(i) => {
+                    // The tap's own sheet pixel comes from the hit test, which left it here
+                    // (taken before the canvas is borrowed: one `touch_ui` borrow at a time).
+                    let point = self.pad.touch_ui.take_skin_build_point();
+                    if let (Some(canvas), Some((x, y))) =
+                        (self.pad.touch_ui.switcher.builder.as_mut(), point)
+                    {
+                        canvas.paint_at(x, y, i as usize);
+                    }
+                }
+                InGameMenuAction::SkinBuildStamp => {
+                    if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                        canvas.stamp_name();
+                        self.pad.touch_ui.switcher.builder_note =
+                            "Name stamped across the chest.".to_owned();
+                    }
+                }
+                InGameMenuAction::SkinBuildName => {
+                    let typed = self
+                        .pad
+                        .touch_ui
+                        .switcher
+                        .builder
+                        .as_ref()
+                        .map(|c| c.name.clone())
+                        .unwrap_or_default();
+                    self.pad.skin_builder_typing = true;
+                    crate::platform::show(&typed);
+                }
+                InGameMenuAction::SkinBuildImport => {
+                    // The same picker as "+ Import a skin": the PNG it lands is opened on the
+                    // canvas so it can be painted over, then saved as a new gallery entry.
+                    self.pad.skin_builder_importing = true;
+                    self.switcher_import_skin();
+                }
+                InGameMenuAction::SkinBuildSave => {
+                    // The sheet is painted here; the wardrobe that files it belongs to the
+                    // launcher's own module in this binary (`ingame_switcher::save_built_skin`
+                    // reaches it through the saver installed at startup).
+                    let dir = horizon_client::ingame_switcher::launcher_dir();
+                    let sheet = self.pad.touch_ui.switcher.builder.as_ref().and_then(|canvas| {
+                        canvas.png().ok().map(|png| {
+                            (horizon_client::skin_paint::clean_name(&canvas.name), png)
+                        })
+                    });
+                    let note = match sheet {
+                        None => "Open the builder first.".to_owned(),
+                        Some((title, png)) => {
+                            match horizon_client::ingame_switcher::save_built_skin(
+                                &dir, &title, &png,
+                            ) {
+                                Ok(note) => {
+                                    if let Some(canvas) =
+                                        self.pad.touch_ui.switcher.builder.as_mut()
+                                    {
+                                        canvas.dirty = false;
+                                    }
+                                    note
+                                }
+                                Err(error) => error,
+                            }
+                        }
+                    };
+                    self.pad.touch_ui.switcher.builder_note = note;
+                }
             }
             return Ok(true);
         }
@@ -1953,7 +2153,12 @@ impl Game<'_> {
             crate::platform::show(&text);
         }
         if let Some(notice) = crate::documents::poll() {
-            if notice.changed {
+            if self.pad.touch_ui.switcher.pending_skin {
+                // The Account tab's skin import landed (a pack import says so too): the newest
+                // gallery skin is worn, and the hub says which.
+                self.switcher_skin_imported();
+                crate::platform::hide();
+            } else if notice.changed {
                 self.refresh_pack_lists();
                 self.settings.shader_packs =
                     horizon_client::shader_pack_list::scan(&Self::shader_packs_dir());
@@ -1966,6 +2171,28 @@ impl Game<'_> {
             ));
         }
         for out in crate::platform::poll() {
+            // The builder's name field: the canvas' title and the chest label's source.
+            if self.pad.skin_builder_typing {
+                if let Some(canvas) = self.pad.touch_ui.switcher.builder.as_mut() {
+                    match &out {
+                        Output::Text(t) => canvas.name.push_str(t),
+                        Output::Backspace => {
+                            canvas.name.pop();
+                        }
+                        Output::Enter | Output::Close => {
+                            self.pad.skin_builder_typing = false;
+                            canvas.name = horizon_client::skin_paint::clean_name(&canvas.name);
+                            self.pad.touch_ui.switcher.builder_note =
+                                "Name kept. Stamp it on the chest when the paint is done.".to_owned();
+                            crate::platform::hide();
+                        }
+                        Output::Key(_) => {}
+                    }
+                    canvas.name = canvas.name.chars().take(24).collect();
+                    continue;
+                }
+                self.pad.skin_builder_typing = false;
+            }
             if self.pad.touch.editor.is_some() {
                 let captured = match &out {
                     Output::Text(t) => self.pad.touch.capture_custom_text(t),
@@ -2027,6 +2254,60 @@ impl Game<'_> {
                 continue;
             }
             if self.android_preset_typing(&out) {
+                continue;
+            }
+            if self.pad.touch_ui.floating_menu && self.pad.touch_ui.switcher.adding.is_some() {
+                // The Account tab's offline name, typed on Android's keyboard.
+                let mut submit = false;
+                match &out {
+                    Output::Text(t) => {
+                        for ch in t.chars() {
+                            if ch == '\n' || ch == '\r' {
+                                submit = true;
+                            } else if !ch.is_control()
+                                && let Some(name) = self.pad.touch_ui.switcher.adding.as_mut()
+                                && name.chars().count() < 16
+                            {
+                                name.push(ch);
+                            }
+                        }
+                    }
+                    Output::Backspace => {
+                        if let Some(name) = self.pad.touch_ui.switcher.adding.as_mut() {
+                            name.pop();
+                        }
+                    }
+                    Output::Enter => submit = true,
+                    Output::Close => {
+                        self.pad.touch_ui.switcher.adding = None;
+                        crate::platform::hide();
+                    }
+                    Output::Key(code) => match code {
+                        KeyCode::Backspace => {
+                            if let Some(name) = self.pad.touch_ui.switcher.adding.as_mut() {
+                                name.pop();
+                            }
+                        }
+                        KeyCode::Enter | KeyCode::NumpadEnter => submit = true,
+                        KeyCode::Escape => {
+                            self.pad.touch_ui.switcher.adding = None;
+                            crate::platform::hide();
+                        }
+                        _ => {
+                            if let Some(ch) = horizon_client::touch_ui::key_code_to_char(*code)
+                                && let Some(name) = self.pad.touch_ui.switcher.adding.as_mut()
+                                && name.chars().count() < 16
+                            {
+                                name.push(ch);
+                            }
+                        }
+                    },
+                }
+                if submit {
+                    let typed = self.pad.touch_ui.switcher.adding.take().unwrap_or_default();
+                    crate::platform::hide();
+                    self.switcher_play_as_offline(&typed);
+                }
                 continue;
             }
             if self.pad.touch_ui.floating_menu && self.pad.touch_ui.volt_extras_search_focused {
@@ -2502,6 +2783,150 @@ impl Game<'_> {
     }
 
     #[cfg(target_os = "android")]
+    /// Imports a skin PNG from Android's files into the launcher's wardrobe gallery, for the
+    /// player the launcher says plays. The gallery's newest skin is worn once the import lands
+    /// (`switcher_skin_imported`), so the next game joins with it.
+    fn switcher_import_skin(&mut self) {
+        use crate::skins::library::Kind;
+        let dir = horizon_client::ingame_switcher::launcher_dir();
+        let root = horizon_client::ingame_switcher::wardrobe_dir(&dir);
+        match crate::documents::begin_appearance(root, Kind::Skin) {
+            Ok(()) => {
+                crate::documents::expect_appearance_notice();
+                self.pad.touch_ui.switcher.pending_skin = true;
+                self.pad.touch_ui.switcher.note =
+                    "Choose a skin PNG (64×64) in Android Files.".to_owned();
+                self.system_message(horizon_client::text::Text::literal(
+                    "Vortex In Game Switcher: choose a skin PNG in Files.",
+                ));
+                // The picker owns the window for now: the hub closes so the taps land on it.
+                self.pad.touch_ui.floating_menu = false;
+            }
+            Err(error) => self.pad.touch_ui.switcher.note = error,
+        }
+    }
+
+    /// The newest skin in the gallery, opened on the builder's canvas: an imported PNG becomes
+    /// something to paint on rather than the whole look straight away.
+    fn skin_builder_open_newest(&mut self, root: &std::path::Path) {
+        use crate::skins::library::{Kind, Library};
+        let note = (|| -> std::result::Result<String, String> {
+            let library = Library::load(root)?;
+            let entry = library
+                .entries
+                .iter()
+                .filter(|e| e.kind == Kind::Skin)
+                .max_by(|a, b| a.id.cmp(&b.id))
+                .cloned()
+                .ok_or("No skin landed in the gallery. Try again.")?;
+            let path = Library::image(root, &entry.id)?;
+            let bytes = std::fs::read(path).map_err(|_| "Could not read the imported skin.")?;
+            let mut canvas = horizon_client::skin_paint::Canvas::from_png(&bytes)?;
+            canvas.name = entry.title.clone();
+            self.pad.touch_ui.switcher.builder = Some(canvas);
+            Ok(format!("'{}' opened on the canvas. Paint it, then save.", entry.title))
+        })();
+        self.pad.touch_ui.switcher.builder_note = match note {
+            Ok(note) => note,
+            Err(error) => error,
+        };
+    }
+
+    /// The import landed: the gallery's newest skin is selected for the player who plays, so
+    /// the launcher hands it to the next game. Other imports (packs, a file) are left alone.
+    pub(super) fn switcher_skin_imported(&mut self) {
+        if !self.pad.touch_ui.switcher.pending_skin {
+            return;
+        }
+        self.pad.touch_ui.switcher.pending_skin = false;
+        use crate::skins::library::{Kind, Library};
+        let dir = horizon_client::ingame_switcher::launcher_dir();
+        let root = horizon_client::ingame_switcher::wardrobe_dir(&dir);
+        // The builder's "From PNG" opens whatever landed on its canvas, so it can be painted
+        // over; saving from there writes it back as a gallery entry of its own.
+        if std::mem::take(&mut self.pad.skin_builder_importing) {
+            return self.skin_builder_open_newest(&root);
+        }
+        let note = (|| -> std::result::Result<String, String> {
+            let mut library = Library::load(&root)?;
+            let entry = library
+                .entries
+                .iter()
+                .filter(|e| e.kind == Kind::Skin)
+                .max_by(|a, b| a.id.cmp(&b.id))
+                .cloned()
+                .ok_or("The skin did not land in the gallery. Try again.")?;
+            let key = horizon_client::ingame_switcher::player_key(&dir);
+            if key.is_empty() {
+                return Err("Sign in on the launcher first, so the skin has a player.".into());
+            }
+            library.select(&root, &key, &entry.id, Kind::Skin)?;
+            Ok(format!("Skin {} will be worn on the next launch.", entry.title))
+        })();
+        self.pad.touch_ui.switcher.note = match note {
+            Ok(note) => note,
+            Err(error) => error,
+        };
+    }
+
+    /// Plays the next game as offline `name`: kept in the launcher's list (the first time),
+    /// written where the game and the launcher both read it, then handed back.
+    fn switcher_play_as_offline(&mut self, name: &str) {
+        let name = name.trim().to_owned();
+        if !horizon_client::ingame_switcher::valid_offline_name(&name) {
+            self.pad.touch_ui.switcher.note =
+                "An offline name is 3 to 16 letters, digits or _.".to_owned();
+            return;
+        }
+        let dir = horizon_client::ingame_switcher::launcher_dir();
+        match horizon_client::ingame_switcher::select_offline(&dir, &name) {
+            Ok(()) => {
+                let kept = self
+                    .pad
+                    .touch_ui
+                    .switcher
+                    .rows
+                    .iter()
+                    .find(|r| r.offline && r.name.eq_ignore_ascii_case(&name))
+                    .map_or_else(|| name.clone(), |r| r.name.clone());
+                self.pad.touch_ui.switcher.adding = None;
+                self.switched_as(
+                    horizon_client::ingame_switcher::Request {
+                        account: None,
+                        offline: Some(kept.clone()),
+                    },
+                    &kept,
+                );
+            }
+            Err(error) => self.pad.touch_ui.switcher.note = error,
+        }
+    }
+
+    /// A switch was saved: the game writes the launcher's request, gives the window back and
+    /// ends, and the launcher starts the next game as the chosen account or offline name.
+    fn switched_as(&mut self, request: horizon_client::ingame_switcher::Request, name: &str) {
+        let dir = horizon_client::ingame_switcher::game_dir();
+        if request.offline.is_some()
+            && let Err(error) = horizon_client::ingame_switcher::write_player_name(&dir, name)
+        {
+            self.pad.touch_ui.switcher.note = error;
+            return;
+        }
+        if let Err(error) = horizon_client::ingame_switcher::write_request(&dir, &request) {
+            self.pad.touch_ui.switcher.note = error;
+            return;
+        }
+        self.system_message(horizon_client::text::Text::literal(format!(
+            "Vortex In Game Switcher: {name} plays next. Returning to the launcher…"
+        )));
+        // The closing save is the game's own way out: it saves the world, then `exit_app`
+        // hands the window back, and the launcher starts the next game as the chosen player.
+        horizon_client::android_runtime::return_to_launcher();
+        if let Err(error) = self.begin_closing_save(true) {
+            log::warn!("Vortex In Game Switcher: the closing save failed: {error}");
+        }
+    }
+
     pub(super) fn android_draw_updater_modal(&self, hud: &mut HudBatch) {
         use horizon_client::ui_theme::{Face, Icon, Ui, active_theme};
         static IN_GAME_CHECK: std::sync::atomic::AtomicBool =
@@ -2538,7 +2963,7 @@ impl Game<'_> {
             mx + 68.0,
             my + 19.0,
             theme.text_primary,
-            "Volt Plus Update",
+            "Vortex+ Update",
         );
 
         let info = crate::updater::last_release_info();
@@ -2602,7 +3027,7 @@ impl Game<'_> {
                     mx + 22.0,
                     my + 86.0,
                     theme.text_primary,
-                    &format!("Volt Plus v{version} is ready to install."),
+                    &format!("Vortex+ v{version} is ready to install."),
                 );
             }
             crate::updater::UpdateStatus::Error(err) => {

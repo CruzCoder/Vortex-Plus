@@ -192,7 +192,7 @@ final class EngineRecorder {
         ScreenRecorder.runWidth = width;
         ScreenRecorder.runHeight = height;
         ScreenRecorder.runFps = frames;
-        Thread thread = new Thread(EngineRecorder::drain, "Volt engine recorder");
+        Thread thread = new Thread(EngineRecorder::drain, "Vortex engine recorder");
         thread.setDaemon(true);
         drain = thread;
         thread.start();
@@ -326,7 +326,7 @@ final class EngineRecorder {
             stopping = true;
             stopRequestedAtMs = System.currentTimeMillis();
         }
-        Thread finisher = new Thread(EngineRecorder::finish, "Volt engine recorder stop");
+        Thread finisher = new Thread(EngineRecorder::finish, "Vortex engine recorder stop");
         finisher.setDaemon(true);
         finisher.start();
         return "stopping;finishing the file";
@@ -580,7 +580,7 @@ final class EngineRecorder {
     }
 
     private static void openTarget(Context context) {
-        String name = "VoltPlus-" + timestamp() + ".mp4";
+        String name = "VortexPlus-" + timestamp() + ".mp4";
         displayName = name;
         target = null;
         legacyTarget = null;
@@ -823,7 +823,7 @@ final class EngineRecorder {
             codec.start();
             record.startRecording();
             running = true;
-            thread = new Thread(this::pump, "Volt raw mic audio");
+            thread = new Thread(this::pump, "Vortex raw mic audio");
             thread.setDaemon(true);
             thread.start();
         }

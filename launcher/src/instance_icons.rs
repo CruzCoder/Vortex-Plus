@@ -1,7 +1,8 @@
 //! What an instance's icon shows (plan R8): its own picture (one the player chose, or its
 //! modpack's icon) first; else the block or colour chosen in its dialog; else its mark: the loader
-//! it plays with, the grass block for plain Minecraft, Horizon's own for Horizon. The letter tile
-//! is the last resort. Each is decoded once per size and kept in `Instances::icons`.
+//! it plays with, the grass block for plain Minecraft, Horizon's own — the grass block with a V+
+//! on it (`instance_art`) — for Horizon. The letter tile is the last resort. Each is decoded once
+//! per size and kept in `Instances::icons`.
 use super::*;
 use gpui::RenderImage;
 use horizon_launcher::browser::images;
@@ -59,8 +60,15 @@ impl Launcher {
                 std::fs::read(grass).ok()
             });
         }
-        let horizon = || Some(horizon_theme::ICON_PNG.to_vec());
-        self.icon_image("mark:horizon".into(), size, false, horizon)
+        // Horizon's own mark: Vortex's grass block, its V+ drawn in `instance_art`, kept per
+        // size like the pictures above.
+        let key = ("mark:horizon".into(), (size * self.scale) as u32);
+        if let Some(image) = self.instances.icons.get(&key) {
+            return image.clone();
+        }
+        let image = crate::instance_art::grass_v_plus(size, self.scale);
+        self.instances.icons.insert(key, Some(image.clone()));
+        Some(image)
     }
 
     /// A mod loader's logo by its id (`fabric`, `quilt`, `forge`, `neoforge`): None while a

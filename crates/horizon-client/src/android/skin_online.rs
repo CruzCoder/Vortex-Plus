@@ -4,7 +4,7 @@ use super::{
     pages::{Action, button},
     wardrobe::Wardrobe,
 };
-use crate::skins::{self, Model};
+use crate::skins::{self, Model, preview};
 use horizon_client::{
     hud::rgba,
     ui_theme::{Face, Icon, Ui, active_theme},
@@ -130,6 +130,8 @@ pub(super) struct SkinItem {
     pub slim: bool,
     pub png_bytes: Vec<u8>,
     pub runs: Vec<([f32; 4], u32)>,
+    /// The same skin at six angles: the character's slow turn while it is being looked at.
+    pub turn: Vec<Vec<([f32; 4], u32)>>,
 }
 
 #[derive(Clone)]
@@ -266,6 +268,29 @@ pub(super) struct SkinOnlineState {
     anim_origin: Instant,
     syncing_equip: bool,
     pub last_equip_title: Option<String>,
+    /// The skin whose turn is showing on the big model: hovering one, or the first on the page.
+    pub showcase: usize,
+    /// What the model showed last frame, so the turn only redraws when it changes.
+    showcase_turn: Option<(usize, usize)>,
+}
+
+/// One skin, turned to `angle` degrees: `frames` frames of a 360° spin, rasterised once when the
+/// page arrives, so browsing the catalogue never needs "equip, look, undo".
+fn skin_turntable(png_bytes: &[u8], model: Model, frames: usize, size: [u32; 2]) -> Vec<Vec<([f32; 4], u32)>> {
+    let Ok(skin) = skins::read_skin(png_bytes) else {
+        return Vec::new();
+    };
+    (0..frames.max(1))
+        .map(|i| {
+            let yaw = i as f32 * 360.0 / frames as f32;
+            let mut camera = preview::Camera::default();
+            camera.yaw = yaw;
+            let image = preview::render_prepared(&skin, None, model, camera, size, false, 0.0);
+            // `pack_runs` walks whole RGBA pixels, so the raw bytes arrive as such.
+            let pixels: &[[u8; 4]] = bytemuck::cast_slice(image.as_raw());
+            pack_runs(pixels, image.width() as usize, image.height() as usize)
+        })
+        .collect()
 }
 
 impl SkinOnlineState {
@@ -322,6 +347,8 @@ impl SkinOnlineState {
             prefetch_worker: None,
             anim_origin: Instant::now(),
             syncing_equip: false,
+            showcase: 0,
+            showcase_turn: None,
             last_equip_title: None,
         }
     }
@@ -440,6 +467,7 @@ impl SkinOnlineState {
     }
 
     pub fn set_tab(&mut self, tab: Tab, query: &str) {
+        self.reset_showcase();
         if self.tab != tab {
             self.tab = tab;
             self.page = 1;
@@ -479,12 +507,14 @@ impl SkinOnlineState {
     }
 
     pub fn search(&mut self, query: String) {
+        self.reset_showcase();
         self.page = 1;
         self.scroll = 0.0;
         self.fetch_current(query);
     }
 
     pub fn next_page(&mut self, delta: isize, query: &str) {
+        self.reset_showcase();
         let next = if delta < 0 {
             self.page.saturating_sub(1).max(1)
         } else {
@@ -498,6 +528,7 @@ impl SkinOnlineState {
     }
 
     pub fn fetch_current(&mut self, query: String) {
+        self.reset_showcase();
         if self.tab == Tab::Exclusives {
             return;
         }
@@ -737,10 +768,160 @@ impl SkinOnlineState {
         }
     }
 
+    /// The rail beside the grid: the catalogue switch, the filters, the cape options and the
+    /// page arrows, stacked in one narrow column so the header and the footer stay quiet.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_rail(
+        &self,
+        ui: &mut Ui,
+        targets: &mut Vec<([f32; 4], Action)>,
+        wardrobe: &mut Wardrobe,
+        x: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+    ) {
+        if self.tab == Tab::Exclusives {
+            // Exclusives is a single banner over its own grid; a rail of nothing would be an
+            // empty plate beside it.
+            return;
+        }
+        let theme = active_theme();
+        ui.rounded(x, top, width, height, 14.0, theme.surface_dim);
+        ui.stroke_rounded(x, top, width, height, 14.0, 1.0, theme.border);
+
+        let inner_x = x + 6.0;
+        let inner_w = (width - 12.0).max(60.0);
+        let mut y = top + 8.0;
+        let row_h = 28.0;
+        let gap = 4.0;
+
+        let muted = theme.text_muted;
+        let mut section = |ui: &mut Ui, y: &mut f32, label: &str| {
+            ui.text(Face::SemiBold, 9.5, inner_x + 2.0, *y, muted, label);
+            *y += 15.0;
+        };
+        let mut chip = |ui: &mut Ui,
+                        targets: &mut Vec<([f32; 4], Action)>,
+                        y: &mut f32,
+                        label: &str,
+                        action: Action,
+                        active: bool| {
+            button(ui, targets, [inner_x, *y, inner_w, row_h], label, action, active);
+            *y += row_h + gap;
+        };
+
+        match self.tab {
+            Tab::Skins => {
+                section(ui, &mut y, "ORDER");
+                for (label, cat) in [
+                    ("Trending", SkinCategory::Trending),
+                    ("Popular", SkinCategory::Popular),
+                    ("Latest", SkinCategory::Latest),
+                ] {
+                    chip(
+                        ui,
+                        targets,
+                        &mut y,
+                        label,
+                        Action::SkinOnlineSkinCategory(cat),
+                        self.skin_cat == cat,
+                    );
+                }
+            }
+            Tab::Capes => {
+                section(ui, &mut y, "KIND");
+                for (label, kind) in [
+                    ("All", CapeKindFilter::All),
+                    ("Animated", CapeKindFilter::Animated),
+                    ("Plain", CapeKindFilter::Plain),
+                ] {
+                    chip(
+                        ui,
+                        targets,
+                        &mut y,
+                        label,
+                        Action::SkinOnlineCapeFilter(kind),
+                        self.cape_filter == kind,
+                    );
+                }
+                section(ui, &mut y, "SITE");
+                for (label, site) in [
+                    ("All sites", CapeSourceFilter::All),
+                    ("KLauncher", CapeSourceFilter::KLauncher),
+                    ("SkinMC", CapeSourceFilter::SkinMc),
+                ] {
+                    chip(
+                        ui,
+                        targets,
+                        &mut y,
+                        label,
+                        Action::SkinOnlineCapeSource(site),
+                        self.cape_source == site,
+                    );
+                }
+                section(ui, &mut y, "CAPES");
+                chip(
+                    ui,
+                    targets,
+                    &mut y,
+                    if wardrobe.wavey_capes() { "Wavey: ON" } else { "Wavey: OFF" },
+                    Action::SkinOnlineToggleWavey,
+                    wardrobe.wavey_capes(),
+                );
+                chip(
+                    ui,
+                    targets,
+                    &mut y,
+                    &format!("{} FPS", wardrobe.cape_fps()),
+                    Action::SkinOnlineCycleFps,
+                    false,
+                );
+            }
+            Tab::Exclusives => {}
+        }
+
+        // The page arrows live at the rail's foot, where a footer would have been.
+        if self.tab != Tab::Exclusives {
+            let foot_y = top + height - (row_h * 2.0 + gap + 8.0);
+            button(
+                ui,
+                targets,
+                [inner_x, foot_y, inner_w, row_h],
+                "Prev page",
+                Action::SkinOnlinePage(-1),
+                false,
+            );
+            button(
+                ui,
+                targets,
+                [inner_x, foot_y + row_h + gap, inner_w, row_h],
+                "Next page",
+                Action::SkinOnlinePage(1),
+                false,
+            );
+            ui.centered_fit(
+                Face::Medium,
+                10.5,
+                [inner_x, foot_y - 16.0, inner_w, 14.0],
+                theme.text_muted,
+                &format!("Page {}", self.page),
+            );
+        }
+    }
+
     pub fn is_animating(&self) -> bool {
         self.loading
             || self.tab == Tab::Exclusives
             || (self.tab == Tab::Capes && self.visible_capes().iter().any(|(_, c)| c.is_animated))
+            // The model turns the skin being looked at, so the page keeps drawing frames.
+            || (self.tab == Tab::Skins && self.skins.iter().any(|s| s.turn.len() > 1))
+    }
+
+    /// A new page of skins starts on its first one.
+    fn reset_showcase(&mut self) {
+        self.showcase = 0;
+        self.showcase_turn = None;
     }
 
     pub fn visible_capes(&self) -> Vec<(usize, &CapeItem)> {
@@ -1060,7 +1241,56 @@ impl SkinOnlineState {
         let controls_h = 72.0;
         let scene_h = (body_h - controls_h - 16.0).max(90.0);
         let scene_rect = [left_x + 8.0, body_top + 6.0, left_w - 16.0, scene_h];
-        wardrobe.draw_scene(ui, scene_rect);
+
+        // The model shows the skin being looked at — the one hovered in the grid, else the first
+        // on the page — so the grid can be browsed with the eyes only. Nothing is equipped.
+        let showcase = if self.tab == Tab::Skins {
+            self.skins.get(self.showcase.min(self.skins.len().saturating_sub(1)))
+        } else {
+            None
+        };
+        // Skins rasterise each turn once and then draw it; capes go the wardrobe's own way.
+        match showcase {
+            Some(item) => {
+                let frames = item.turn.len();
+                if frames > 0 {
+                    // One full turn every four seconds, whatever the frame count.
+                    let step = (self.anim_origin.elapsed().as_secs_f32() / 4.0 * frames as f32)
+                        as usize
+                        % frames;
+                    // The frame is drawn on every pass: the slot is a single texture that the
+                    // next frame re-uploaded, so skipping a draw left the previous angle (or a
+                    // half-written one) on screen — the skin blinked.
+                    let changed = scene_rect[2] > 2.0 && scene_rect[3] > 2.0;
+                    if changed {
+                        self.showcase_turn = Some((self.showcase, step));
+                        if let Some(frame) = item.turn.get(step) {
+                            // The frame is the wardrobe's own 384 x 480 render, so the figure
+                            // lands in the model slot at exactly the scale and proportions the
+                            // equipped preview has; only the pixels are drawn as runs.
+                            let [sx, sy, sw, sh] = scene_rect;
+                            let scale = (sw / 160.0).min(sh / 200.0);
+                            let ox = sx + (sw - 160.0 * scale) * 0.5;
+                            let oy = sy + (sh - 200.0 * scale) * 0.5;
+                            ui.rounded(sx + sw * 0.23, sy + sh * 0.91, sw * 0.54, 6.0, 3.0,
+                                rgba(8, 10, 20, 100));
+                            for ([nx, ny, nw, nh], colour) in frame {
+                                ui.rounded(ox + nx * 160.0 * scale, oy + ny * 200.0 * scale,
+                                    (nw * 160.0 * scale).max(1.0), (nh * 200.0 * scale).max(1.0),
+                                    0.0, *colour);
+                            }
+                        }
+                    }
+                } else {
+                    wardrobe.show_preview_skin(&item.png_bytes, item.slim);
+                    wardrobe.draw_scene(ui, scene_rect);
+                }
+            }
+            None => {
+                wardrobe.clear_preview_skin();
+                wardrobe.draw_scene(ui, scene_rect);
+            }
+        }
 
         let ctrl_y = body_top + body_h - controls_h;
         let half_btn = (left_w - 22.0) * 0.5;
@@ -1108,11 +1338,19 @@ impl SkinOnlineState {
             );
         }
 
-        // Right Column: Search/Filter (Skins & Capes) OR Exclusives Banner + Scrollable Grid
-        let right_x = left_x + left_w + 12.0;
-        let right_w = (inner_w - left_w - 12.0).max(200.0);
+        // The rail: who is browsing, the catalogue filters, capes and the page arrows, stacked
+        // down a narrow column instead of spread over the header and a footer row. The grid
+        // takes everything the model and the rail leave.
+        let fits = inner_w >= 860.0;
+        let rail_w = if fits { (inner_w * 0.2).clamp(112.0, 140.0) } else { 0.0 };
+        let rail_x = left_x + left_w + 10.0;
+        let right_x = if fits { rail_x + rail_w + 10.0 } else { rail_x };
+        let right_w = (inner_w - left_w - rail_w - 30.0).max(180.0);
+        if fits {
+            self.draw_rail(ui, targets, wardrobe, rail_x, body_top, rail_w, body_h);
+        }
 
-        let (grid_top, footer_h) = if self.tab == Tab::Exclusives {
+        let grid_top = if self.tab == Tab::Exclusives {
             let unlocked_n = self.unlocked_capes.iter().filter(|u| **u).count();
             ui.rounded(right_x, body_top, right_w, 42.0, 12.0, theme.surface_dim);
             ui.border(right_x, body_top, right_w, 42.0, 12.0, theme.border);
@@ -1149,7 +1387,7 @@ impl SkinOnlineState {
                 theme.accent,
                 &format!("{unlocked_n} / 5 Unlocked"),
             );
-            (body_top + 48.0, 0.0)
+            body_top + 48.0
         } else {
             // Search row
             let search_btn_w = 72.0;
@@ -1199,77 +1437,59 @@ impl SkinOnlineState {
                 false,
             );
 
-            // Filter row
-            let filter_y = body_top + 44.0;
-            let mut fx = right_x;
-            match self.tab {
-                Tab::Skins => {
-                    for (label, cat) in [
-                        ("Trending", SkinCategory::Trending),
-                        ("Popular", SkinCategory::Popular),
-                        ("Latest", SkinCategory::Latest),
-                    ] {
-                        let bw = 86.0;
-                        button(
-                            ui,
-                            targets,
-                            [fx, filter_y, bw, 28.0],
-                            label,
-                            Action::SkinOnlineSkinCategory(cat),
-                            self.skin_cat == cat,
-                        );
-                        fx += bw + 6.0;
-                    }
-                }
-                Tab::Capes => {
-                    for (label, kf) in [
-                        ("All", CapeKindFilter::All),
-                        ("Animated", CapeKindFilter::Animated),
-                        ("Plain", CapeKindFilter::Plain),
-                    ] {
-                        let bw = 78.0;
-                        button(
-                            ui,
-                            targets,
-                            [fx, filter_y, bw, 28.0],
-                            label,
-                            Action::SkinOnlineCapeFilter(kf),
-                            self.cape_filter == kf,
-                        );
-                        fx += bw + 6.0;
-                    }
-                    fx += 6.0;
-                    for (label, sf) in [
-                        ("All Sites", CapeSourceFilter::All),
-                        ("KLauncher", CapeSourceFilter::KLauncher),
-                        ("SkinMC", CapeSourceFilter::SkinMc),
-                    ] {
-                        let bw = 82.0;
-                        if fx + bw <= right_x + right_w {
-                            button(
-                                ui,
-                                targets,
-                               [fx, filter_y, bw, 28.0],
-                                label,
-                                Action::SkinOnlineCapeSource(sf),
-                                self.cape_source == sf,
-                            );
-                            fx += bw + 6.0;
-                        }
-                    }
-                }
-                Tab::Exclusives => {}
-            }
-            (filter_y + 34.0, 34.0)
+            body_top + 44.0
         };
 
-        // Scrollable Grid Area
-        let grid_bottom = if footer_h > 0.0 {
-            (body_bottom - footer_h - 6.0).max(grid_top + 60.0)
-        } else {
-            (body_bottom - 4.0).max(grid_top + 60.0)
-        };
-        let grid_h = grid_bottom - grid_top;
+        // Scrollable Grid Area. On a phone the filters wrap over the grid, so the grid starts
+        // below them; with a rail they are already laid out and the grid fills the column.
+        let mut grid_top = grid_top;
+        if !fits {
+            // No room for a rail: the same filters wrap over the grid, in the rail's order,
+            // and the arrows stay at the foot.
+            let mut fx = right_x;
+            let mut fy = grid_top;
+            let row_h = 26.0;
+            let items: Vec<(&str, Action, bool)> = match self.tab {
+                Tab::Skins => vec![
+                    ("Trending", Action::SkinOnlineSkinCategory(SkinCategory::Trending), self.skin_cat == SkinCategory::Trending),
+                    ("Popular", Action::SkinOnlineSkinCategory(SkinCategory::Popular), self.skin_cat == SkinCategory::Popular),
+                    ("Latest", Action::SkinOnlineSkinCategory(SkinCategory::Latest), self.skin_cat == SkinCategory::Latest),
+                ],
+                Tab::Capes => vec![
+                    ("All", Action::SkinOnlineCapeFilter(CapeKindFilter::All), self.cape_filter == CapeKindFilter::All),
+                    ("Animated", Action::SkinOnlineCapeFilter(CapeKindFilter::Animated), self.cape_filter == CapeKindFilter::Animated),
+                    ("Plain", Action::SkinOnlineCapeFilter(CapeKindFilter::Plain), self.cape_filter == CapeKindFilter::Plain),
+                    ("All sites", Action::SkinOnlineCapeSource(CapeSourceFilter::All), self.cape_source == CapeSourceFilter::All),
+                    ("KLauncher", Action::SkinOnlineCapeSource(CapeSourceFilter::KLauncher), self.cape_source == CapeSourceFilter::KLauncher),
+                    ("SkinMC", Action::SkinOnlineCapeSource(CapeSourceFilter::SkinMc), self.cape_source == CapeSourceFilter::SkinMc),
+                ],
+                Tab::Exclusives => Vec::new(),
+            };
+            let chip_w = ((right_w - 12.0) / 3.0).min(118.0);
+            let mut rows = 0.0;
+            for (label, action, active) in items {
+                if fx + chip_w > right_x + right_w {
+                    fx = right_x;
+                    fy += row_h + 4.0;
+                    rows += 1.0;
+                }
+                button(ui, targets, [fx, fy, chip_w, row_h], label, action, active);
+                fx += chip_w + 6.0;
+            }
+            if self.tab != Tab::Exclusives {
+                grid_top = fy + row_h + 8.0;
+            }
+            let _ = rows;
+            if self.tab != Tab::Exclusives {
+                let foot_y = body_bottom - 30.0;
+                button(ui, targets, [right_x, foot_y, 88.0, 28.0], "Prev page", Action::SkinOnlinePage(-1), false);
+                ui.centered_fit(Face::Medium, 11.0, [right_x + 92.0, foot_y, 70.0, 28.0], theme.text_muted,
+                    &format!("Page {}", self.page));
+                button(ui, targets, [right_x + 166.0, foot_y, 88.0, 28.0], "Next page", Action::SkinOnlinePage(1), false);
+            }
+        }
+        let grid_bottom = (body_bottom - if fits { 4.0 } else { 38.0 }).max(grid_top + 60.0);
+        let grid_h = (grid_bottom - grid_top).max(40.0);
 
         let cols = if self.tab == Tab::Exclusives {
             if right_w >= 540.0 { 3usize } else { 2usize }
@@ -1357,13 +1577,14 @@ impl SkinOnlineState {
                             continue;
                         }
                         let is_equipped = last_equip.is_some_and(|t| t == item.title);
+                        let is_shown = self.showcase == i;
                         ui.rounded(
                             cx,
                             cy,
                             card_w,
                             card_h,
                             12.0,
-                            if is_equipped {
+                            if is_equipped || is_shown {
                                 theme.surface_selected
                             } else {
                                 theme.surface_dim
@@ -1375,8 +1596,8 @@ impl SkinOnlineState {
                             card_w,
                             card_h,
                             12.0,
-                            if is_equipped { 1.6 } else { 1.0 },
-                            if is_equipped {
+                            if is_equipped { 1.6 } else if is_shown { 1.3 } else { 1.0 },
+                            if is_equipped || is_shown {
                                 theme.accent
                             } else {
                                 theme.border
@@ -1420,6 +1641,23 @@ impl SkinOnlineState {
                         let note_fit = ui.fit_text(Face::Regular, 9.0, &item.subtitle, tw);
                         ui.text(Face::Regular, 9.0, tx, cy + 48.0, theme.accent, &note_fit);
 
+                        // The card itself shows this skin on the model; only Equip wears it.
+                        if self.showcase == i {
+                            targets.push((
+                                [cx, cy, card_w, card_h],
+                                Action::SkinOnlineShowcase(i),
+                            ));
+                        } else {
+                            ui.stroke_rounded(
+                                cx,
+                                cy,
+                                card_w,
+                                card_h,
+                                12.0,
+                                1.0,
+                                theme.border,
+                            );
+                        }
                         let btn_rect = [tx, cy + card_h - 38.0, tw, 28.0];
                         push_clipped_button(
                             ui,
@@ -1663,34 +1901,6 @@ impl SkinOnlineState {
             });
         }
 
-        // Pagination footer (Skins & Capes only)
-        if footer_h > 0.0 {
-            let foot_y = body_bottom - footer_h;
-            button(
-                ui,
-                targets,
-                [right_x, foot_y, 88.0, 30.0],
-                "Prev Page",
-                Action::SkinOnlinePage(-1),
-                false,
-            );
-            ui.centered_fit(
-                Face::Medium,
-                11.5,
-                [right_x + 94.0, foot_y, 120.0, 30.0],
-                theme.text_muted,
-                &format!("Page {}", self.page),
-            );
-            button(
-                ui,
-                targets,
-                [right_x + 220.0, foot_y, 88.0, 30.0],
-                "Next Page",
-                Action::SkinOnlinePage(1),
-                false,
-            );
-        }
-
         // Password modal for Exclusives gate or individual exclusive capes
         if let Some(target) = self.password_modal {
             targets.clear();
@@ -1855,6 +2065,9 @@ fn make_skin_item(
     let model = if slim { Model::Slim } else { Model::Classic };
     let front = skins::front(&img, model);
     let runs = pack_runs(&front, 16, 32);
+    // Three angles of the same skin, rendered once here instead of by equipping it: the card
+    // shows the front, and the big model can turn without a fetch, an upload or a wardrobe write.
+    let turn = skin_turntable(&png_bytes, model, 6, [384, 480]);
     Some(SkinItem {
         title,
         subtitle,
@@ -1862,6 +2075,7 @@ fn make_skin_item(
         slim,
         png_bytes,
         runs,
+        turn,
     })
 }
 
@@ -1973,7 +2187,7 @@ fn http_agent(url: &str) -> ureq::Agent {
 fn fetch_text(url: &str) -> Result<String, String> {
     let resp = http_agent(url)
         .get(url)
-        .set("User-Agent", "VoltLauncherPlus/1.0 (+https://skinmc.net)")
+        .set("User-Agent", "VortexPlus/1.0 (+https://skinmc.net)")
         .call()
         .map_err(|e| format!("{url}: {e}"))?;
     let mut body = String::new();
@@ -1987,7 +2201,7 @@ fn fetch_text(url: &str) -> Result<String, String> {
 fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     let resp = http_agent(url)
         .get(url)
-        .set("User-Agent", "VoltLauncherPlus/1.0")
+        .set("User-Agent", "VortexPlus/1.0")
         .call()
         .map_err(|e| format!("{url}: {e}"))?;
     let mut buf = Vec::new();
@@ -2536,7 +2750,7 @@ fn build_builtin_capes() -> Vec<CapeItem> {
     let plain_specs: [(&str, [u8; 3], [u8; 3]); 4] = [
         ("Obsidian Crest", [26, 24, 38], [164, 112, 255]),
         ("Royal Gold", [36, 44, 92], [248, 202, 74]),
-        ("Volt Emerald", [16, 68, 56], [78, 242, 178]),
+        ("Vortex Emerald", [16, 68, 56], [78, 242, 178]),
         ("Glacier Wing", [42, 96, 148], [216, 242, 255]),
     ];
     for (title, bg, accent) in plain_specs {

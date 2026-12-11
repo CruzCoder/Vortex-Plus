@@ -521,7 +521,7 @@ pub struct Frame<'a> {
     pub outline_after_terrain: bool,
     /// `BlockOutlineRenderState.highContrast`: a thick black outline under a bright one.
     pub outline_high_contrast: bool,
-    /// Optional Volt+ Extras `Blocks Outline` customization (color, width, backing).
+    /// Optional Vortex+ Extras `Blocks Outline` customization (color, width, backing).
     pub outline_style: Option<OutlineStyle>,
     /// `lines` with a colour and pixel width (`gizmos::camera_relative`):
     /// the fishing line and debug gizmos, depth tested, then gizmos drawn
@@ -953,7 +953,7 @@ pub struct Renderer {
     pack_post: Option<(i32, Option<pack_post::PackPost>)>,
     /// The post passes of one of Horizon's own shader packs; never beside `pack_post`'s.
     native: Option<native_pack::NativePack>,
-    /// Per-sprite material/wave kind nibble table uploaded to `NativeFrame::layers` for Volt Shaders.
+    /// Per-sprite material/wave kind nibble table uploaded to `NativeFrame::layers` for Vortex Shaders.
     native_layer_kinds: Box<[[u32; 4]; horizon_shader_api::volt_shaders::LAYER_KINDS_VECS]>,
     /// Time the shader pack's passes on the GPU (F3, or `HORIZON_SHADER_PACK_TIMING`).
     pass_timing: bool,
@@ -5965,7 +5965,7 @@ impl Renderer {
         }
         Ok(labels)
     }
-    /// Uploads the packed per-sprite wave/material class nibble table for Volt Shaders.
+    /// Uploads the packed per-sprite wave/material class nibble table for Vortex Shaders.
     pub fn set_native_layer_kinds(
         &mut self,
         kinds: &[[u32; 4]; horizon_shader_api::volt_shaders::LAYER_KINDS_VECS],

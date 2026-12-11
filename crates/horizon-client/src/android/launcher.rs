@@ -128,6 +128,8 @@ pub(super) struct Launcher {
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    /// When the install page's Steve and Alex started idling: their breath and wave run from it.
+    pub(super) install_characters_at: Instant,
     pub(super) cached_game_settings: Option<(PathBuf, horizon_client::settings::Settings)>,
     pub(super) cached_touch_settings: Option<(PathBuf, horizon_client::touch::Settings)>,
     pub(super) cached_diagnostics: Option<(Instant, String, String)>,
@@ -138,6 +140,12 @@ pub(super) struct Launcher {
     pub(super) last_save_flush: Instant,
     save_tx: mpsc::Sender<LauncherSaveJob>,
     launcher_explicit_opengl: bool,
+    /// Whether the video wallpaper decode has been asked for yet. The decode is held until the
+    /// launcher has shown its first page, so a cold start is not spent reading a 4K frame the
+    /// player has not looked at yet.
+    wallpaper_started: bool,
+    /// Set when a cold start held the decode back: only then does the tick start it later.
+    wallpaper_start_deferred: bool,
 }
 
 enum LauncherSaveJob {
@@ -218,7 +226,8 @@ impl Launcher {
         ready
     }
 
-    fn start_wallpaper(&mut self) {
+    pub(super) fn start_wallpaper(&mut self) {
+        self.wallpaper_started = true;
         if !self.catalog.config.use_wallpaper_background {
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
@@ -462,7 +471,11 @@ impl Launcher {
             self.wallpaper_accent = None;
         }
         self.wallpaper_status = format!("Equipped {} ({})", item.name, item.resolution);
-        self.start_wallpaper();
+        // A cold start holds the decode until the first page is up; a wallpaper picked by hand
+        // in the same session starts at once.
+        if self.anim.up_for > 1.0 || self.wallpaper_started {
+            self.start_wallpaper();
+        }
         Ok(())
     }
     pub(super) fn begin_wallpaper_download(&mut self, i: usize) {
@@ -617,6 +630,8 @@ impl Launcher {
                 );
             }
         });
+        // Read before `home` is moved into the struct below; `ChatState` is the only field built
+        // from a path that is not already borrowed from `self`.
         let mut catalog = Catalog::new(&home);
         if crate::diagnostics::previous_unclean(&home) {
             catalog.status = crate::diagnostics::summary(&home);
@@ -903,6 +918,7 @@ impl Launcher {
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
+            install_characters_at: Instant::now(),
             cached_game_settings: None,
             cached_touch_settings: None,
             cached_diagnostics: None,
@@ -913,6 +929,8 @@ impl Launcher {
             last_save_flush: Instant::now(),
             save_tx: spawn_launcher_save_worker(),
             launcher_explicit_opengl: false,
+            wallpaper_started: false,
+            wallpaper_start_deferred: false,
         }
     }
 
@@ -1052,6 +1070,10 @@ impl Launcher {
         self.pending_replay = None;
         self.pending_world = None;
         self.pending_server = None;
+        // The Vortex In Game Switcher's choice, made inside the game: applied before the
+        // launcher shows itself again, so Play starts the account the player picked and the
+        // account pill and Wardrobe already show them.
+        self.apply_switcher_request();
         let dp_enabled = self.game_settings().extras.discord_presence;
         self.discord_presence_enabled = dp_enabled;
         crate::discord_presence_android::register_sink(false);
@@ -1096,6 +1118,76 @@ impl Launcher {
             self.start_wallpaper();
         }
     }
+    /// Reads the game's switch request (`horizon-switch-request.json`) once and makes the
+    /// launcher play as that account or offline name. A name the launcher can't use is said in
+    /// the status line, never silently dropped.
+    fn apply_switcher_request(&mut self) {
+        let game_home = self.catalog.config.game_home(&self.home);
+        let Some(request) = horizon_client::ingame_switcher::take_request(&game_home) else {
+            return;
+        };
+        let mut accounts = crate::account::Accounts::load();
+        // The offline name the game chose, when it chose one: its look is the launcher's own.
+        let mut switched_to: Option<String> = None;
+        let result = if let Some(key) = request.account {
+            match accounts
+                .accounts
+                .iter()
+                .find(|a| a.key() == key)
+                .cloned()
+            {
+                Some(account) => {
+                    accounts.selected = Some(account.key());
+                    accounts
+                        .save()
+                        .map(|()| format!("Switched to {} from the in-game switcher.", account.name))
+                }
+                None => Err("The in-game switcher picked an account that isn't signed in.".into()),
+            }
+        } else if let Some(name) = request.offline {
+            accounts.selected = None;
+            accounts.offline_selected = Some(name.clone());
+            // Play passes this name as `--name`, so the profile's own name follows the switch;
+            // `horizon-player.txt` (written by the game) keeps it for a launch without `--name`.
+            let name = crate::catalog::truncate_player_name(&name);
+            if !name.is_empty() {
+                self.catalog.config.name = name.clone();
+                // Written now: the launcher reloads its config from disk a few lines after
+                // this (the game may have changed it too), and a pending save would be lost.
+                if let Err(error) = self.catalog.config.save(&self.home) {
+                    log::warn!("Vortex In Game Switcher: the profile name was not saved: {error}");
+                }
+            }
+            switched_to = Some(name.clone());
+            accounts
+                .save()
+                .map(|()| format!("Switched to offline {name} from the in-game switcher."))
+        } else {
+            Ok(String::new())
+        };
+        match result {
+            Ok(note) => {
+                if !note.is_empty() {
+                    self.catalog.status = note;
+                }
+                self.invalidate_settings_cache();
+                self.session_ready = false;
+                self.prepared_session = None;
+                self.session_worker = None;
+                self.login.refresh_status();
+                self.refresh_wardrobe_account();
+                if let Some(name) = switched_to {
+                    // An offline name's skin comes from the launcher's own gallery, not from
+                    // Mojang: hand the look to the next game now, so the switch carries it.
+                    if let Err(error) = self.wardrobe.prepare_game(&name, &game_home) {
+                        self.catalog.status = format!("{}, but {error}", self.catalog.status);
+                    }
+                }
+            }
+            Err(error) => self.catalog.status = error,
+        }
+    }
+
     pub(super) fn sync_discord_presence(&self) {
         use horizon_client::discord_presence::{
             self as presence, LauncherSection, PresenceDetails, Status,
@@ -1118,7 +1210,12 @@ impl Launcher {
                 crate::catalog::SettingsCategory::Account => LauncherSection::Account,
                 _ => LauncherSection::Settings,
             },
-            Page::ControlsStudio | Page::Compiler | Page::Installed => LauncherSection::Settings,
+            Page::ControlsStudio
+            | Page::Compiler
+            | Page::Installed
+            | Page::Vortex
+            | Page::ThemeShelf
+            | Page::Clients => LauncherSection::Settings,
         };
         presence::set_detailed(
             Status::Launcher(section),
@@ -1170,7 +1267,7 @@ impl Launcher {
             return Ok(());
         }
         let window = Arc::new(
-            events.create_window(Window::default_attributes().with_title("Volt Plus"))?,
+            events.create_window(Window::default_attributes().with_title("Vortex+"))?,
         );
         if let Err(err) = crate::display::prepare(&window) {
             log::warn!("Deferring initial render size preparation: {err}");
@@ -1293,6 +1390,13 @@ impl Launcher {
         } else if self.catalog.page == Page::Music {
             self.catalog.editing = None;
             self.catalog.page = self.catalog.music_return_page;
+            self.catalog.scroll = 0.0;
+            self.anim.trigger_page_transition();
+            self.sync_discord_presence();
+        } else if self.catalog.page == Page::Clients {
+            // Opened from Settings or the rail; Back returns to the page it was opened from,
+            // exactly as the theme shelf does.
+            self.catalog.page = self.catalog.clients_return_page;
             self.catalog.scroll = 0.0;
             self.anim.trigger_page_transition();
             self.sync_discord_presence();
@@ -1671,9 +1775,13 @@ impl ApplicationHandler for Launcher {
             {
                 events.exit();
             }
-        } else {
+        } else if self.anim.up_for > 1.0 {
+            // Coming back from the game with the launcher already warm: the decode restarts
+            // here. A cold start waits for its first second (see `about_to_wait_launcher`), so
+            // the page is up before a 4K frame nobody has looked at yet is read.
             self.start_wallpaper();
         }
+        self.wallpaper_start_deferred = self.anim.up_for <= 1.0;
     }
     fn suspended(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
@@ -1890,9 +1998,13 @@ impl ApplicationHandler for Launcher {
                 Instant::now() + Duration::from_millis(12),
             ));
         } else {
-            let live_wallpaper =
-                self.wallpaper_has_frame && self.catalog.config.use_wallpaper_background;
-            let frame_ms = if self.worker.is_some()
+            // A live wallpaper held still by Auto is a still picture: it no longer asks for a
+            // frame of its own, so a page with nothing else moving may rest.
+            let live_wallpaper = self.wallpaper_has_frame
+                && self.catalog.config.use_wallpaper_background
+                && !(self.catalog.config.launcher_auto_perf
+                    && self.anim.tier != horizon_client::launcher_profile::AutoTier::Full);
+            let animating = self.worker.is_some()
                 || self.wallpaper_worker.is_some()
                 || self.tutorial.is_animating()
                 || self.launching
@@ -1910,7 +2022,13 @@ impl ApplicationHandler for Launcher {
                 || live_wallpaper
                 || ({
                     let theme = horizon_client::ui_theme::active_theme();
+                    // The theme's slow ambience is the one thing a settled page still moves. On
+                    // Auto's stillest tier it stops too, so a page that is otherwise still can
+                    // rest; every tier keeps it while it is not settling.
+                    let ambience_still = self.catalog.config.launcher_auto_perf
+                        && self.anim.tier == horizon_client::launcher_profile::AutoTier::Still;
                     (theme.is_horizon || theme.is_nightly || theme.is_custom)
+                        && !ambience_still
                         && !horizon_client::ui_theme::motion::reduced_motion()
                         && !horizon_client::ui_theme::motion::launcher_animations_disabled()
                 })
@@ -1918,11 +2036,20 @@ impl ApplicationHandler for Launcher {
                 || (self.catalog.page == Page::SkinOnline && self.skin_online.is_animating())
                 || self
                     .feedback
-                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
-            {
+                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280));
+            let frame_ms = if animating {
                 16
             } else {
-                50
+                // Power saver: a page that is not moving may rest a little longer. It only ever asks
+                // for a wait between 33 and 100 ms in place of this branch's 50, so nothing that
+                // animates (the 16 ms branch) can be slowed by it. Auto may lengthen that rest
+                // further on a phone that is struggling, and never shortens it.
+                let base = (crate::launcher_wait().as_millis() as u64).clamp(33, 100);
+                if self.catalog.config.launcher_auto_perf {
+                    horizon_client::launcher_profile::rest_ms(base, false, self.anim.tier)
+                } else {
+                    base
+                }
             };
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(frame_ms),
@@ -1942,6 +2069,17 @@ impl ApplicationHandler for Launcher {
 impl Launcher {
     fn about_to_wait_launcher(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("launcher", || serde_json::json!({}));
+        // The deferred decode: once the launcher has been drawing for a second, the video
+        // wallpaper starts. Started from the tick, not from inside a frame, so the decode sees
+        // the renderer's real size.
+        if self.wallpaper_start_deferred
+            && !self.wallpaper_started
+            && self.anim.intro_done
+            && self.anim.up_for > 1.0
+        {
+            self.wallpaper_start_deferred = false;
+            self.start_wallpaper();
+        }
         if let Some(result) = self
             .diagnostic_export
             .as_ref()

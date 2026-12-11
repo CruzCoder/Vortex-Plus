@@ -9,6 +9,16 @@ pub mod arrows;
 pub mod block_contact;
 pub mod breathing;
 pub mod skin_head;
+/// The in-game clients the launcher's Clients page and the Control Hub both list.
+pub mod client_catalog;
+/// Launcher effects that are pure math: the Winter Event's snowfall and the music page's
+/// easing. Shared by the desktop launcher and the Android page, tested without a renderer.
+pub mod launcher_fx;
+pub mod launcher_profile;
+/// Skin painter used by the Control Hub's builder: pure pixels and the vanilla part layout, so
+/// the hub and the game draw and save one sheet. No launcher code in here: the gate's on the
+/// library crate, which the game binary and the desktop client both compile.
+pub mod skin_paint;
 pub use horizon_client_render::{
     assets, atlas_sources, audio, auth, ban_notice, bidi, biome, block_entities, block_entity_anim,
     block_entity_render, border_render, breaking, brewing, camera, chat, chunk, chunk_map, clouds,
@@ -66,6 +76,17 @@ pub mod fire_render;
 pub mod first_person;
 pub mod flatgen;
 pub mod friends_screen;
+/// Vortex Settings: the power saver, built-in emotes and the health indicator (additive; see
+/// `docs/vortex-suite.md` for the injection points).
+pub mod vortex_suite;
+/// The emote wheel's layout and hit-testing (additive; `game/vortex_suite.rs` plays it).
+pub mod vortex_emotes_wheel;
+/// The Vortex Settings screen, drawn in the pause menu's own idiom.
+pub mod vortex_settings_screen;
+/// Vortex In Game Switcher: the launcher's accounts listed in the game, the offline names,
+/// the skin and cape hand-off and the third-party mods switch. Its GUI is the Control Hub's
+/// Account tab (`touch_ui`).
+pub mod ingame_switcher;
 pub mod furnace;
 pub mod game_mode_switcher;
 pub mod game_rules_screen;

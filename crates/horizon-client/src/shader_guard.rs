@@ -76,7 +76,7 @@ pub fn stage_label(stage: &str) -> &'static str {
         "install" => "while installing the pack's pipelines",
         "compat" => "while applying shader compatibility",
         "native" => "while loading Horizon's own pack",
-        "volt" => "while loading Volt Shaders",
+        "volt" => "while loading Vortex Shaders",
         _ => "while starting the game with the pack",
     }
 }

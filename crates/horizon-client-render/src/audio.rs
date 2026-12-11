@@ -244,7 +244,7 @@ pub struct Audio {
     pub stopped: std::collections::BTreeMap<String, u32>,
     /// The volume sliders' `SoundPreviewHandler`.
     preview: crate::sound_preview::SoundPreview,
-    /// Selective sound muffling settings (Volt+ Extras Extreme Sound Muffler).
+    /// Selective sound muffling settings (Vortex+ Extras Extreme Sound Muffler).
     pub muffle: crate::volt_extras_cfg::SoundMufflerConfig,
     /// `SoundEngine.lastSeenDevices`: the system default output last seen.
     #[cfg(feature = "audio")]
@@ -1366,6 +1366,20 @@ impl Audio {
                 "minecraft:ui.button.click",
                 1.0,
                 0.25,
+                SoundEngine::unseeded(),
+            ),
+            false,
+        );
+    }
+    /// The launcher's own click: a small, soft "bubble" rather than the game's click, so the
+    /// home screen sounds like itself and the two never mix in the ear. The player can turn it
+    /// off in Launcher Settings (`Config::click_sound`), which is why it is its own method.
+    pub fn play_launcher_click(&mut self) {
+        self.play_instance(
+            SoundInstance::for_ui(
+                "minecraft:block.amethyst_block.chime",
+                1.55,
+                0.22,
                 SoundEngine::unseeded(),
             ),
             false,

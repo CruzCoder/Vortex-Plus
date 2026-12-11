@@ -1,5 +1,5 @@
 //! Configuration structs, metadata, Modrinth project slugs, keybinds, and persistence
-//! for all 77 built-in Volt+ Extras mods (every mod defaults to `enabled: false`).
+//! for all 77 built-in Vortex+ Extras mods (every mod defaults to `enabled: false`).
 use crate::extras::Corner;
 use std::fmt::Write as _;
 

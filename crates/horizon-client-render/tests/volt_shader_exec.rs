@@ -1,4 +1,4 @@
-//! Executed-value proof for the built-in Volt Shaders: compiles the real
+//! Executed-value proof for the built-in Vortex Shaders: compiles the real
 //! sky and material stages of every profile exactly as the renderer does
 //! and runs them on a host GPU (CI: Mesa lavapipe), hunting the
 //! "full white screen" class of bugs and printing the colour balance the
@@ -376,7 +376,7 @@ fn volt_shader_exec_wrappers_validate() {
     }
 }
 
-// Execute the shipped Volt Shaders stages for every profile on a host GPU.
+// Execute the shipped Vortex Shaders stages for every profile on a host GPU.
 // Opt-in: requires a Vulkan adapter (CI: lavapipe). Run with
 // `--include-ignored --nocapture`.
 #[test]

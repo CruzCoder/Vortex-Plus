@@ -230,6 +230,11 @@ impl Game<'_> {
                     shown.push(Text::literal(&extra_txt).with_color(horizon_client::text::GRAY));
                 }
             }
+            // Vortex Settings' health indicator: one line, built only for a mob the frame is
+            // already drawing a tag for. Off by default, and one string per tagged mob.
+            if let Some(health) = self.health_indicator_suffix(m) {
+                shown.push(health);
+            }
             let mut lines = Vec::new();
             // EntityRenderer.extractNameTags: the score shows within the
             // below-name distance (10), under the name.

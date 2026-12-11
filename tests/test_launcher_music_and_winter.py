@@ -79,7 +79,9 @@ class MusicAndEventTests(unittest.TestCase):
         launcher = read("crates/horizon-client/src/android/launcher_pages.rs")
         body = launcher.split("fn draw_winter_snow(", 1)[1].split("fn draw_pages_with", 1)[0]
         # Reduced motion freezes the fall; it never hides it.
-        self.assertIn("let moving = !horizon_client::ui_theme::motion::reduced_motion();", body)
+        # Motion off still freezes the fall rather than hiding it; Auto may also still it.
+        self.assertIn("let moving = !horizon_client::ui_theme::motion::reduced_motion()", body)
+        self.assertIn("snow.step(dt)", body)
         self.assertIn("if moving {", body)
         self.assertIn("snow_on", launcher)
 

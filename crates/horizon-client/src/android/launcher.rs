@@ -140,6 +140,12 @@ pub(super) struct Launcher {
     pub(super) last_save_flush: Instant,
     save_tx: mpsc::Sender<LauncherSaveJob>,
     launcher_explicit_opengl: bool,
+    /// Whether the video wallpaper decode has been asked for yet. The decode is held until the
+    /// launcher has shown its first page, so a cold start is not spent reading a 4K frame the
+    /// player has not looked at yet.
+    wallpaper_started: bool,
+    /// Set when a cold start held the decode back: only then does the tick start it later.
+    wallpaper_start_deferred: bool,
 }
 
 enum LauncherSaveJob {
@@ -220,7 +226,8 @@ impl Launcher {
         ready
     }
 
-    fn start_wallpaper(&mut self) {
+    pub(super) fn start_wallpaper(&mut self) {
+        self.wallpaper_started = true;
         if !self.catalog.config.use_wallpaper_background {
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
@@ -464,7 +471,11 @@ impl Launcher {
             self.wallpaper_accent = None;
         }
         self.wallpaper_status = format!("Equipped {} ({})", item.name, item.resolution);
-        self.start_wallpaper();
+        // A cold start holds the decode until the first page is up; a wallpaper picked by hand
+        // in the same session starts at once.
+        if self.anim.up_for > 1.0 || self.wallpaper_started {
+            self.start_wallpaper();
+        }
         Ok(())
     }
     pub(super) fn begin_wallpaper_download(&mut self, i: usize) {
@@ -918,6 +929,8 @@ impl Launcher {
             last_save_flush: Instant::now(),
             save_tx: spawn_launcher_save_worker(),
             launcher_explicit_opengl: false,
+            wallpaper_started: false,
+            wallpaper_start_deferred: false,
         }
     }
 
@@ -1762,9 +1775,13 @@ impl ApplicationHandler for Launcher {
             {
                 events.exit();
             }
-        } else {
+        } else if self.anim.up_for > 1.0 {
+            // Coming back from the game with the launcher already warm: the decode restarts
+            // here. A cold start waits for its first second (see `about_to_wait_launcher`), so
+            // the page is up before a 4K frame nobody has looked at yet is read.
             self.start_wallpaper();
         }
+        self.wallpaper_start_deferred = self.anim.up_for <= 1.0;
     }
     fn suspended(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
@@ -1981,9 +1998,13 @@ impl ApplicationHandler for Launcher {
                 Instant::now() + Duration::from_millis(12),
             ));
         } else {
-            let live_wallpaper =
-                self.wallpaper_has_frame && self.catalog.config.use_wallpaper_background;
-            let frame_ms = if self.worker.is_some()
+            // A live wallpaper held still by Auto is a still picture: it no longer asks for a
+            // frame of its own, so a page with nothing else moving may rest.
+            let live_wallpaper = self.wallpaper_has_frame
+                && self.catalog.config.use_wallpaper_background
+                && !(self.catalog.config.launcher_auto_perf
+                    && self.anim.tier != horizon_client::launcher_profile::AutoTier::Full);
+            let animating = self.worker.is_some()
                 || self.wallpaper_worker.is_some()
                 || self.tutorial.is_animating()
                 || self.launching
@@ -2001,7 +2022,13 @@ impl ApplicationHandler for Launcher {
                 || live_wallpaper
                 || ({
                     let theme = horizon_client::ui_theme::active_theme();
+                    // The theme's slow ambience is the one thing a settled page still moves. On
+                    // Auto's stillest tier it stops too, so a page that is otherwise still can
+                    // rest; every tier keeps it while it is not settling.
+                    let ambience_still = self.catalog.config.launcher_auto_perf
+                        && self.anim.tier == horizon_client::launcher_profile::AutoTier::Still;
                     (theme.is_horizon || theme.is_nightly || theme.is_custom)
+                        && !ambience_still
                         && !horizon_client::ui_theme::motion::reduced_motion()
                         && !horizon_client::ui_theme::motion::launcher_animations_disabled()
                 })
@@ -2009,14 +2036,20 @@ impl ApplicationHandler for Launcher {
                 || (self.catalog.page == Page::SkinOnline && self.skin_online.is_animating())
                 || self
                     .feedback
-                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
-            {
+                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280));
+            let frame_ms = if animating {
                 16
             } else {
                 // Power saver: a page that is not moving may rest a little longer. It only ever asks
                 // for a wait between 33 and 100 ms in place of this branch's 50, so nothing that
-                // animates (the 16 ms branch) can be slowed by it.
-                (crate::launcher_wait().as_millis() as u64).clamp(33, 100)
+                // animates (the 16 ms branch) can be slowed by it. Auto may lengthen that rest
+                // further on a phone that is struggling, and never shortens it.
+                let base = (crate::launcher_wait().as_millis() as u64).clamp(33, 100);
+                if self.catalog.config.launcher_auto_perf {
+                    horizon_client::launcher_profile::rest_ms(base, false, self.anim.tier)
+                } else {
+                    base
+                }
             };
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(frame_ms),
@@ -2036,6 +2069,17 @@ impl ApplicationHandler for Launcher {
 impl Launcher {
     fn about_to_wait_launcher(&mut self, events: &ActiveEventLoop) {
         crate::diagnostics::heartbeat("launcher", || serde_json::json!({}));
+        // The deferred decode: once the launcher has been drawing for a second, the video
+        // wallpaper starts. Started from the tick, not from inside a frame, so the decode sees
+        // the renderer's real size.
+        if self.wallpaper_start_deferred
+            && !self.wallpaper_started
+            && self.anim.intro_done
+            && self.anim.up_for > 1.0
+        {
+            self.wallpaper_start_deferred = false;
+            self.start_wallpaper();
+        }
         if let Some(result) = self
             .diagnostic_export
             .as_ref()

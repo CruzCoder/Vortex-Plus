@@ -145,6 +145,11 @@ pub struct Config {
     /// default, and turning it off puts the launcher back exactly as it was.
     #[serde(default)]
     pub winter_event: bool,
+    /// Launcher performance auto: when on, the launcher measures its own frames and steps its
+    /// effects down on a phone that is struggling, instead of the player having to find the
+    /// switches. Off leaves every choice to the player, exactly as before.
+    #[serde(default)]
+    pub launcher_auto_perf: bool,
 }
 
 /// The folder a browser project lands in, for the install view and the receipt.
@@ -200,6 +205,7 @@ impl Default for Config {
             max_fps_unlocked_v3: true,
             click_sound: true,
             winter_event: false,
+            launcher_auto_perf: true,
             theme: horizon_client::ui_theme::LauncherThemeConfig::default(),
             use_wallpaper_background: true,
             scene_gyro_sensitivity: default_scene_gyro(),

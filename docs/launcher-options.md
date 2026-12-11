@@ -32,6 +32,10 @@ the page that opened it, not always to Play.
 
 ---
 
+A cold start belongs to the page: the launcher draws first and only then starts the video
+wallpaper's decode and the wallpaper shelf's previews, so the first second is not spent reading
+4K frames the player has not looked at yet. Nothing waits on the network to open.
+
 ## 2. Settings, card by card
 
 Settings is a grid of cards; each opens its own list. Every row below is a real control.
@@ -135,6 +139,8 @@ Default*) and a one-tap **Reset**.
 
 | Option | What it does |
 | --- | --- |
+| Launcher frame time | The launcher window's own redraw cost (average and slow-tail ms) and the fps it implies, measured while you look at it. Tapping it starts the measurement over. |
+| Auto performance | On, the launcher reads those frames and steps its effects down only as far as this phone needs: *Full* keeps everything, *Steady* holds a live background as a still poster, *Still* also stops the snow and the theme's ambient motion so a page with nothing on it can rest. Off leaves every choice to you. |
 | Inspect logs & device summary | Opens the runtime-health dialog (engine summary, shader/Vulkan check, crash logs). |
 | Export diagnostic report (.zip) | Packs logs and device info into a local ZIP. |
 | Record gameplay performance | JSONL frame-time and chunk-build telemetry while playing (up to 30 min). |

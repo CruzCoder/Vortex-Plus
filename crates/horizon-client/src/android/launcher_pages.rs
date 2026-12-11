@@ -131,6 +131,20 @@ pub(crate) struct AnimState {
     pub last_tick_dt: f32,
     /// Whether the snow is falling: a page with weather is never a static page.
     pub snow_on: bool,
+    /// Seconds since the launcher first drew a frame. The deferred startup work is timed from
+    /// it, so the launcher's first seconds belong to drawing rather than to decoding.
+    pub up_for: f32,
+    /// The launcher's own frame times and what they say about this phone. Fed on every drawn
+    /// frame; only Auto reads it.
+    pub frame_window: horizon_client::launcher_profile::FrameWindow,
+    /// What Auto would pick from the last measurement, refreshed a few times a second.
+    pub tier: horizon_client::launcher_profile::AutoTier,
+    /// How many times the pacer has asked for a wait, so Auto's own rest can be told apart
+    /// from the pacer's.
+    pub tier_samples: u32,
+    /// Set while the music page is drawn settled (paused, entrance over, Auto asked for it), so
+    /// the page is not treated as a moving page.
+    pub music_settled: bool,
 }
 
 impl Default for AnimState {
@@ -169,6 +183,11 @@ impl Default for AnimState {
             scene_size: [0.0, 0.0],
             last_tick_dt: 0.0,
             snow_on: false,
+            up_for: 0.0,
+            frame_window: horizon_client::launcher_profile::FrameWindow::default(),
+            tier: horizon_client::launcher_profile::AutoTier::Full,
+            tier_samples: 0,
+            music_settled: false,
         }
     }
 }
@@ -191,6 +210,10 @@ impl AnimState {
             .clamp(0.001, 0.08);
         self.last_tick = now;
         self.last_tick_dt = raw_dt;
+        // The startup clock runs from the first frame the launcher draws, not from `new`, so a
+        // slow first launch cannot spend the deferral before there is anything to show. It is
+        // advanced before the reduced-motion early return, so deferred work still starts.
+        self.up_for += raw_dt;
         self.target_nav_y = target_nav_y;
 
         if horizon_client::ui_theme::motion::reduced_motion() {
@@ -261,6 +284,15 @@ impl AnimState {
             self.section_expand[i] += (target - self.section_expand[i]) * (dt * 14.0).min(1.0);
         }
         self.shimmer_phase = (self.shimmer_phase + dt * 0.95) % 1.0;
+        // Auto reads the window a few times a second rather than every frame: the readout and
+        // the tier should not flicker on one slow frame.
+        self.tier_samples = self.tier_samples.wrapping_add(1);
+        if self.tier_samples % 15 == 0 {
+            self.tier = horizon_client::launcher_profile::tier_for(
+                self.frame_window.mean_ms(),
+                self.frame_window.p95_ms(),
+            );
+        }
         self.music_clock += dt;
         if page == Page::Music {
             self.music_age += dt;
@@ -332,6 +364,9 @@ impl AnimState {
             || self.switches.values().any(|v| *v > 0.005 && *v < 0.995)
             // Falling snow redraws the page every frame; a still field does not.
             || (self.snow_on && !horizon_client::ui_theme::motion::reduced_motion())
+            // The music page breathes while it is open, unless it has settled: then the page
+            // may rest and only a tap brings it back.
+            || (self.last_page == Page::Music && !self.music_settled)
     }
 }
 
@@ -620,6 +655,10 @@ pub(super) enum Action {
     ToggleClickSound,
     /// Winter Event: snow over the launcher. Off puts everything back as it was.
     ToggleWinterEvent,
+    /// The launcher measures its own frames and steps its effects down to match the phone.
+    ToggleAutoPerf,
+    /// Empties the frame window, so the readout starts measuring again from here.
+    PerfResetFrames,
     ToggleGameAnimations,
     ToggleGestureControls,
     ToggleShaderCompatibility,
@@ -1819,6 +1858,12 @@ impl Launcher {
             ui.draw_theme_background(0.0, 0.0, w, full_h, &theme);
             return;
         }
+        // Auto's middle tier holds the live background as its still poster: the page keeps its
+        // look, but the 4K decode and its per-frame upload stop. A page that is already drawing a
+        // cached poster is not changed by this, and turning Auto off restores the video at once.
+        let hold_live = self.catalog.config.launcher_auto_perf
+            && self.anim.tier != horizon_client::launcher_profile::AutoTier::Full
+            && self.wallpaper_has_frame;
         let sensitivity = self.catalog.config.scene_gyro_sensitivity.min(300) as f32 / 100.0;
         let motion_ok = sensitivity > 0.0 && !horizon_client::ui_theme::motion::reduced_motion()
             && self.focused && self.control_editor.is_none();
@@ -1886,7 +1931,7 @@ impl Launcher {
             } else {
                 let [frame_w, frame_h] = self.wallpaper_frame_size;
                 let expected = frame_w as usize * frame_h as usize * 4;
-                let frame = if self.focused && expected > 0 {
+                let frame = if self.focused && expected > 0 && !hold_live {
                     crate::native_ime::wallpaper_frame(expected, &mut self.wallpaper_buffer)
                 } else {
                     None
@@ -2060,7 +2105,11 @@ impl Launcher {
                 let [frame_w, frame_h] = self.wallpaper_frame_size;
                 let expected = frame_w as usize * frame_h as usize * 4;
                 // Keep the last uploaded frame visible across transient focus changes.
-                let frame = if self.focused && expected > 0 { crate::native_ime::wallpaper_frame(expected, &mut self.wallpaper_buffer) } else { None };
+                let frame = if self.focused && expected > 0 && !hold_live {
+                    crate::native_ime::wallpaper_frame(expected, &mut self.wallpaper_buffer)
+                } else {
+                    None
+                };
                 if let Some(bytes) = frame.as_ref() {
                     self.wallpaper_has_frame = true;
                     if (self.wallpaper_color.is_none()
@@ -2102,12 +2151,17 @@ impl Launcher {
     /// every page gets the same weather. Off draws nothing at all: the launcher is then exactly
     /// the launcher it was before the event.
     fn draw_winter_snow(&mut self, ui: &mut Ui, w: f32, full_h: f32) {
-        self.anim.snow_on = self.catalog.config.winter_event;
         if !self.catalog.config.winter_event {
+            self.anim.snow_on = false;
             return;
         }
-        // Motion off (or the saver on) holds the flakes still: the weather stays, it just stops.
-        let moving = !horizon_client::ui_theme::motion::reduced_motion();
+        // Motion off holds the flakes still: the weather stays, it just stops. So does Auto, when
+        // it has settled on the stillest tier for this phone: a field that does not move must not
+        // keep waking the page either.
+        let moving = !horizon_client::ui_theme::motion::reduced_motion()
+            && !(self.catalog.config.launcher_auto_perf
+                && self.anim.tier == horizon_client::launcher_profile::AutoTier::Still);
+        self.anim.snow_on = moving;
         let snow = self
             .anim
             .snow
@@ -2146,11 +2200,18 @@ impl Launcher {
         // The same game home the Settings row saves to, so both sides read one file.
         let home = self.catalog.config.game_home(&self.home);
         crate::launcher_power_tick(&home, self.focused, self.bg_poster.is_some());
+        // The launcher's own frame, as the pacer measured it. One sample per drawn frame: this is
+        // what the Performance readout shows and what Auto decides from.
+        self.anim.frame_window.push(self.anim.last_tick_dt * 1000.0);
+        // Deferred startup work. The first second of a launch belongs to the page the player is
+        // looking at: the wallpaper decode (a 4K readback) and the music catalogue's network
+        // fetches wait for it rather than competing with the first frames.
+        let first_frame = !self.anim.intro_done;
         // Essential launcher controls must not depend on receiving enough redraws
         // to finish a startup animation. Slow devices can otherwise remain with
         // a partially visible navigation bar and no Play button.
         let reveal: f32 = 1.0;
-        custom_background_poll(&self.home);
+        custom_background_poll(&self.home, first_frame);
         self.poll_wallpaper_previews();
         self.targets.clear();
         SLIDER_TRACK_TARGETS.with(|t| t.borrow_mut().clear());
@@ -10518,8 +10579,9 @@ impl Launcher {
                 ui.set_clip(None);
             }
             SettingsCategory::Diagnostics => {
-                let c = &self.catalog.config;
-                let count = 7;
+                // Copied so the measured lines below can be built while the rows borrow `c`.
+                let c = &self.catalog.config.clone();
+                let count = 10;
                 let max_scroll = (count as f32 * step_y - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
@@ -10531,7 +10593,27 @@ impl Launcher {
                     "Runtime Healthy"
                 };
 
-                let rows: [(&str, &str, SettingControl<'_>); 7] = [
+                // The launcher's own frame, measured while the page is being drawn. This is the
+                // readout the player can check the Performance switches against.
+                let fps_line = horizon_client::launcher_profile::fps_text(
+                    self.anim.frame_window.fps(),
+                );
+                let frame_line = horizon_client::launcher_profile::frame_text(
+                    self.anim.frame_window.mean_ms(),
+                    self.anim.frame_window.p95_ms(),
+                );
+                let tier_line = if c.launcher_auto_perf {
+                    format!("Auto: {}", self.anim.tier.label())
+                } else {
+                    "Auto: off".to_owned()
+                };
+                let auto_sub = if c.launcher_auto_perf {
+                    self.anim.tier.detail()
+                } else {
+                    "Every effect is the player's own choice; the launcher never steps anything down."
+                };
+
+                let rows: [(&str, &str, SettingControl<'_>); 10] = [
                     (
                         "RUNTIME HEALTH & CRASH DIAGNOSTICS",
                         "Live engine summary, shader/Vulkan health check, crash logs & ZIP bundle export",
@@ -10546,6 +10628,23 @@ impl Launcher {
                         "Export diagnostic report (.zip)",
                         "Packages logs and device info into a local ZIP for troubleshooting",
                         SettingControl::Button("Export ZIP", Action::ExportDiagnostics, false),
+                    ),
+                    (
+                        "LAUNCHER FRAME HEALTH",
+                        "This window's own redraw cost, measured while it is drawing",
+                        SettingControl::SectionHeader(&tier_line, Icon::Monitor),
+                    ),
+                    (
+                        "Launcher frame time",
+                        // The subtitle is borrowed, so the composed line lives beside the rows
+                        // for the length of the draw.
+                        frame_line.as_str(),
+                        SettingControl::Button(&fps_line, Action::PerfResetFrames, true),
+                    ),
+                    (
+                        "Auto performance",
+                        auto_sub,
+                        SettingControl::Toggle(c.launcher_auto_perf, Action::ToggleAutoPerf),
                     ),
                     (
                         "FRAME TELEMETRY & WORLD STORAGE",
@@ -12505,6 +12604,27 @@ impl Launcher {
                     "❄ Winter Event off: the launcher is back to normal."
                 }
                 .into();
+            }
+            Some(Action::ToggleAutoPerf) => {
+                self.catalog.config.launcher_auto_perf = !self.catalog.config.launcher_auto_perf;
+                // Turning Auto off hands every choice back to the player at once: the tier it had
+                // settled on stops pacing the launcher in the same frame.
+                if !self.catalog.config.launcher_auto_perf {
+                    self.anim.tier = horizon_client::launcher_profile::AutoTier::Full;
+                }
+                self.mark_config_dirty();
+                self.catalog.status = if self.catalog.config.launcher_auto_perf {
+                    "Auto performance on: the launcher paces itself to this phone.".into()
+                } else {
+                    "Auto performance off: the launcher no longer steps anything down.".into()
+                };
+            }
+            Some(Action::PerfResetFrames) => {
+                // The readout is a measurement, not a setting: this only empties its window.
+                self.anim.frame_window.clear();
+                self.anim.tier_samples = 0;
+                self.anim.tier = horizon_client::launcher_profile::AutoTier::Full;
+                self.catalog.status = "Launcher frame meter reset.".into();
             }
             Some(Action::ToggleLauncherAnimations) => {
                 self.catalog.config.disable_launcher_animations =
@@ -14620,13 +14740,21 @@ fn custom_background_file_exists(home: &std::path::Path) -> bool {
 
 /// While the Custom background is selected, watches `<home>/backgrounds` (every ~1.5 s) for
 /// the newest `.gif` and decodes it on a worker thread. Photos and videos are ignored.
-fn custom_background_poll(home: &std::path::Path) {
+fn custom_background_poll(home: &std::path::Path, first_frame: bool) {
     use std::sync::Mutex;
     use std::time::{Duration, Instant, SystemTime};
+    static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
     static LOADED: Mutex<Option<(std::path::PathBuf, SystemTime)>> = Mutex::new(None);
     static LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !horizon_client::ui_theme::active_theme().is_custom || LOADING.load(Ordering::Relaxed) {
+        return;
+    }
+    // A GIF costs a full decode on a worker plus the upload; on a cold start that is work the
+    // player has not asked to see yet. Held until the launcher has drawn for a moment, so the
+    // first frames belong to the page.
+    let started = *STARTED.get_or_init(Instant::now);
+    if first_frame && started.elapsed() < Duration::from_secs(2) {
         return;
     }
     {
@@ -15370,6 +15498,18 @@ impl Launcher {
                 playing: snap.current_title == track.title && snap.current_artist == track.artist,
             })
             .collect();
+        // A paused page with nothing left to animate stops asking for frames: the stage's
+        // breathing glow is the only thing left moving, and on a phone that asked Auto to
+        // settle it holds still. The cards' entrance and a live track keep the fast pace.
+        let settled = snap.has_track()
+            && !snap.playing
+            && self.anim.music_age > 1.4
+            && matches!(
+                self.anim.tier,
+                horizon_client::launcher_profile::AutoTier::Steady
+                    | horizon_client::launcher_profile::AutoTier::Still
+            );
+        self.anim.music_settled = settled;
         let view = crate::vortex_pages::music::View {
             rows: &rows,
             tab_discover: !self.catalog.music_tab_playlists,
@@ -15388,7 +15528,8 @@ impl Launcher {
             downloads,
             scroll: self.catalog.music_scroll,
             opened_for: self.anim.music_age,
-            clock: self.anim.music_clock,
+            // A settled page holds its breath at the top of the curve instead of animating it.
+            clock: if settled { 0.0 } else { self.anim.music_clock },
         };
         // The page is drawn only above the keyboard, so the Ask/Search field it opens stays
         // visible while it is typed into.

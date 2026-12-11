@@ -361,11 +361,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.2.0', 'channel': 'release',
+              'version': '1.2.2', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Vortex+ APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.2.0 build.\n\n'
+              summary.write(f'### Vortex+ APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.2.2 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -462,7 +462,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
           grep -q "package: name='vp.net.voltplus'" "$RUNNER_TEMP/apk-badging.txt"
-          grep -q "versionName='1.2.0'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionName='1.2.2'" "$RUNNER_TEMP/apk-badging.txt"
           grep -q "arm64-v8a" "$RUNNER_TEMP/apk-badging.txt"
           grep -q "armeabi-v7a" "$RUNNER_TEMP/apk-badging.txt"
           cat "$RUNNER_TEMP/apk-badging.txt"
@@ -494,7 +494,7 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.2.0', 'channel': 'release',
+              'version': '1.2.2', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
@@ -596,7 +596,7 @@ jobs:
           shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
 
           notes = "\n".join([
-              "## Vortex+ 1.2.0",
+              "## Vortex+ 1.2.2",
               "",
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
               "",
@@ -623,29 +623,29 @@ jobs:
           ])
           Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
           PY
-      - name: Publish GitHub Release v1.2.0
+      - name: Publish GitHub Release v1.2.2
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.2.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view v1.2.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # The release of this version is refreshed in place, so the latest APKs always
             # carry the newest build of it. The tag itself stays where it was first created, but
             # the release's recorded commit is moved: without `--target` a refreshed APK keeps
             # being attributed to the commit the tag was made on, not the code inside it.
-            gh release edit v1.2.0 \
+            gh release edit v1.2.2 \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "Vortex+ 1.2.0" \
+              --title "Vortex+ 1.2.2" \
               --notes-file release-notes.md \
               --draft=false \
               --prerelease=false \
               --repo "$GITHUB_REPOSITORY"
-            gh release upload v1.2.0 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload v1.2.2 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create v1.2.0 release-assets/* \
+            gh release create v1.2.2 release-assets/* \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "Vortex+ 1.2.0" \
+              --title "Vortex+ 1.2.2" \
               --notes-file release-notes.md \
               --repo "$GITHUB_REPOSITORY"
           fi

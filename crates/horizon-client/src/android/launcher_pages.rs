@@ -659,6 +659,8 @@ pub(super) enum Action {
     ToggleAutoPerf,
     /// Empties the frame window, so the readout starts measuring again from here.
     PerfResetFrames,
+    /// Opens the most recently played world, right from Home.
+    ContinueLastWorld,
     ToggleGameAnimations,
     ToggleGestureControls,
     ToggleShaderCompatibility,
@@ -769,6 +771,8 @@ pub(super) enum Action {
     MusicPrevPage,
     MusicNextPage,
     MusicDownloadResult(usize),
+    /// The heart on a shelf card: add the track to Favorites, or take it out again.
+    MusicToggleFavorite(usize),
     MusicOpenDownloads,
     MusicCloseDownloads,
     MusicClearFinishedDownloads,
@@ -2190,6 +2194,38 @@ impl Launcher {
     }
 
     /// Draws one launcher frame with the renderer lent out (see `draw_pages`).
+    /// The world written most recently in `saves`, as `(display name, folder)`: the one the
+    /// Continue chip offers and the one Worlds would open by default. `None` before there is a
+    /// world at all, so neither Home nor the chip ever shows an empty promise.
+    fn newest_world_name(&self) -> Option<(String, String)> {
+        let saves = self.catalog.config.game_home(&self.home).join("saves");
+        let modified = |path: &std::path::Path| {
+            std::fs::metadata(path.join("level.dat"))
+                .and_then(|m| m.modified())
+                .ok()
+        };
+        let newest = std::fs::read_dir(&saves).ok().and_then(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.join("level.dat").is_file())
+                .reduce(|best, next| match (modified(&next), modified(&best)) {
+                    (Some(a), Some(b)) if a > b => next,
+                    (Some(_), None) => next,
+                    _ => best,
+                })
+        })?;
+        let folder = newest.file_name()?.to_string_lossy().into_owned();
+        let name = self
+            .catalog
+            .worlds
+            .iter()
+            .find(|w| w.folder == folder)
+            .map(|w| w.name.clone())
+            .unwrap_or_else(|| folder.clone());
+        Some((name, folder))
+    }
+
     fn draw_pages_with(&mut self, r: &mut Renderer, gui: &game::UiResources) -> Result<()> {
         if r.suspended {
             return Ok(());
@@ -2778,9 +2814,20 @@ impl Launcher {
                 let play_y = row1_y + btn_h + gap;
                 let row3_y = play_y + play_h + gap;
                 let play_w = (w * 0.34).clamp(210.0, 310.0);
+                // The Play row is Play itself plus "Continue", when there is a world to continue.
+                // There is no such row on the other pages, so their foot keeps its single button.
+                let newest_world = if page == Page::Play && !is_launching {
+                    self.newest_world_name()
+                } else {
+                    None
+                };
+                let has_continue = newest_world.is_some();
+                let continue_w = if has_continue { 104.0 } else { 0.0 };
                 let play_rect = if page == Page::Play {
-                    let pw = play_w.min((w - DOCK_W - 40.0).max(180.0)).max(step_w);
-                    [band_x + (band_w - pw) * 0.5, play_y, pw, play_h]
+                    let pw = play_w
+                        .min((w - DOCK_W - 40.0).max(180.0) - continue_w)
+                        .max(step_w);
+                    [band_x + (band_w - pw - continue_w) * 0.5, play_y, pw, play_h]
                 } else {
                     [(w - play_w).max(content_x + 16.0), h - 46.0, play_w.min(w - content_x - 22.0).max(120.0), 40.0]
                 };
@@ -2792,6 +2839,30 @@ impl Launcher {
                 ui.centered_fit(Face::SemiBold, (play_rect[3] * 0.35).clamp(12.5, 16.0),
                     [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
+                // The world the Play button will open, named under the row: the same choice
+                // Worlds makes when it is not told otherwise.
+                let recent_line = newest_world
+                    .as_ref()
+                    .map(|(name, _)| format!("Play opens {name}"));
+                if let Some(line) = &recent_line {
+                    let fitted = ui.fit_text(Face::Regular, 8.5, line, play_rect[2]);
+                    ui.centered_fit(Face::Regular, 8.5,
+                        [play_rect[0], play_rect[1] - 11.0, play_rect[2], 10.0], my3_muted(), &fitted);
+                }
+                // Right beside Play: the world written most recently, by name, so continuing is
+                // one tap and never a guess about which one it will be.
+                if let Some((name, _folder)) = &newest_world {
+                    let cr = [play_rect[0] + play_rect[2] + gap, play_y, continue_w - gap, play_h];
+                    ui.rounded(cr[0], cr[1], cr[2], cr[3], 20.0, my3_surface());
+                    ui.border(cr[0], cr[1], cr[2], cr[3], 20.0, my3_border());
+                    ui.centered_fit(Face::SemiBold, 11.0, cr, my3_text(), "Continue");
+                    let sub = ui.fit_text(Face::Regular, 8.5, name, cr[2] - 8.0);
+                    ui.centered_fit(Face::Regular, 8.5,
+                        [cr[0] + 4.0, cr[1] + cr[3] - 12.0, cr[2] - 8.0, 10.0], my3_muted(), &sub);
+                    if !is_launching {
+                        self.targets.push((cr, Action::ContinueLastWorld));
+                    }
+                }
                 // Everything under the character is one tidy band across the bottom of the
                 // screen: a row of three small controls (Touch layout, Profile, gyroscope),
                 // then the Play card right under it, then Renderer, Keep screen on and Discord
@@ -12036,6 +12107,23 @@ impl Launcher {
                     self.action(events)?;
                 }
             }
+            Some(Action::ContinueLastWorld) => {
+                // The world written most recently is the one the player left last (its
+                // `level.dat` is the newest in `saves`). Playing it goes through the same Play
+                // path as the Worlds page, so the session, the renderer and the launcher's own
+                // licence to launch are all unchanged.
+                if let Some((name, folder)) = self.newest_world_name() {
+                    self.pending_world = Some(folder);
+                    self.catalog.status = format!("Continuing {name}…");
+                    self.action(events)?;
+                } else {
+                    self.catalog.page = Page::Worlds;
+                    self.catalog.refresh_worlds(&self.home);
+                    self.catalog.status =
+                        "No world to continue yet: create or import one from Worlds.".into();
+                    self.anim.trigger_page_transition();
+                }
+            }
             Some(Action::InspectWorld(idx)) => {
                 self.catalog.scroll = 0.0;
                 self.catalog.inspect_world(&self.home, idx);
@@ -13616,6 +13704,32 @@ impl Launcher {
                         self.catalog.music_status =
                             format!("Downloading \"{}\"...", track.title);
                         horizon_client::internet_music::start_download_track(track);
+                    }
+                }
+            }
+            Some(Action::MusicToggleFavorite(idx)) => {
+                // One tap on the heart: in if it is out, out if it is in. Favorites is the one
+                // playlist every library already has, so the track is added there and the
+                // catalogue's own list is refreshed, no separate list kept anywhere.
+                if let Some(track) = self.catalog.music_results.get(idx).cloned() {
+                    let favorites = "Favorites";
+                    let already = horizon_client::internet_music::playlists()
+                        .into_iter()
+                        .find(|p| p.name.eq_ignore_ascii_case(favorites))
+                        .is_some_and(|p| p.tracks.iter().any(|t| t.id == track.id));
+                    if already {
+                        horizon_client::internet_music::remove_track_from_playlist(
+                            favorites, &track.id,
+                        );
+                        self.catalog.music_status = format!("Removed \"{}\" from Favorites", track.title);
+                    } else {
+                        match horizon_client::internet_music::add_track_to_playlist(favorites, track.clone()) {
+                            Ok(_) => {
+                                self.catalog.music_status =
+                                    format!("Added \"{}\" to Favorites", track.title)
+                            }
+                            Err(error) => self.catalog.music_status = error,
+                        }
                     }
                 }
             }
@@ -15483,6 +15597,13 @@ impl Launcher {
             .iter()
             .filter(|job| !job.done)
             .count();
+        // Favorites is read once for the whole shelf: the heart is filled from it, and a tap
+        // on one writes straight back through the same playlist.
+        let favorites: Vec<String> = internet_music::playlists()
+            .into_iter()
+            .find(|p| p.name.eq_ignore_ascii_case("Favorites"))
+            .map(|p| p.tracks.into_iter().map(|t| t.id).collect())
+            .unwrap_or_default();
         let rows: Vec<crate::vortex_pages::music::Row> = self
             .catalog
             .music_results
@@ -15496,6 +15617,7 @@ impl Launcher {
                 // artwork for results that were never downloaded.
                 downloaded: horizon_client::internet_music::is_track_downloaded(track),
                 playing: snap.current_title == track.title && snap.current_artist == track.artist,
+                favorite: favorites.iter().any(|id| id == &track.id),
             })
             .collect();
         // A paused page with nothing left to animate stops asking for frames: the stage's
@@ -15593,6 +15715,7 @@ fn music_press_action(press: crate::vortex_pages::music::Press) -> Option<Action
         Press::TabPlaylists => Action::MusicTab(true),
         Press::OpenDownloads => Action::MusicOpenDownloads,
         Press::Sort => Action::MusicOpenSort,
+        Press::Favorite(i) => Action::MusicToggleFavorite(i),
         Press::Page(d) if d < 0 => Action::MusicPrevPage,
         Press::Page(_) => Action::MusicNextPage,
         Press::Close => Action::CloseMusic,

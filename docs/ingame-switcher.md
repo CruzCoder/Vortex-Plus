@@ -52,15 +52,15 @@ white idiom: the launcher's UI is unchanged.
 ## Download
 
 The APK that carries this tab is on the release page:
-[`v1.2.0`](https://github.com/CruzCoder/Vortex-Plus/releases/tag/v1.2.0) —
+[`v1.2.2`](https://github.com/CruzCoder/Vortex-Plus/releases/tag/v1.2.2) —
 
 | APK | For |
 | --- | --- |
-| [`Vortex+For64Bit.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BFor64Bit.apk) | 64-bit ARM phones (most devices) |
-| [`Vortex+For32Bit.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BFor32Bit.apk) | 32-bit ARM phones |
-| [`Vortex+Universal.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.0/Vortex%2BUniversal.apk) | every ABI in one file |
+| [`Vortex+For64Bit.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.2/Vortex%2BFor64Bit.apk) | 64-bit ARM phones (most devices) |
+| [`Vortex+For32Bit.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.2/Vortex%2BFor32Bit.apk) | 32-bit ARM phones |
+| [`Vortex+Universal.apk`](https://github.com/CruzCoder/Vortex-Plus/releases/download/v1.2.2/Vortex%2BUniversal.apk) | every ABI in one file |
 
-The newest build of `1.2.0` is the one the tag serves now (build of the branch head, `b31498d`,
+The newest build of `1.2.2` is the one the tag serves now (build of the branch head,
 which also carries the Vortex Valley background); the same version re-uploads in place, so these
 links always serve the freshest APK. `SHA256SUMS.txt` on the release page matches the files
 currently attached.

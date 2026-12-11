@@ -13,7 +13,7 @@ keystore password. A repository without that secret still builds, signing with A
 debug key, and warns about it. Keep private keys and passwords out of the repository,
 artifacts and chat.
 
-Version 1.2.0 keeps one release: later builds of the same version re-upload their APKs
+Version 1.2.2 keeps one release: later builds of the same version re-upload their APKs
 over it (`gh release upload --clobber`), so the download links always serve the newest
 build; only the first build of a version creates the tag. A new version bumps
 `versionName` in `packaging/android/build.gradle` and the `v…` tags in

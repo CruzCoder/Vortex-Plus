@@ -132,8 +132,8 @@ class ReleaseAuditTests(unittest.TestCase):
         # The installer intent is the only place the APK MIME type may appear.
         self.assertEqual(activity.count('application/vnd.android.package-archive'), 2)
         self.assertIn('public static boolean installApk(', activity)
-        self.assertIn("versionName '1.2.0'", gradle)
+        self.assertIn("versionName '1.2.2'", gradle)
         self.assertIn('publish-release:', workflow)
-        self.assertIn('gh release create v1.2.0', workflow)
+        self.assertIn('gh release create v1.2.2', workflow)
         self.assertIn('deploy-website:', workflow)
         self.assertIn('"tag_name": "v1.1.2"', pages_sync)

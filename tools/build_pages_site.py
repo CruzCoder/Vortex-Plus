@@ -187,7 +187,7 @@ def main() -> int:
         "--link-release",
         metavar="REPO@TAG",
         help="assemble without downloading, and point the download buttons at an existing "
-        "release's own assets (e.g. CruzCoder/Vortex-Plus@v1.2.0); sizes and SHA-256 come "
+        "release's own assets (e.g. CruzCoder/Vortex-Plus@v1.2.2); sizes and SHA-256 come "
         "from the release metadata, so the page never states a number it did not read",
     )
     args = parser.parse_args()
@@ -241,8 +241,8 @@ def main() -> int:
 
     manifest = {
         "status": "pending_deploy",
-        "tag_name": "v1.1.2",
-        "version": "1.1.2",
+        "tag_name": "v1.2.2",
+        "version": "1.2.2",
         "name": "Vortex+ Release",
         "published_at": "",
         "notes": "Official signed Release APK builds: Vortex+For64Bit (arm64-v8a), Vortex+For32Bit (armeabi-v7a) and Vortex+Universal.",

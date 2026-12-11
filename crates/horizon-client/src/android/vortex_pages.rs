@@ -171,6 +171,8 @@ pub mod music {
         pub downloaded: bool,
         /// The accent strip some rows get: the one that is playing.
         pub playing: bool,
+        /// In Favorites: the heart on the card is filled, and tapping it takes it out.
+        pub favorite: bool,
     }
 
     /// What the player has pressed. The page file turns each into its existing action.
@@ -194,6 +196,8 @@ pub mod music {
         OpenDownloads,
         /// Open the sort sheet.
         Sort,
+        /// Add the row's track to Favorites, or take it out again.
+        Favorite(usize),
         Page(i8),
         Close,
     }
@@ -340,14 +344,18 @@ pub mod music {
             if y + CARD <= top || y >= bottom {
                 continue;
             }
-            // The card itself plays; its right-hand pair download and save.
-            out.push(([pad, y.max(top), card_w - 96.0, CARD], Press::Play(index)));
+            // The card itself plays; its right-hand three download, favorite and save.
+            out.push(([pad, y.max(top), card_w - 134.0, CARD], Press::Play(index)));
             out.push((
-                [pad + card_w - 88.0, y.max(top), 40.0, CARD],
+                [pad + card_w - 126.0, y.max(top), 38.0, CARD],
                 Press::Download(index),
             ));
             out.push((
-                [pad + card_w - 44.0, y.max(top), 40.0, CARD],
+                [pad + card_w - 84.0, y.max(top), 38.0, CARD],
+                Press::Favorite(index),
+            ));
+            out.push((
+                [pad + card_w - 42.0, y.max(top), 38.0, CARD],
                 Press::Save(index),
             ));
         }
@@ -594,7 +602,7 @@ pub mod music {
                 ui.icon(Icon::Music, art_rect[0] + 15.0, art_rect[1] + 15.0, 16.0, skin.accent);
             }
             let text_x = art_rect[0] + art_rect[2] + 12.0;
-            let text_w = (card[2] - 56.0 - text_x + card[0]).max(70.0);
+            let text_w = (card[2] - 132.0 - text_x + card[0]).max(70.0);
             let title = ui.fit_text(Face::Medium, 13.0, &row.title, text_w);
             ui.text(Face::Medium, 13.0, text_x, card[1] + 13.0,
                 color::with_alpha(skin.text, alpha), &title);
@@ -608,14 +616,22 @@ pub mod music {
             let meta = ui.fit_text(Face::Regular, 10.5, &meta, text_w);
             ui.text(Face::Regular, 10.5, text_x, card[1] + 34.0,
                 color::with_alpha(skin.muted, alpha), &meta);
-            // The two right-hand buttons, drawn where `hit` expects them.
+            // The three right-hand buttons, drawn where `hit` expects them.
             let btn_y = card[1] + (CARD - 30.0) * 0.5;
-            let dl = [card[0] + card[2] - 84.0, btn_y, 30.0, 30.0];
-            let sa = [card[0] + card[2] - 48.0, btn_y, 34.0, 30.0];
+            let dl = [card[0] + card[2] - 122.0, btn_y, 30.0, 30.0];
+            let fav = [card[0] + card[2] - 84.0, btn_y, 30.0, 30.0];
+            let sa = [card[0] + card[2] - 46.0, btn_y, 30.0, 30.0];
             ui.rounded(dl[0], dl[1], dl[2], dl[3], 9.0, color::with_alpha(skin.text, 0.08 * alpha));
             ui.icon(Icon::Download, dl[0] + 8.0, dl[1] + 8.0, 14.0, skin.accent);
+            // The heart is a letter, drawn as text so the icon set stays as it is.
+            ui.rounded(fav[0], fav[1], fav[2], fav[3], 9.0,
+                color::with_alpha(if row.favorite { skin.accent } else { skin.text },
+                    if row.favorite { 0.22 * alpha } else { 0.08 * alpha }));
+            ui.centered_fit(Face::SemiBold, 13.0, fav,
+                if row.favorite { skin.accent } else { skin.text },
+                if row.favorite { "♥" } else { "♡" });
             ui.rounded(sa[0], sa[1], sa[2], sa[3], 9.0, color::with_alpha(skin.text, 0.08 * alpha));
-            ui.icon(Icon::Plus, sa[0] + 9.0, sa[1] + 8.0, 14.0, skin.text);
+            ui.icon(Icon::Plus, sa[0] + 8.0, sa[1] + 8.0, 14.0, skin.text);
             let _ = index;
             y += CARD + GAP;
         }
@@ -740,6 +756,7 @@ pub mod music {
                     duration_secs: 100,
                     downloaded: false,
                     playing: false,
+                    favorite: i % 2 == 0,
                 })
                 .collect();
             let v = view(&rows);
@@ -763,6 +780,7 @@ pub mod music {
                 duration_secs: 1,
                 downloaded: false,
                 playing: false,
+                favorite: false,
             }];
             let v = view(&rows);
             let size = (400.0f32, 620.0f32);
@@ -779,12 +797,18 @@ pub mod music {
                 (x + w * 0.5, y)
             };
             assert_eq!(hit(&v, size, centre(Press::Download(0))), Some(Press::Download(0)));
+            assert_eq!(hit(&v, size, centre(Press::Favorite(0))), Some(Press::Favorite(0)));
             assert_eq!(hit(&v, size, centre(Press::Save(0))), Some(Press::Save(0)));
-            // The card's body is still the play target, and the three never overlap.
+            // The card's body is still the play target, and the four never overlap.
             assert_eq!(hit(&v, size, (60.0, y)), Some(Press::Play(0)));
-            let play = targets[0].0;
-            assert!(play[0] + play[2] < targets[1].0[0]);
-            assert!(targets[1].0[0] + targets[1].0[2] < targets[2].0[0]);
+            for pair in targets.windows(2) {
+                assert!(
+                    pair[0].0[0] + pair[0].0[2] <= pair[1].0[0] + 0.01,
+                    "{:?} overlaps {:?}",
+                    pair[0].0,
+                    pair[1].0
+                );
+            }
         }
 
         #[test]

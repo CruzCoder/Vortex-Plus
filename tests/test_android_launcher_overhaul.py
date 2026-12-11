@@ -883,7 +883,7 @@ class LauncherOverhaulTests(unittest.TestCase):
                 zf.writestr("fabric.mod.json", json.dumps({
                     "id": "vein-zoom-wrench",
                     "name": "Vein Zoom Wrench",
-                    "version": "1.2.0",
+                    "version": "1.2.2",
                     "description": "Test Java mod for bytecode transpiler"
                 }))
                 zf.writestr("com/example/VeinMinerHandler.class", cls_bytes)

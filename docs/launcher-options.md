@@ -15,7 +15,7 @@ The dock on the right edge, top to bottom:
 
 | Page | What it holds |
 | --- | --- |
-| **Play** | The hero page: account pill, the scene, Play, and the worlds you played last. |
+| **Play** | The hero page: account pill, the scene, Play — with the name of the world it will open under it — and a **Continue** chip beside it that resumes the world written most recently, straight from Home. |
 | **Worlds** | Local worlds, the world browser and the discover search. |
 | **Mods** | Modrinth/CurseForge browsing, installs and the mod list. |
 | **Packs** | Resource packs, with the same install flow. |
@@ -174,7 +174,9 @@ Opened from the floating menu button in game. The tabs, left to right in the sid
 8. **Overlay** — HUD overlays and their positions.
 9. **Music** — the internet music stage: a now-playing card that breathes while a track plays,
    the seek bar and transport under it, and the shelf of songs whose cards rise in once each
-   time the page opens. Playlists, search and downloads are the same as before.
+   time the page opens. Each card carries a **heart**: tap it to put the song in *Favorites*
+   (the filled heart), tap again to take it out. Playlists, search and downloads are the same as
+   before.
 10. **Vortex+ Extras** — the launcher's own in-game mods (HUD, keystrokes, FPS, waypoints, …),
     each with its own settings page.
 11. **Accounts & Skins** — the Vortex In Game Switcher: the launcher's accounts and offline
